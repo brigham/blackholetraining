@@ -1,4 +1,1 @@
-from black_hole_env.wrappers.clip_reward import ClipReward
-from black_hole_env.wrappers.discrete_actions import DiscreteActions
-from black_hole_env.wrappers.reacher_weighted_reward import ReacherRewardWrapper
-from black_hole_env.wrappers.relative_position import RelativePosition
+from black_hole_env.wrappers.opponent_wrapper import OpponentWrapper, get_opponent_action

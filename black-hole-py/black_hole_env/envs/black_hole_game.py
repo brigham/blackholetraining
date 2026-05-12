@@ -25,6 +25,7 @@ class Board:
 		tuple(i * [0]) for i in range(1, 7)
 	])
 	_filled: int = 0
+	_sparse_scoring = False
 
 	def next_move(self) -> int:
 		if self._filled % 2 == 0:
@@ -65,9 +66,27 @@ class Board:
 	def is_game_over(self) -> bool:
 		return self._filled >= 20
 
+	def _locked_in_score(self):
+		"""Returns score for all cells that are "locked-in": they have no empty neighbors."""
+		score = 0
+		for i in range(len(self._cells)):
+			for j in range(i + 1):
+				if self._cells[i][j] == 0:
+					continue
+				score += self._cells[i][j]
+				for cell in around(i, j):
+					if self._cells[cell.row][cell.col] == 0:
+						score -= self._cells[i][j]
+						break
+		return score
+
+
 	def score(self) -> int:
-		if self._filled < 20:
+		if self._sparse_scoring and self._filled < 20:
 			raise GameInProgressError
+
+		if not self._sparse_scoring:
+			return self._locked_in_score()
 
 		# Identify the unfilled cell
 		row = -1
@@ -216,6 +235,7 @@ def main():
 	board = Board()
 	while not board.is_game_over():
 		print_board(board)
+		print(board.score())
 
 		# move = ask_player()
 		move = random_move(board)

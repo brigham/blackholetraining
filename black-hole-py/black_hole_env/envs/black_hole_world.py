@@ -2,6 +2,7 @@ from io import StringIO
 
 import gymnasium
 import numpy as np
+import pygame
 from gymnasium import spaces
 
 from black_hole_env.envs import black_hole_game
@@ -13,8 +14,77 @@ _ALL_CELLS = [
 ]
 
 
+class BlackHoleRenderer:
+    BLOCK_WIDTH = 150
+    BLOCK_HEIGHT = 50
+    WINDOW_SIZE = (BLOCK_WIDTH * 6, BLOCK_HEIGHT * 6)
+
+    def __init__(self, render_mode, render_fps):
+        self.render_mode = render_mode
+        self.render_fps = render_fps
+        self.window = None
+        self.clock = None
+
+        if self.render_mode in ["human", "rgb_array"]:
+            pygame.init()
+            pygame.font.init()
+            self.font = pygame.font.Font(None, 36)
+
+        if self.render_mode == "human":
+            pygame.display.init()
+            self.window = pygame.display.set_mode(self.WINDOW_SIZE)
+            self.clock = pygame.time.Clock()
+
+    def render(self, board):
+        if self.render_mode not in ["human", "rgb_array"]:
+            return None
+
+        canvas = pygame.Surface(self.WINDOW_SIZE)
+        canvas.fill((255, 255, 255))
+        for i in range(6):
+            x_offset = (self.WINDOW_SIZE[0] - self.BLOCK_WIDTH * (i + 1)) / 2
+            y_offset = self.BLOCK_HEIGHT * i
+            for j in range(i + 1):
+                cell_value = board.at(i, j)
+                if cell_value == 0:
+                    color = (0, 0, 0)
+                elif cell_value > 0:
+                    color = (0, 255, 0)
+                else:
+                    color = (255, 0, 0)
+                pygame.draw.rect(
+                    canvas,
+                    color,
+                    pygame.Rect(x_offset + j * self.BLOCK_WIDTH, y_offset, self.BLOCK_WIDTH, self.BLOCK_HEIGHT))
+                # Draw the value in white text centered in the block if not zero
+                if cell_value != 0:
+                    text_surface = self.font.render(str(cell_value), True, (255, 255, 255))
+                    center_x = x_offset + j * self.BLOCK_WIDTH + self.BLOCK_WIDTH // 2
+                    center_y = y_offset + self.BLOCK_HEIGHT // 2
+                    text_rect = text_surface.get_rect(center=(center_x, center_y))
+                    canvas.blit(text_surface, text_rect)
+
+        if self.render_mode == "human":
+            # The following line copies our drawings from `canvas` to the visible window
+            self.window.blit(canvas, canvas.get_rect())
+            pygame.event.pump()
+            pygame.display.update()
+            self.clock.tick(self.render_fps)
+            return None
+        else:  # rgb_array
+            return np.transpose(
+                np.array(pygame.surfarray.pixels3d(canvas)), axes=(1, 0, 2)
+            )
+
+    def close(self):
+        if self.window is not None:
+            pygame.display.quit()
+        if self.render_mode in ["human", "rgb_array"]:
+            pygame.quit()
+
+
 class BlackHoleEnv(gymnasium.Env):
-    metadata = {"render_modes": ["ansi"], "render_fps": 4}
+    metadata = {"render_modes": ["ansi", "human", "rgb_array"], "render_fps": 24}
 
     def __init__(self, render_mode=None):
         assert render_mode is None or render_mode in self.metadata["render_modes"]
@@ -31,31 +101,56 @@ class BlackHoleEnv(gymnasium.Env):
 
         self.action_space = spaces.Discrete(len(_ALL_CELLS))
 
+        self.renderer = BlackHoleRenderer(self.render_mode, self.metadata["render_fps"])
+
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
         self.board = black_hole_game.Board()
-        return self._get_obs(), {}
+
+        if self.render_mode == "human":
+            self.renderer.render(self.board)
+
+        return self._get_obs(), {"board": self.board}
 
     def step(self, action):
         cell = _ALL_CELLS[action]
         truncated = False
+        initial_score = self.board.score()
         try:
             self.board = self.board.play(cell.row, cell.col)
         except black_hole_game.FilledCellError:
             truncated = True
         terminated = self.board.is_game_over()
-        reward = float(self.board.score()) if terminated else -0.5 if truncated else 0.0
+        reward = float(self.board.score() - initial_score) if not truncated else -100
         observation = self._get_obs()
-        info = {}
+        info = {"board": self.board}
+
+        if self.render_mode == "human":
+            self.renderer.render(self.board)
+            
         return observation, reward, terminated, truncated, info
 
     def _get_obs(self):
         # Explicitly setting the dtype to match the observation space
         return np.array([self.board.at(i.row, i.col) for i in _ALL_CELLS], dtype=np.int32)
 
+    def action_masks(self) -> np.ndarray:
+        """
+        Returns a boolean mask of valid actions. 
+        True means the action is valid (the cell is empty).
+        This is used by sb3-contrib's MaskablePPO.
+        """
+        return np.array([self.board.at(c.row, c.col) == 0 for c in _ALL_CELLS], dtype=bool)
+
     def render(self):
         if self.render_mode == "ansi":
             ss = StringIO()
             black_hole_game.print_board(self.board, ss)
             return ss
+        elif self.render_mode in ["human", "rgb_array"]:
+            return self.renderer.render(self.board)
         return None
+
+    def close(self):
+        if hasattr(self, "renderer"):
+            self.renderer.close()
