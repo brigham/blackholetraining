@@ -1,0 +1,206 @@
+export class OutOfBoundsError extends Error {
+    constructor(message?: string) {
+        super(message);
+        this.name = 'OutOfBoundsError';
+    }
+}
+
+export class FilledCellError extends Error {
+    constructor(message?: string) {
+        super(message);
+        this.name = 'FilledCellError';
+    }
+}
+
+export class GameOverError extends Error {
+    constructor(message?: string) {
+        super(message);
+        this.name = 'GameOverError';
+    }
+}
+
+export class GameInProgressError extends Error {
+    constructor(message?: string) {
+        super(message);
+        this.name = 'GameInProgressError';
+    }
+}
+
+export class Board {
+    private readonly _cells: ReadonlyArray<ReadonlyArray<number>>;
+    private readonly _filled: number;
+    private readonly _sparse_scoring: boolean;
+
+    constructor(
+        cells?: ReadonlyArray<ReadonlyArray<number>>,
+        filled: number = 0,
+        sparseScoring: boolean = false
+    ) {
+        if (cells) {
+            this._cells = cells;
+        } else {
+            const initialCells: number[][] = [];
+            for (let i = 1; i <= 6; i++) {
+                initialCells.push(new Array(i).fill(0));
+            }
+            this._cells = initialCells;
+        }
+        this._filled = filled;
+        this._sparse_scoring = sparseScoring;
+    }
+
+    public nextMove(): number {
+        if (this._filled % 2 === 0) {
+            return Math.floor(this._filled / 2) + 1;
+        }
+        return -(Math.floor(this._filled / 2) + 1);
+    }
+
+    private _isValid(row: number, col: number): boolean {
+        return (0 <= row && row < this._cells.length) && (0 <= col && col <= row);
+    }
+
+    public play(row: number, col: number): Board {
+        if (!this._isValid(row, col)) {
+            throw new OutOfBoundsError();
+        }
+
+        if (this._cells[row][col] !== 0) {
+            throw new FilledCellError();
+        }
+
+        if (this._filled >= 20) {
+            throw new GameOverError();
+        }
+
+        const cells: number[][] = [];
+        for (let i = 0; i < this._cells.length; i++) {
+            if (i === row) {
+                const newRow = [...this._cells[i]];
+                newRow[col] = this.nextMove();
+                cells.push(newRow);
+            } else {
+                cells.push([...this._cells[i]]);
+            }
+        }
+
+        return new Board(cells, this._filled + 1, this._sparse_scoring);
+    }
+
+    public at(row: number, col: number): number {
+        if (!this._isValid(row, col)) {
+            throw new OutOfBoundsError();
+        }
+        return this._cells[row][col];
+    }
+
+    public isGameOver(): boolean {
+        return this._filled >= 20;
+    }
+
+    private _lockedInScore(): { player1: number, player2: number } {
+        /** Returns score for all cells that are "locked-in": they have no empty neighbors. */
+        let player1Score = 0;
+        let player2Score = 0;
+        for (let i = 0; i < this._cells.length; i++) {
+            for (let j = 0; j <= i; j++) {
+                if (this._cells[i][j] === 0) {
+                    continue;
+                }
+                let isLockedIn = true;
+                for (const cell of around(i, j)) {
+                    if (this._cells[cell.row][cell.col] === 0) {
+                        isLockedIn = false;
+                        break;
+                    }
+                }
+                
+                if (isLockedIn) {
+                    if (this._cells[i][j] > 0) {
+                        player1Score += this._cells[i][j];
+                    } else if (this._cells[i][j] < 0) {
+                        player2Score += Math.abs(this._cells[i][j]);
+                    }
+                }
+            }
+        }
+        return { player1: player1Score, player2: player2Score };
+    }
+
+    public scores(): { player1: number, player2: number } {
+        if (this._sparse_scoring && this._filled < 20) {
+            throw new GameInProgressError();
+        }
+
+        if (!this._sparse_scoring) {
+            return this._lockedInScore();
+        }
+
+        let row = -1;
+        let col = -1;
+
+        for (let i = 0; i < this._cells.length; i++) {
+            let found = false;
+            for (let j = 0; j <= i; j++) {
+                if (this._cells[i][j] === 0) {
+                    row = i;
+                    col = j;
+                    found = true;
+                    break;
+                }
+            }
+            if (found) {
+                break;
+            }
+        }
+
+        if (row === -1) {
+            throw new Error("no unfilled cell");
+        }
+
+        let player1Score = 0;
+        let player2Score = 0;
+        
+        for (const cell of around(row, col)) {
+            const val = this._cells[cell.row][cell.col];
+            if (val > 0) {
+                player2Score += val; // Player 2 gets points for sucking Player 1 in
+            } else if (val < 0) {
+                player1Score += Math.abs(val); // Player 1 gets points for sucking Player 2 in
+            }
+        }
+
+        return { player1: player1Score, player2: player2Score };
+    }
+}
+
+export interface Cell {
+    row: number;
+    col: number;
+}
+
+export function* around(row: number, col: number): Generator<Cell> {
+    if (row - 1 >= 0) {
+        if (col - 1 >= 0) {
+            yield { row: row - 1, col: col - 1 };
+        }
+        if (col <= row - 1) {
+            yield { row: row - 1, col: col };
+        }
+    }
+
+    if (col - 1 >= 0) {
+        yield { row: row, col: col - 1 };
+    }
+
+    if (col + 1 <= row) {
+        yield { row: row, col: col + 1 };
+    }
+
+    if (row + 1 < 6) {
+        yield { row: row + 1, col: col };
+        if (col + 1 <= row + 1) {
+            yield { row: row + 1, col: col + 1 };
+        }
+    }
+}
