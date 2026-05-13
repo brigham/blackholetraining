@@ -17,6 +17,7 @@ export function ModelLoader({board, setBoard, players}: ModelLoaderProps) {
     // Status can be: 'loading', 'ready', 'thinking', 'error'
     const [status, setStatus] = useState<string>("loading");
     const [error, setError] = useState<Error | null>(null);
+    const [ranInferenceOnce, setRanInferenceOnce] = useState(false);
 
     // 1. Effect to load the model session once on component mount.
     useEffect(() => {
@@ -53,6 +54,7 @@ export function ModelLoader({board, setBoard, players}: ModelLoaderProps) {
 
         const makeAIMove = async () => {
             setStatus("thinking");
+            setRanInferenceOnce(true);
             try {
                 const bestMove = await runInference(board);
                 if (bestMove) {
@@ -74,18 +76,18 @@ export function ModelLoader({board, setBoard, players}: ModelLoaderProps) {
     }, [board, setBoard, status]);
 
     if (error) {
-        return <div>Error loading model: {error.message}</div>;
+        return <div>Error loading AI: {error.message}</div>;
     }
 
     if (status === "loading") {
-        return <div>Loading model...</div>;
+        return <div>Loading AI...</div>;
     }
 
     if (status === "thinking") {
-        return <div>Model is thinking...</div>;
+        return <div>AI is thinking...</div>;
     }
 
     return <>
-        <div>Model Loaded Successfully!</div>
+        {ranInferenceOnce ? <div>AI Loaded Successfully!</div> : null}
     </>;
 }
