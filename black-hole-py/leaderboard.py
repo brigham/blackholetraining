@@ -1,0 +1,314 @@
+import argparse
+import json
+import hashlib
+import os
+import random
+import gymnasium as gym
+
+from sb3_contrib import MaskablePPO
+from sb3_contrib.common.wrappers import ActionMasker
+import black_hole_env  # noqa: F401 (Registers the environment)
+from black_hole_env.wrappers import OpponentWrapper
+import bots
+
+LEADERBOARD_FILE = "leaderboard.json"
+DEFAULT_ELO = 1200
+K_FACTOR = 32
+
+
+def get_file_hash(filepath: str) -> str:
+    """Returns the SHA-256 hash of a file."""
+    if filepath.startswith("heuristic:"):
+        return hashlib.sha256(filepath.encode()).hexdigest()
+        
+    sha256 = hashlib.sha256()
+    with open(filepath, "rb") as f:
+        for chunk in iter(lambda: f.read(4096), b""):
+            sha256.update(chunk)
+    return sha256.hexdigest()
+
+
+def mask_fn(env: gym.Env):
+    """Helper to extract the action mask from the environment."""
+    return env.unwrapped.action_masks()
+
+
+class LeaderboardManager:
+    def __init__(self, filepath=LEADERBOARD_FILE):
+        self.filepath = filepath
+        self.data = self._load()
+
+    def _load(self):
+        if os.path.exists(self.filepath):
+            with open(self.filepath, "r") as f:
+                return json.load(f)
+        return {}
+
+    def _save(self):
+        with open(self.filepath, "w") as f:
+            json.dump(self.data, f, indent=4)
+
+    def add_model(self, filepath: str):
+        if not filepath.startswith("heuristic:") and not os.path.exists(filepath):
+            print(f"Error: File '{filepath}' does not exist.")
+            return
+
+        file_hash = get_file_hash(filepath)
+        if file_hash in self.data:
+            print(f"Model already exists in leaderboard (Elo: {self.data[file_hash]['elo']}).")
+            return
+
+        self.data[file_hash] = {
+            "filename": filepath,
+            "elo": DEFAULT_ELO,
+            "wins": 0,
+            "losses": 0,
+            "draws": 0,
+            "games": 0
+        }
+        self._save()
+        print(f"Added '{filepath}' to the leaderboard with hash {file_hash[:8]} and starting Elo {DEFAULT_ELO}.")
+
+    def remove_model(self, identifier: str):
+        """Removes a model by either exact hash or filename prefix."""
+        to_remove = []
+        for h, info in self.data.items():
+            if h.startswith(identifier) or info["filename"] == identifier:
+                to_remove.append(h)
+
+        if not to_remove:
+            print(f"No models found matching '{identifier}'.")
+            return
+
+        for h in to_remove:
+            del self.data[h]
+            print(f"Removed model {h[:8]}.")
+        self._save()
+
+    def get_matchup(self, mode: str):
+        """Returns a tuple of two model hashes to play against each other."""
+        hashes = list(self.data.keys())
+        if len(hashes) < 2:
+            return None, None
+
+        if mode == "random":
+            return random.sample(hashes, 2)
+        
+        elif mode == "intelligent":
+            # Pick Model A: The model with the fewest games played
+            hashes.sort(key=lambda h: self.data[h]["games"])
+            model_a = hashes[0]
+
+            # Pick Model B: The model closest in Elo to Model A
+            elo_a = self.data[model_a]["elo"]
+            remaining_hashes = hashes[1:]
+            remaining_hashes.sort(key=lambda h: abs(self.data[h]["elo"] - elo_a))
+            model_b = remaining_hashes[0]
+            
+            return model_a, model_b
+
+    def update_elo(self, hash_a: str, hash_b: str, score_a: float):
+        """
+        Updates Elo ratings for both models.
+        score_a: 1.0 for Win, 0.5 for Draw, 0.0 for Loss
+        """
+        elo_a = self.data[hash_a]["elo"]
+        elo_b = self.data[hash_b]["elo"]
+
+        expected_a = 1 / (1 + 10 ** ((elo_b - elo_a) / 400))
+        expected_b = 1 / (1 + 10 ** ((elo_a - elo_b) / 400))
+
+        self.data[hash_a]["elo"] = round(elo_a + K_FACTOR * (score_a - expected_a))
+        self.data[hash_b]["elo"] = round(elo_b + K_FACTOR * ((1.0 - score_a) - expected_b))
+
+        self.data[hash_a]["games"] += 1
+        self.data[hash_b]["games"] += 1
+
+        if score_a == 1.0:
+            self.data[hash_a]["wins"] += 1
+            self.data[hash_b]["losses"] += 1
+        elif score_a == 0.0:
+            self.data[hash_a]["losses"] += 1
+            self.data[hash_b]["wins"] += 1
+        else:
+            self.data[hash_a]["draws"] += 1
+            self.data[hash_b]["draws"] += 1
+
+        self._save()
+
+    def verify_integrity(self, model_hash: str) -> bool:
+        """Ensures the file on disk matches the hash recorded in the leaderboard."""
+        filepath = self.data[model_hash]["filename"]
+        if filepath.startswith("heuristic:"):
+            return True
+            
+        if not os.path.exists(filepath):
+            print(f"Error: {filepath} is missing from disk!")
+            return False
+        
+        current_hash = get_file_hash(filepath)
+        if current_hash != model_hash:
+            print(f"Error: Integrity check failed for {filepath}!")
+            print(f"Expected hash: {model_hash[:8]}... but got {current_hash[:8]}...")
+            print("It looks like this model was accidentally overwritten. Please add it as a new model.")
+            return False
+        return True
+
+    def display(self):
+        if not self.data:
+            print("Leaderboard is empty.")
+            return
+
+        print(f"\n{'Rank':<5} | {'Elo':<6} | {'Hash':<8} | {'W-L-D':<12} | {'Games':<5} | {'Filename'}")
+        print("-" * 75)
+        
+        # Sort by Elo descending
+        sorted_models = sorted(self.data.items(), key=lambda item: item[1]["elo"], reverse=True)
+        
+        for i, (h, stats) in enumerate(sorted_models, 1):
+            wld = f"{stats['wins']}-{stats['losses']}-{stats['draws']}"
+            print(f"{i:<5} | {stats['elo']:<6} | {h[:8]:<8} | {wld:<12} | {stats['games']:<5} | {stats['filename']}")
+        print("\n")
+
+
+class ModelArena:
+    @staticmethod
+    def play_match(manager: LeaderboardManager, hash_a: str, hash_b: str, num_games: int):
+        # 1. Verify files haven't been corrupted/overwritten
+        if not manager.verify_integrity(hash_a) or not manager.verify_integrity(hash_b):
+            return
+        
+        file_a = manager.data[hash_a]["filename"]
+        file_b = manager.data[hash_b]["filename"]
+        
+        print(f"Loading Model A: {file_a} (Hash: {hash_a[:8]})")
+        if file_a.startswith("heuristic:"):
+            model_a = getattr(bots, file_a.split(":")[1])()
+        else:
+            model_a = MaskablePPO.load(file_a)
+        
+        print(f"Loading Model B: {file_b} (Hash: {hash_b[:8]})")
+        if file_b.startswith("heuristic:"):
+            model_b = getattr(bots, file_b.split(":")[1])()
+        else:
+            model_b = MaskablePPO.load(file_b)
+
+        # 2. Setup Opponent callback wrapper for Model B
+        def get_opponent_callback(env_instance):
+            def model_action_fn(obs, env, board=None, *args, **kwargs):
+                if hasattr(model_b, 'get_opponent_action'):
+                    return model_b.get_opponent_action(obs, env, board)
+                else:
+                    action_masks = env.unwrapped.action_masks()
+                    # Stochastic moves for variety over 50 games
+                    action, _ = model_b.predict(obs, action_masks=action_masks, deterministic=False)
+                    return action
+            return model_action_fn
+
+        # 3. Setup environment
+        env = gym.make("black_hole_env/BlackHoleEnv-v0")
+        env = OpponentWrapper(env, get_opponent_callback(env))
+        env = ActionMasker(env, mask_fn)
+
+        print(f"\nStarting {num_games} games...")
+        
+        stats = {"A_wins": 0, "B_wins": 0, "Draws": 0}
+
+        # 4. Play Loop
+        for i in range(num_games):
+            obs, info = env.reset()
+            total_reward = 0
+            done = False
+            
+            while not done:
+                action_masks = mask_fn(env)
+                
+                if hasattr(model_a, 'get_opponent_action'):
+                    action = model_a.get_opponent_action(obs, env, info.get('board'))
+                else:
+                    # Model A also plays stochastically to ensure game variety
+                    action, _ = model_a.predict(obs, action_masks=action_masks, deterministic=False)
+                    
+                obs, reward, terminated, truncated, info = env.step(action)
+                total_reward += reward
+                done = terminated or truncated
+
+            # Process match outcome (From perspective of Model A)
+            if total_reward > 0:
+                stats["A_wins"] += 1
+                manager.update_elo(hash_a, hash_b, score_a=1.0)
+            elif total_reward < 0:
+                stats["B_wins"] += 1
+                manager.update_elo(hash_a, hash_b, score_a=0.0)
+            else:
+                stats["Draws"] += 1
+                manager.update_elo(hash_a, hash_b, score_a=0.5)
+                
+            # Print progress bar equivalent
+            if (i + 1) % 10 == 0 or (i + 1) == num_games:
+                print(f"Game {i + 1}/{num_games} completed.")
+
+        env.close()
+
+        print(f"\nMatch Results ({num_games} Games):")
+        print(f"Model A ({hash_a[:8]}) Wins: {stats['A_wins']}")
+        print(f"Model B ({hash_b[:8]}) Wins: {stats['B_wins']}")
+        print(f"Draws: {stats['Draws']}\n")
+        
+        print("Updated Standings:")
+        manager.display()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Manage and evaluate Black Hole models on an Elo leaderboard.")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # Add command
+    parser_add = subparsers.add_parser("add", help="Add a model to the leaderboard.")
+    parser_add.add_argument("filepaths", type=str, nargs="+", help="Path(s) to the saved MaskablePPO .zip file(s).")
+    parser_add.add_argument("--heuristic", action="store_true", help="Indicates the filepath is a heuristic model name instead of a path.")
+
+    # Remove command
+    parser_remove = subparsers.add_parser("remove", help="Remove a model from the leaderboard.")
+    parser_remove.add_argument("identifiers", type=str, nargs="+", help="Hash(es) (or beginning of hash) or filename(s) of the model(s) to remove.")
+
+    # List command
+    subparsers.add_parser("list", help="Display the leaderboard.")
+
+    # Play command
+    parser_play = subparsers.add_parser("play", help="Play models against each other to update Elo.")
+    parser_play.add_argument("--mode", type=str, choices=["random", "intelligent"], default="intelligent",
+                             help="How to pick the models to play. Default is 'intelligent'.")
+    parser_play.add_argument("--games", type=int, default=50,
+                             help="Number of games to play in the match. Default is 50.")
+
+    args = parser.parse_args()
+    manager = LeaderboardManager()
+
+    if args.command == "add":
+        for filepath in args.filepaths:
+            if getattr(args, 'heuristic', False):
+                manager.add_model(f"heuristic:{filepath}")
+            else:
+                manager.add_model(filepath)
+
+    elif args.command == "remove":
+        for identifier in args.identifiers:
+            manager.remove_model(identifier)
+
+    elif args.command == "list":
+        manager.display()
+
+    elif args.command == "play":
+        hash_a, hash_b = manager.get_matchup(args.mode)
+        if not hash_a or not hash_b:
+            print("You need at least 2 models in the leaderboard to run a match.")
+            print("Use the 'add' command to register more models.")
+            return
+            
+        print(f"Matchmaking ({args.mode}): Preparing to play {hash_a[:8]} vs {hash_b[:8]}")
+        ModelArena.play_match(manager, hash_a, hash_b, args.games)
+
+
+if __name__ == "__main__":
+    main()
