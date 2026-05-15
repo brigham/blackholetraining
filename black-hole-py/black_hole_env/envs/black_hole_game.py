@@ -74,7 +74,6 @@ _AROUND_CHANGED_ROWS_MAP = {
     for col in range(row + 1)
 }
 
-
 _BOARD_DEFAULT_CELLS = tuple([
     tuple(i * [0]) for i in range(1, 7)
 ])
@@ -122,25 +121,19 @@ class Board:
 
         # Create a new board
         new_cells: list[tuple[int, ...]] = [(), (), (), (), (), ()]
-        for i in range(6): # range(len(self._cells)):
+        for i in range(6):
+            old_cell = self._cells[i]
             if i == row:
-                new_cells_row = list(self._cells[i])
-                new_cells_row[col] = self._next_move
-                new_cells[i] = tuple(new_cells_row)
+                new_cells[i] = old_cell[:col] + (self._next_move,) + old_cell[col + 1:]
             else:
-                new_cells[i] = self._cells[i]
-
-        # new_cells: tuple[tuple[int, ...], ...] = tuple(
-        #     row_tup if i != row else tuple(v if j != col else self.next_move() for j, v in enumerate(row_tup))
-        #     for i, row_tup in enumerate(self._cells)
-        # )
+                new_cells[i] = old_cell
 
         changed_rows: tuple[tuple[int, ...], ...] = _AROUND_CHANGED_ROWS_MAP[(row, col)]
-        new_open: list[tuple[int, ...]] = [(), (), (), (), (), ()]
         new_score = self._score
         if self._open[row][col] == 0:
             new_score += new_cells[row][col]
 
+        new_open: list[tuple[int, ...]] = [(), (), (), (), (), ()]
         for row in range(6):
             if not changed_rows[row]:
                 new_open[row] = self._open[row]
@@ -154,7 +147,6 @@ class Board:
 
         new_next_move = -self._next_move if self._next_move > 0 else -self._next_move + 1
         return Board(tuple(new_cells), tuple(new_open), new_next_move, new_score, self._sparse_scoring)
-        # return Board(_cells=tuple(new_cells), _open=tuple(new_open), _next_move=new_next_move, _score=new_score, _sparse_scoring=self._sparse_scoring)
 
     def at(self, row: int, col: int) -> int:
         try:
