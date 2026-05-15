@@ -75,7 +75,7 @@ _AROUND_CHANGED_ROWS_MAP = {
 }
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class Board:
     _cells: tuple[tuple[int, ...], ...] = tuple([
         tuple(i * [0]) for i in range(1, 7)
@@ -83,7 +83,7 @@ class Board:
     _open: tuple[tuple[int, ...], ...] = tuple([
         tuple(len(around(row, col)) for col in range(row + 1)) for row in range(6)
     ])
-    _filled: int = 0
+    _next_move: int = 1
     _score: int = 0
     _sparse_scoring: bool = False
 
@@ -91,10 +91,7 @@ class Board:
         if self.is_game_over():
             raise GameOverError
 
-        if self._filled % 2 == 0:
-            return self._filled // 2 + 1
-
-        return -(self._filled // 2 + 1)
+        return self._next_move
 
     def _is_valid(self, row: int, col: int) -> bool:
         return (0 <= row < len(self._cells)) and (0 <= col <= row)
@@ -106,7 +103,7 @@ class Board:
         except IndexError:
             raise OutOfBoundsError
 
-        if self._filled >= 20:
+        if self._next_move == 11:
             raise GameOverError
 
         # Create a new board
@@ -114,7 +111,7 @@ class Board:
         for i in range(6): # range(len(self._cells)):
             if i == row:
                 new_cells_row = list(self._cells[i])
-                new_cells_row[col] = self.next_move()
+                new_cells_row[col] = self._next_move
                 new_cells[i] = tuple(new_cells_row)
             else:
                 new_cells[i] = self._cells[i]
@@ -141,7 +138,9 @@ class Board:
                         new_score += new_cells[row][col]
                 new_open[row] = tuple(new_open_row)
 
-        return Board(_cells=tuple(new_cells), _open=tuple(new_open), _filled=self._filled + 1, _score=new_score, _sparse_scoring=self._sparse_scoring)
+        new_next_move = -self._next_move if self._next_move > 0 else -self._next_move + 1
+        return Board(tuple(new_cells), tuple(new_open), new_next_move, new_score, self._sparse_scoring)
+        # return Board(_cells=tuple(new_cells), _open=tuple(new_open), _next_move=new_next_move, _score=new_score, _sparse_scoring=self._sparse_scoring)
 
     def at(self, row: int, col: int) -> int:
         try:
@@ -150,7 +149,7 @@ class Board:
             raise OutOfBoundsError
 
     def is_game_over(self) -> bool:
-        return self._filled >= 20
+        return self._next_move == 11
 
     @cached_property
     def _locked_in_score(self):
@@ -168,7 +167,7 @@ class Board:
         return score
 
     def score(self) -> int:
-        if self._sparse_scoring and self._filled < 20:
+        if self._sparse_scoring and self._next_move != 11:
             return 0
 
         if not self._sparse_scoring:
