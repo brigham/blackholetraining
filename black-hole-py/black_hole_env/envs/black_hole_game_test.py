@@ -1,6 +1,6 @@
 import unittest
 
-from black_hole_env.envs.black_hole_game import Board, GameOverError, around, Cell
+from black_hole_env.envs.black_hole_game import Board, GameOverError, _around, Cell
 
 
 class BoardTestCase(unittest.TestCase):
@@ -315,49 +315,49 @@ class BoardTestCase(unittest.TestCase):
         self.assertTrue(board.is_game_over())
 
     def test_around(self):
-        self.assertEqual(set(around(0, 0)), {Cell(row=1, col=0), Cell(row=1, col=1)})
-        self.assertEqual(set(around(1, 0)),
+        self.assertEqual(set(_around(0, 0)), {Cell(row=1, col=0), Cell(row=1, col=1)})
+        self.assertEqual(set(_around(1, 0)),
                          {Cell(row=1, col=1), Cell(row=2, col=0), Cell(row=2, col=1), Cell(row=0, col=0)})
-        self.assertEqual(set(around(1, 1)),
+        self.assertEqual(set(_around(1, 1)),
                          {Cell(row=1, col=0), Cell(row=2, col=2), Cell(row=2, col=1), Cell(row=0, col=0)})
-        self.assertEqual(set(around(2, 0)),
+        self.assertEqual(set(_around(2, 0)),
                          {Cell(row=1, col=0), Cell(row=3, col=1), Cell(row=2, col=1), Cell(row=3, col=0)})
-        self.assertEqual(set(around(2, 1)),
+        self.assertEqual(set(_around(2, 1)),
                          {Cell(row=3, col=1), Cell(row=1, col=1), Cell(row=2, col=0), Cell(row=2, col=2),
                           Cell(row=1, col=0), Cell(row=3, col=2)})
-        self.assertEqual(set(around(2, 2)),
+        self.assertEqual(set(_around(2, 2)),
                          {Cell(row=1, col=1), Cell(row=3, col=3), Cell(row=2, col=1), Cell(row=3, col=2)})
-        self.assertEqual(set(around(3, 0)),
+        self.assertEqual(set(_around(3, 0)),
                          {Cell(row=3, col=1), Cell(row=4, col=0), Cell(row=2, col=0), Cell(row=4, col=1)})
-        self.assertEqual(set(around(3, 1)),
+        self.assertEqual(set(_around(3, 1)),
                          {Cell(row=2, col=1), Cell(row=2, col=0), Cell(row=4, col=2), Cell(row=3, col=0),
                           Cell(row=3, col=2), Cell(row=4, col=1)})
-        self.assertEqual(set(around(3, 2)),
+        self.assertEqual(set(_around(3, 2)),
                          {Cell(row=2, col=1), Cell(row=4, col=3), Cell(row=3, col=1), Cell(row=4, col=2),
                           Cell(row=3, col=3), Cell(row=2, col=2)})
-        self.assertEqual(set(around(3, 3)),
+        self.assertEqual(set(_around(3, 3)),
                          {Cell(row=4, col=3), Cell(row=3, col=2), Cell(row=4, col=4), Cell(row=2, col=2)})
-        self.assertEqual(set(around(4, 0)),
+        self.assertEqual(set(_around(4, 0)),
                          {Cell(row=5, col=0), Cell(row=4, col=1), Cell(row=5, col=1), Cell(row=3, col=0)})
-        self.assertEqual(set(around(4, 1)),
+        self.assertEqual(set(_around(4, 1)),
                          {Cell(row=4, col=0), Cell(row=3, col=1), Cell(row=5, col=1), Cell(row=4, col=2),
                           Cell(row=3, col=0), Cell(row=5, col=2)})
-        self.assertEqual(set(around(4, 2)),
+        self.assertEqual(set(_around(4, 2)),
                          {Cell(row=4, col=3), Cell(row=3, col=1), Cell(row=5, col=3), Cell(row=3, col=2),
                           Cell(row=4, col=1), Cell(row=5, col=2)})
-        self.assertEqual(set(around(4, 3)),
+        self.assertEqual(set(_around(4, 3)),
                          {Cell(row=4, col=4), Cell(row=5, col=4), Cell(row=4, col=2), Cell(row=3, col=3),
                           Cell(row=5, col=3), Cell(row=3, col=2)})
-        self.assertEqual(set(around(4, 4)),
+        self.assertEqual(set(_around(4, 4)),
                          {Cell(row=5, col=5), Cell(row=5, col=4), Cell(row=3, col=3), Cell(row=4, col=3)})
-        self.assertEqual(set(around(5, 0)), {Cell(row=4, col=0), Cell(row=5, col=1)})
-        self.assertEqual(set(around(5, 1)),
+        self.assertEqual(set(_around(5, 0)), {Cell(row=4, col=0), Cell(row=5, col=1)})
+        self.assertEqual(set(_around(5, 1)),
                          {Cell(row=5, col=0), Cell(row=4, col=0), Cell(row=4, col=1), Cell(row=5, col=2)})
-        self.assertEqual(set(around(5, 2)),
+        self.assertEqual(set(_around(5, 2)),
                          {Cell(row=5, col=3), Cell(row=4, col=1), Cell(row=5, col=1), Cell(row=4, col=2)})
-        self.assertEqual(set(around(5, 3)),
+        self.assertEqual(set(_around(5, 3)),
                          {Cell(row=5, col=2), Cell(row=5, col=4), Cell(row=4, col=2), Cell(row=4, col=3)})
-        self.assertEqual(set(around(5, 4)),
+        self.assertEqual(set(_around(5, 4)),
                          {Cell(row=4, col=4), Cell(row=5, col=3), Cell(row=5, col=5), Cell(row=4, col=3)})
 
     def test_score(self):

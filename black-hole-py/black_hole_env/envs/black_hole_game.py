@@ -1,7 +1,6 @@
 import dataclasses
 import random
 import sys
-from functools import cached_property
 from typing import Generator
 
 
@@ -31,7 +30,25 @@ class Cell:
     col: int
 
 
-def _around(row: int, col: int) -> Generator[Cell]:
+_INDEX_TO_ROW_COL = [
+    (row, col)
+    for row in range(6)
+    for col in range(row + 1)
+]
+
+
+def _row_col_to_index(row: int, col: int) -> int:
+    return row * (row + 1) // 2 + col
+
+
+_ROW_COL_TO_INDEX = {
+    (row, col): _row_col_to_index(row, col)
+    for row in range(6)
+    for col in range(row + 1)
+}
+
+
+def _gen_around(row: int, col: int) -> Generator[Cell]:
     if row - 1 >= 0:
         if col - 1 >= 0:
             yield Cell(row - 1, col - 1)
@@ -50,44 +67,54 @@ def _around(row: int, col: int) -> Generator[Cell]:
             yield Cell(row + 1, col + 1)
 
 
+_AROUND_LIST: tuple[tuple[int, ...], ...] = tuple(
+    tuple(_row_col_to_index(cell.row, cell.col) for cell in _gen_around(row, col))
+    for row in range(6)
+    for col in range(row + 1)
+)
+
 _AROUND_MAP = {
-    (row, col): list(_around(row, col))
+    (row, col): list(_gen_around(row, col))
     for row in range(6)
     for col in range(row + 1)
 }
 
-def _build_changed_rows(row, col) -> tuple[tuple[int, ...], ...]:
-    changed_rows: list[list[int]] = [[], [], [], [], [], []]
 
-    for cell in around(row, col):
-        changed_rows[cell.row].append(cell.col)
+def _build_changed_indexes(row, col) -> tuple[int, ...]:
+    changed_indexes: list[int] = [index for index in _around_direct(row, col)]
 
-    return tuple(tuple(x) for x in changed_rows)
+    return tuple(changed_indexes)
 
-def around(row: int, col: int) -> list[Cell]:
+
+def _around_direct(row: int, col: int) -> list[int]:
+    index = _row_col_to_index(row, col)
+    return _AROUND_LIST[index]
+
+
+def _around(row: int, col: int) -> list[Cell]:
     return _AROUND_MAP[(row, col)]
 
 
-_AROUND_CHANGED_ROWS_MAP = {
-    (row, col): _build_changed_rows(row, col)
+_AROUND_CHANGED_INDEXES_LIST = [
+    _build_changed_indexes(row, col)
     for row in range(6)
     for col in range(row + 1)
-}
+]
 
-_BOARD_DEFAULT_CELLS = tuple([
-    tuple(i * [0]) for i in range(1, 7)
-])
-_BOARD_DEFAULT_OPEN = tuple([
-    tuple(len(around(row, col)) for col in range(row + 1)) for row in range(6)
-])
+_BOARD_DEFAULT_CELLS = tuple([0] * 21)
+_BOARD_DEFAULT_OPEN = tuple(
+    len(_around_direct(row, col))
+    for row in range(6)
+    for col in range(row + 1)
+)
 
 
 class Board:
     __slots__ = ('_cells', '_open', '_next_move', '_score', '_sparse_scoring')
 
     def __init__(self,
-                 _cells: tuple[tuple[int, ...], ...] = _BOARD_DEFAULT_CELLS,
-                 _open: tuple[tuple[int, ...], ...] = _BOARD_DEFAULT_OPEN,
+                 _cells: tuple[int, ...] = _BOARD_DEFAULT_CELLS,
+                 _open: tuple[int, ...] = _BOARD_DEFAULT_OPEN,
                  _next_move: int = 1,
                  _score: int = 0,
                  _sparse_scoring: bool = False):
@@ -96,6 +123,11 @@ class Board:
         self._next_move = _next_move
         self._score = _score
         self._sparse_scoring = _sparse_scoring
+
+    @property
+    def dangerous_cells(self):
+        """This is an internal representation, so best not to rely on it if possible. Only for performance."""
+        return self._cells
 
     def __repr__(self):
         return f"Board(cells={self._cells}, next_move={self._next_move}, score={self._score})"
@@ -110,8 +142,12 @@ class Board:
         return (0 <= row < len(self._cells)) and (0 <= col <= row)
 
     def play(self, row: int, col: int) -> 'Board':
+        play_index = _ROW_COL_TO_INDEX[(row, col)]
+        return self.play_direct(play_index)
+
+    def play_direct(self, play_index: int) -> 'Board':
         try:
-            if self._cells[row][col] != 0:
+            if self._cells[play_index] != 0:
                 raise FilledCellError
         except IndexError:
             raise OutOfBoundsError
@@ -120,94 +156,41 @@ class Board:
             raise GameOverError
 
         # Create a new board
-        new_cells: list[tuple[int, ...]] = [(), (), (), (), (), ()]
-        for i in range(6):
-            old_cell = self._cells[i]
-            if i == row:
-                new_cells[i] = old_cell[:col] + (self._next_move,) + old_cell[col + 1:]
-            else:
-                new_cells[i] = old_cell
+        old_cells = self._cells
+        new_cells: tuple[int, ...] = old_cells[:play_index] + (self._next_move,) + old_cells[play_index + 1:]
 
-        changed_rows: tuple[tuple[int, ...], ...] = _AROUND_CHANGED_ROWS_MAP[(row, col)]
         new_score = self._score
-        if self._open[row][col] == 0:
-            new_score += new_cells[row][col]
+        if self._open[play_index] == 0:
+            new_score += new_cells[play_index]
 
-        new_open: list[tuple[int, ...]] = [(), (), (), (), (), ()]
-        for row in range(6):
-            if not changed_rows[row]:
-                new_open[row] = self._open[row]
-            else:
-                new_open_row = list(self._open[row])
-                for col in changed_rows[row]:
-                    new_open_row[col] -= 1
-                    if new_open_row[col] == 0:
-                        new_score += new_cells[row][col]
-                new_open[row] = tuple(new_open_row)
+        changed_indexes: tuple[int, ...] = _AROUND_CHANGED_INDEXES_LIST[play_index]
+        new_open: list[int] = list(self._open)
+        for index in changed_indexes:
+            new_open[index] -= 1
+            if new_open[index] == 0:
+                new_score += new_cells[index]
 
         new_next_move = -self._next_move if self._next_move > 0 else -self._next_move + 1
-        return Board(tuple(new_cells), tuple(new_open), new_next_move, new_score, self._sparse_scoring)
+        return Board(new_cells, tuple(new_open), new_next_move, new_score, self._sparse_scoring)
 
     def at(self, row: int, col: int) -> int:
+        at_index = _ROW_COL_TO_INDEX[(row, col)]
+        return self.at_direct(at_index)
+
+    def at_direct(self, at_index: int) -> int:
         try:
-            return self._cells[row][col]
+            return self._cells[at_index]
         except IndexError:
             raise OutOfBoundsError
 
     def is_game_over(self) -> bool:
         return self._next_move == 11
 
-    @cached_property
-    def _locked_in_score(self):
-        """Returns score for all cells that are "locked-in": they have no empty neighbors."""
-        score = 0
-        for i in range(len(self._cells)):
-            for j in range(i + 1):
-                if self._cells[i][j] == 0:
-                    continue
-                score += self._cells[i][j]
-                for cell in around(i, j):
-                    if self._cells[cell.row][cell.col] == 0:
-                        score -= self._cells[i][j]
-                        break
-        return score
-
     def score(self) -> int:
         if self._sparse_scoring and self._next_move != 11:
             return 0
 
-        if not self._sparse_scoring:
-            return self._score
-
-        # Identify the unfilled cell
-        row = -1
-        col = -1
-
-        for i in range(len(self._cells)):
-            for j in range(i + 1):
-                if self._cells[i][j] == 0:
-                    row = i
-                    col = j
-                    break
-            else:
-                continue
-            break
-
-        if row == -1:
-            raise Exception("no unfilled cell")
-
-        score = 0
-        for cell in around(row, col):
-            score -= self._cells[cell.row][cell.col]
-
-        return score
-
-
-#            ┌───┐
-#            │XXX│
-#          ┌─┴─┬─┴─┐
-#          │YYY│ZZZ│
-#        |AAA|BBB|CCC|
+        return self._score
 
 
 def print_board(b: Board, out=sys.stdout):
