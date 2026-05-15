@@ -8,6 +8,7 @@ version = "0.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "gymnasium" },
+    { name = "numpy" },
     { name = "pre-commit" },
     { name = "pygame" },
 ]
@@ -15,6 +16,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "gymnasium" },
+    { name = "numpy", specifier = ">=2.4.4" },
     { name = "pre-commit" },
     { name = "pygame", specifier = ">=2.1.3" },
 ]

@@ -1,1 +1,3 @@
 from black_hole_env.wrappers.opponent_wrapper import OpponentWrapper, get_opponent_action
+from black_hole_env.wrappers.augmentation_wrapper import AugmentationWrapper
+from black_hole_env.wrappers.record_custom_statistics_wrapper import RecordCustomStatisticsWrapper
