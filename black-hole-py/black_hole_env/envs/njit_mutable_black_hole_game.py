@@ -2,10 +2,9 @@ import dataclasses
 from typing import Generator
 
 import numpy as np
-from numba import njit
+from numba import njit, int8, int64, boolean
+from numba.experimental import jitclass
 from numpy.typing import NDArray
-
-from black_hole_env.envs.black_hole_game import GameOverError, FilledCellError, OutOfBoundsError
 
 
 @dataclasses.dataclass(frozen=True)
@@ -20,7 +19,7 @@ _INDEX_TO_ROW_COL = [
     for col in range(row + 1)
 ]
 
-
+@njit(cache=True)
 def _row_col_to_index(row: int, col: int) -> int:
     return row * (row + 1) // 2 + col
 
@@ -96,50 +95,26 @@ _BOARD_DEFAULT_OPEN = tuple(
     for col in range(row + 1)
 )
 
-
-@njit(cache=True)
-def _play_direct(play_index: int, next_move: int, filled: int, cells: NDArray[np.int8], open_arr: NDArray[np.int8],
-                 history: NDArray[np.int8], score: int, around_changed: NDArray[np.int8]) -> int:
-    history[filled] = play_index
-    cells[play_index] = next_move
-    if open_arr[play_index] == 0:
-        score += cells[play_index]
-    changed_indexes = around_changed[play_index]
-    for index in changed_indexes:
-        if index == -1:
-            break
-        open_arr[index] -= 1
-        if open_arr[index] == 0:
-            score += cells[index]
-
-    return score
+_BOARD_DEFAULT_CELLS_ARR: NDArray[np.int8] = np.array(_BOARD_DEFAULT_CELLS, dtype=np.int8)
+_BOARD_DEFAULT_OPEN_ARR: NDArray[np.int8] = np.array(_BOARD_DEFAULT_OPEN, dtype=np.int8)
 
 
-@njit(cache=True)
-def _undo_direct(play_index: int, cells: NDArray[np.int8], open_arr: NDArray[np.int8], score: int,
-                 around_changed: NDArray[np.int8]) -> int:
-    if open_arr[play_index] == 0:
-        score -= cells[play_index]
+spec = [
+    ('_cells', int8[:]),
+    ('_open', int8[:]),
+    ('_history', int8[:]),
+    ('_next_move', int64),
+    ('_filled', int64),
+    ('_score', int64),
+    ('_sparse_scoring', boolean)
+]
 
-    cells[play_index] = 0
-
-    changed_indexes = around_changed[play_index]
-    for index in changed_indexes:
-        if index == -1:
-            break
-        open_arr[index] += 1
-        if open_arr[index] == 1:
-            score -= cells[index]
-    return score
-
-@njit
+@jitclass(spec)
 class Board:
-    __slots__ = ('_cells', '_open', '_history', '_next_move', '_filled', '_score', '_sparse_scoring')
-
     def __init__(self, _sparse_scoring: bool = False):
-        self._cells: NDArray[np.int8] = np.array(_BOARD_DEFAULT_CELLS)
-        self._open: NDArray[np.int8] = np.array(_BOARD_DEFAULT_OPEN)
-        self._history: NDArray[np.int8] = np.full(21, -1, dtype=np.int8)
+        self._cells = _BOARD_DEFAULT_CELLS_ARR.copy()
+        self._open = _BOARD_DEFAULT_OPEN_ARR.copy()
+        self._history = np.full(21, -1, dtype=np.int8)
         self._next_move = 1
         self._filled = 0
         self._score = 0
@@ -150,12 +125,9 @@ class Board:
         """This is an internal representation, so best not to rely on it if possible. Only for performance."""
         return self._cells
 
-    def __repr__(self):
-        return f"Board(cells={self._cells}, next_move={self._next_move}, score={self._score})"
-
     def next_move(self) -> int:
         if self.is_game_over():
-            raise GameOverError
+            raise ValueError("GameOverError")
 
         return self._next_move
 
@@ -163,25 +135,34 @@ class Board:
         return (0 <= row < len(self._cells)) and (0 <= col <= row)
 
     def play(self, row: int, col: int) -> 'Board':
-        play_index = _ROW_COL_TO_INDEX[(row, col)]
+        play_index = _row_col_to_index(row, col)
         return self.play_direct(play_index)
 
     def play_direct(self, play_index: int) -> 'Board':
         cells = self._cells
-        try:
-            if cells[play_index] != 0:
-                raise FilledCellError
-        except IndexError:
-            raise OutOfBoundsError
+        if play_index < 0 or play_index >= len(cells):
+            raise ValueError("OutOfBoundsError")
+        if cells[play_index] != 0:
+            raise ValueError("FilledCellError")
 
         if self._next_move == 11:
-            raise GameOverError
+            raise ValueError("GameOverError")
 
         history = self._history
         open_arr = self._open
 
-        self._score = _play_direct(play_index, self._next_move, self._filled, cells, open_arr, history, self._score,
-                                   _AROUND_CHANGED_NPARRAY)
+        history[self._filled] = play_index
+        cells[play_index] = self._next_move
+        if open_arr[play_index] == 0:
+            self._score += cells[play_index]
+        changed_indexes = _AROUND_CHANGED_NPARRAY[play_index]
+        for index in changed_indexes:
+            if index == -1:
+                break
+            open_arr[index] -= 1
+            if open_arr[index] == 0:
+                self._score += cells[index]
+
         self._filled += 1
         self._next_move = -self._next_move if self._next_move > 0 else -self._next_move + 1
 
@@ -195,20 +176,30 @@ class Board:
         self._history[self._filled - 1] = -1
         self._filled -= 1
 
-        self._score = _undo_direct(play_index, self._cells, self._open, self._score, _AROUND_CHANGED_NPARRAY)
+        if self._open[play_index] == 0:
+            self._score -= self._cells[play_index]
+
+        self._cells[play_index] = 0
+
+        changed_indexes = _AROUND_CHANGED_NPARRAY[play_index]
+        for index in changed_indexes:
+            if index == -1:
+                break
+            self._open[index] += 1
+            if self._open[index] == 1:
+                self._score -= self._cells[index]
 
         self._next_move = -(self._next_move - 1) if self._next_move > 0 else -self._next_move
         return self
 
     def at(self, row: int, col: int) -> int:
-        at_index = _ROW_COL_TO_INDEX[(row, col)]
+        at_index = _row_col_to_index(row, col)
         return self.at_direct(at_index)
 
     def at_direct(self, at_index: int) -> int:
-        try:
-            return self._cells[at_index]
-        except IndexError:
-            raise OutOfBoundsError
+        if at_index < 0 or at_index >= len(self._cells):
+            raise ValueError("OutOfBoundsError")
+        return self._cells[at_index]
 
     def is_game_over(self) -> bool:
         return self._next_move == 11

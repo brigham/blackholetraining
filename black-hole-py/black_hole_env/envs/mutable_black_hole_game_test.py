@@ -1,6 +1,6 @@
 import unittest
 
-from black_hole_env.envs.mutable_black_hole_game import Board, GameOverError, _around, Cell
+from black_hole_env.envs.njit_mutable_black_hole_game import Board, _around, Cell
 
 
 class BoardTestCase(unittest.TestCase):
@@ -47,7 +47,9 @@ class BoardTestCase(unittest.TestCase):
         board = board.play(5, 3)
         self.assertEqual(board.next_move(), -10)
         board = board.play(5, 4)
-        self.assertRaises(GameOverError, lambda: board.next_move())
+        with self.assertRaises(ValueError) as context:
+            board.next_move()
+        self.assertEqual(str(context.exception), "GameOverError")
 
     def test_next_move_sparse_scoring(self):
         board = Board(_sparse_scoring=True)
@@ -92,7 +94,9 @@ class BoardTestCase(unittest.TestCase):
         board = board.play(5, 3)
         self.assertEqual(board.next_move(), -10)
         board = board.play(5, 4)
-        self.assertRaises(GameOverError, lambda: board.next_move())
+        with self.assertRaises(ValueError) as context:
+            board.next_move()
+        self.assertEqual(str(context.exception), "GameOverError")
 
     def test_at(self):
         board = Board()
