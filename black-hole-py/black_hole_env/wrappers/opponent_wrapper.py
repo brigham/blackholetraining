@@ -1,7 +1,6 @@
 import gymnasium
 
 from black_hole_env.envs.black_hole_game import Board
-from black_hole_env.envs.black_hole_world import _ALL_CELLS
 
 
 def get_opponent_action(observation, env, board: Board):
@@ -11,10 +10,10 @@ def get_opponent_action(observation, env, board: Board):
         return int(env.np_random.choice(remaining_cells))
     else:
         # Easy to be smart on the last move
-        play1 = _ALL_CELLS[remaining_cells[0]]
-        play2 = _ALL_CELLS[remaining_cells[1]]
+        play1 = remaining_cells[0]
+        play2 = remaining_cells[1]
         # Opponent wants the lowest score.
-        if board.play(play1.row, play1.col).score() < board.play(play2.row, play2.col).score():
+        if board.play_direct(play1).score() < board.play_direct(play2).score():
             return remaining_cells[0]
         else:
             return remaining_cells[1]
@@ -37,7 +36,8 @@ class OpponentWrapper(gymnasium.Wrapper):
         obs, info = super().reset(seed=seed, **kwargs)
 
         # 50/50 chance to play as Player 1 or Player 2
-        self.agent_is_player_1 = self.np_random.choice([True, False]) if self.forced_player is None else self.forced_player == 1
+        self.agent_is_player_1 = self.np_random.choice(
+            [True, False]) if self.forced_player is None else self.forced_player == 1
 
         # Determine whose turn it is based on the number of empty cells
         empty_cells = sum(1 for x in obs if x == 0)

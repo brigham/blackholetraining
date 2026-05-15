@@ -1,15 +1,7 @@
 import gymnasium
 import numpy as np
 
-from black_hole_env.envs import black_hole_game
-
 SIZE = 6
-
-_ALL_CELLS = [
-    black_hole_game.Cell(row, col)
-    for row in range(6)
-    for col in range(row + 1)
-]
 
 
 def row_col_to_ijk(row: int, col: int) -> tuple[int, int, int]:
@@ -69,7 +61,7 @@ class AugmentationWrapper(gymnasium.Wrapper):
         for t in transforms:
             # For each transform, precompute the inverse index mapping
             # map[new_index] = old_index
-            m = np.zeros(len(_ALL_CELLS), dtype=np.int32)
+            m = np.zeros(21, dtype=np.int32)
             for row in range(n):
                 for col in range(row + 1):
                     new_idx = row * (row + 1) // 2 + col
