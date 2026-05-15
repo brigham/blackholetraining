@@ -1,12 +1,10 @@
 import dataclasses
+from typing import Generator
 
-from numba import njit
+import numpy as np
 from numpy.typing import NDArray
 
 from black_hole_env.envs.black_hole_game import GameOverError, FilledCellError, OutOfBoundsError
-from typing import Generator, Any
-import numpy as np
-
 
 
 @dataclasses.dataclass(frozen=True)
@@ -93,20 +91,6 @@ _BOARD_DEFAULT_OPEN = tuple(
     for col in range(row + 1)
 )
 
-@njit
-def _play_direct(play_index: int, next_move: int, filled: int, cells: NDArray[np.int8], open: NDArray[np.int8], history: NDArray[np.int8], score: int) -> int:
-    history[filled] = play_index
-    cells[play_index] = next_move
-    if open[play_index] == 0:
-        score += cells[play_index]
-    changed_indexes: tuple[int, ...] = _AROUND_CHANGED_INDEXES_LIST[play_index]
-    for index in changed_indexes:
-        open[index] -= 1
-        if open[index] == 0:
-            score += cells[index]
-
-    return score
-
 
 class Board:
     __slots__ = ('_cells', '_open', '_history', '_next_move', '_filled', '_score', '_sparse_scoring')
@@ -169,9 +153,7 @@ class Board:
                 self._score += cells[index]
 
         self._next_move = -self._next_move if self._next_move > 0 else -self._next_move + 1
-        self._score = _play_direct(cells, open, history, self._score)
         return self
-
 
     def undo(self) -> 'Board':
         if self._filled == 0:
