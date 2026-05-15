@@ -1,8 +1,10 @@
+import cProfile
 import unittest
 
-from black_hole_env.envs.black_hole_game import Board
+from black_hole_env.envs.black_hole_game import Board, Cell, print_board
 
 import bots
+from bots import EvenSmarterEdgeHuggerBot, DeeperEdgeHuggerBot, MuchDeeperEdgeHuggerBot
 
 
 class BotsTestCase(unittest.TestCase):
@@ -64,6 +66,103 @@ class BotsTestCase(unittest.TestCase):
         cell, score = bots.maxmin(board)
         self.assertIn((cell.row, cell.col), [(5, 3), (5, 4), (5, 5)])
         self.assertIsInstance(score, int)
+
+    _ALL_CELLS = [
+        Cell(row, col)
+        for row in range(6)
+        for col in range(row + 1)
+    ]
+
+    _CELLS = {
+        c: i for i, c in enumerate(_ALL_CELLS)
+    }
+
+    def test_EvenSmarterEdgeHuggerBot_weak_point(self):
+        board = Board()
+        bot = EvenSmarterEdgeHuggerBot()
+        # The bot seems to make a mistake with this configuration.
+        # We will check that the bot makes the expected moves.
+        moves = [
+            (5, 0), (4, 4), (4, 0), (5, 5), (3, 0), (0, 0),
+            (2, 0), (5, 1), (1, 0), (4, 1), (3, 1), (5, 2), (2, 1),
+            (5, 3), (2, 2), (4, 3), None, (5, 4), None, (4, 2)
+        ]
+        for idx, cell in enumerate(moves):
+            print_board(board)
+            if idx % 2 == 0:
+                actual = bot.get_opponent_action(None, None, board)
+                if cell is not None:
+                    # This is a heuristic bot that cheats and uses the board, doesn't
+                    # need the other args normally.
+                    expected = self._CELLS[Cell(cell[0], cell[1])]
+                    self.assertEqual(expected, actual, f"for {board.next_move()}")
+                    board = board.play(cell[0], cell[1])
+                else:
+                    actual_cell = self._ALL_CELLS[actual]
+                    print(f"Bot wants to play {actual} - {actual_cell} for {board.next_move()}.")
+                    board = board.play(actual_cell.row, actual_cell.col)
+            else:
+                board = board.play(cell[0], cell[1])
+
+    def test_DeeperEdgeHuggerBot_perf(self):
+        board = Board()
+        bot = DeeperEdgeHuggerBot()
+
+        for idx in range(20):
+            print_board(board)
+            if idx % 2 == 0:
+                if board.next_move() == 7:
+                    def run_a_lot():
+                        for i in range(20):
+                            bot.get_opponent_action(None, None, board)
+
+                    cProfile.runctx('run_a_lot()', globals=globals(), locals=locals(),
+                                             filename='timing')
+
+                actual = bot.get_opponent_action(None, None, board)
+
+                actual_cell = self._ALL_CELLS[actual]
+                print(f"Bot wants to play {actual} - {actual_cell} for {board.next_move()}.")
+                board = board.play(actual_cell.row, actual_cell.col)
+            else:
+                for row in range(6):
+                    for col in range(row + 1):
+                        if board.at(row, col) == 0:
+                            board = board.play(row, col)
+                            break
+                    else:
+                        continue
+                    break
+
+
+    def test_MuchDeeperEdgeHuggerBot_perf(self):
+        board = Board()
+        bot = MuchDeeperEdgeHuggerBot()
+
+        for idx in range(20):
+            print_board(board)
+            if idx % 2 == 0:
+                if board.next_move() == 6:
+                    def run_a_lot():
+                        bot.get_opponent_action(None, None, board)
+
+                    cProfile.runctx('run_a_lot()', globals=globals(), locals=locals(),
+                                    filename='timing')
+
+                actual = bot.get_opponent_action(None, None, board)
+
+                actual_cell = self._ALL_CELLS[actual]
+                print(f"Bot wants to play {actual} - {actual_cell} for {board.next_move()}.")
+                board = board.play(actual_cell.row, actual_cell.col)
+            else:
+                for row in range(6):
+                    for col in range(row + 1):
+                        if board.at(row, col) == 0:
+                            board = board.play(row, col)
+                            break
+                    else:
+                        continue
+                    break
 
 
 if __name__ == '__main__':

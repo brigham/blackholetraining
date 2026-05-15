@@ -1,22 +1,20 @@
 import argparse
 import random
+from argparse import BooleanOptionalAction
+from collections import Counter
 
 import black_hole_env  # noqa: F401  (imported for side effect: registers the environment)
 import gymnasium as gym
 import torch
-from black_hole_env.wrappers import OpponentWrapper, get_opponent_action, AugmentationWrapper
+from black_hole_env.wrappers import OpponentWrapper, get_opponent_action, AugmentationWrapper, \
+    RecordCustomStatisticsWrapper
+from gymnasium.wrappers import RecordEpisodeStatistics
 from sb3_contrib import MaskablePPO
 from sb3_contrib.common.maskable.callbacks import MaskableEvalCallback
 from sb3_contrib.common.maskable.evaluation import evaluate_policy
-from sb3_contrib.common.wrappers import ActionMasker
 from stable_baselines3.common.monitor import Monitor
 
 import bots
-
-
-def mask_fn(env: gym.Env):
-    # Helper to extract the action mask from the environment
-    return env.unwrapped.action_masks()
 
 
 class OpponentPoolManager(gym.Wrapper):
@@ -51,6 +49,10 @@ def main():
                         help="Discount factor for PPO")
     parser.add_argument("--heuristic-models", type=str, nargs='+', default=[],
                         help="Class name of heuristic bot to use as opponent.")
+    parser.add_argument("--forced-player", type=int, default=None, choices=[None, 1, 2],
+                        help="If set, which player the agent will play as.")
+    parser.add_argument("--sparse-scoring", action=BooleanOptionalAction, default=False,
+                        help="Whether to delay reward till end condition.")
     args = parser.parse_args()
 
     opponent_models = []
@@ -75,7 +77,7 @@ def main():
         def model_action_fn(obs, env, board=None, *args_cb, **kwargs_cb):
             # Retrieve the model randomly assigned for this specific episode
             active_model = getattr(env.unwrapped, 'active_opponent', all_opponents[0])
-            
+
             if hasattr(active_model, 'get_opponent_action'):
                 return active_model.get_opponent_action(obs, env, board)
             else:
@@ -86,17 +88,21 @@ def main():
         return model_action_fn
 
     # 1. Instantiate the environment
-    env = gym.make("black_hole_env/BlackHoleEnv-v0", jiggle_steps=args.jiggle_steps)
+    env = gym.make("black_hole_env/BlackHoleEnv-v0", jiggle_steps=args.jiggle_steps, sparse_scoring=args.sparse_scoring)
     if all_opponents:
         env = OpponentPoolManager(env, all_opponents)
     # 2. Apply your wrapper
-    env = OpponentWrapper(env, get_opponent_callback())
+    env = OpponentWrapper(env, get_opponent_callback(), forced_player=args.forced_player)
     # Apply the Monitor wrapper to record episode statistics for logging
-    env = Monitor(env)
+    env = RecordEpisodeStatistics(env)
     # Apply the action masker wrapper
-    env = ActionMasker(env, mask_fn)
+    # env = ActionMasker(env, mask_fn)
     # Apply the augmentation wrapper to train in different orientations.
     env = AugmentationWrapper(env)
+
+    # Track some behavior.
+    env = RecordCustomStatisticsWrapper(env, ["agent_slot", "augmentation.transform"], include_outcome=True)
+    stats_env = env
 
     # Define a custom neural network architecture
     # Here we use 2 hidden layers with 128 neurons each
@@ -116,12 +122,14 @@ def main():
 
     if not args.skip_training:
         # Create a separate environment for evaluation
-        eval_env = gym.make("black_hole_env/BlackHoleEnv-v0")
+        eval_env = gym.make("black_hole_env/BlackHoleEnv-v0", jiggle_steps=args.jiggle_steps,
+                            sparse_scoring=args.sparse_scoring)
         if all_opponents:
             eval_env = OpponentPoolManager(eval_env, all_opponents)
-        eval_env = OpponentWrapper(eval_env, get_opponent_callback())
+        eval_env = OpponentWrapper(eval_env, get_opponent_callback(), forced_player=args.forced_player)
         eval_env = Monitor(eval_env)
-        eval_env = ActionMasker(eval_env, mask_fn)
+        # eval_env = ActionMasker(eval_env, mask_fn)
+        eval_env = AugmentationWrapper(eval_env)
 
         # Set up the evaluation callback
         # Evaluate every 2,000 steps, running 10 test episodes each time
@@ -145,15 +153,69 @@ def main():
         mean_reward, std_reward = evaluate_policy(model, env, n_eval_episodes=30)
         print(f"Mean reward: {mean_reward:.2f} +/- {std_reward:.2f}")
 
-    # 5. Run inference to watch the model play
+        # 5. Show breakdown of behavior of various wrappers.
+        subtotals: list[Counter] = [Counter() for _ in range(len(stats_env.keys))]
+        max_width: list[int] = [len(key) for key in stats_env.keys] + [10, 6]
+        log = stats_env.log
+        total = log.total()
+        for row_keys, row_count in log.items():
+            for i, k in enumerate(row_keys):
+                subtotals[i][k] += row_count
+        for i, counter in enumerate(subtotals):
+            for k in counter.keys():
+                max_width[i] = max(max_width[i], len(str(k)))
+
+        def print_row(cells):
+            print('|', end='')
+            for i, cell in enumerate(cells):
+                if isinstance(cell, float):
+                    cell = "{:.4f}".format(cell)
+                else:
+                    cell = str(cell)
+                left_padding = (max_width[i] + 1 - len(cell))
+                print(' ' * left_padding, end='')
+                print(cell, end='')
+                print(' |', end='')
+            print()
+
+        def print_separator():
+            print('|', end='')
+            for i in range(len(max_width)):
+                print('-' * (max_width[i] + 2), end='')
+                print('|', end='')
+            print()
+
+        print_row(stats_env.keys + ["Count", "Ratio"])
+        print_separator()
+
+        sorted_rows = sorted(log.keys())
+        for row_keys in sorted_rows:
+            count = log[row_keys]
+            print_row(list(row_keys) + [count, count / log.total()])
+        for subtotal_idx, subtotal_counter in enumerate(subtotals):
+            print_separator()
+            sorted_rows = sorted(subtotal_counter.keys())
+            for subtotal_key in sorted_rows:
+                subtotal_count = subtotal_counter[subtotal_key]
+                row = ['*'] * (subtotal_idx) + [subtotal_key] + ['*'] * (len(stats_env.keys) - 1 - subtotal_idx) + [
+                    subtotal_count, subtotal_count / log.total()]
+                print_row(row)
+        print_separator()
+        print_row(["Total"] + (['-'] * (len(stats_env.keys) - 1)) + [total, 1.0])
+
+    # 6. Run inference to watch the model play
     print("Starting inference loop...")
     # Close the training environment and open a new one with rendering enabled
     env.close()
-    env = gym.make("black_hole_env/BlackHoleEnv-v0", render_mode="human")
+    env = gym.make("black_hole_env/BlackHoleEnv-v0",
+                   render_mode="human",
+                   jiggle_steps=args.jiggle_steps,
+                   sparse_scoring=args.sparse_scoring)
     if all_opponents:
         env = OpponentPoolManager(env, all_opponents)
-    env = OpponentWrapper(env, get_opponent_callback())
-    env = ActionMasker(env, mask_fn)
+    env = OpponentWrapper(env, get_opponent_callback(), forced_player=args.forced_player)
+    # env = ActionMasker(env, mask_fn)
+    env = AugmentationWrapper(env)
 
     obs, info = env.reset()
     current_agent_slot = info['agent_slot']
@@ -169,7 +231,7 @@ def main():
     for _ in range(1000):
 
         # Retrieve the mask for inference to prevent picking invalid actions
-        action_masks = mask_fn(env)
+        action_masks = env.action_masks()
 
         # PPO uses an Actor-Critic architecture rather than Q-values. 
         # We can extract the action probabilities from the policy to power the heatmap.
@@ -213,7 +275,6 @@ def main():
             total_reward = 0
             obs, info = env.reset()
             current_agent_slot = info['agent_slot']
-            print(f"Agent is player {current_agent_slot}")
 
     env.close()
 

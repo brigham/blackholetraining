@@ -64,17 +64,23 @@ class LeaderboardManager:
             "wins": 0,
             "losses": 0,
             "draws": 0,
-            "games": 0
+            "games": 0,
+            "blocked": []
         }
         self._save()
         print(f"Added '{filepath}' to the leaderboard with hash {file_hash[:8]} and starting Elo {DEFAULT_ELO}.")
 
-    def remove_model(self, identifier: str):
-        """Removes a model by either exact hash or filename prefix."""
-        to_remove = []
+    def _find_matches(self, identifier: str):
+        """Helper to find model hashes matching an identifier."""
+        matches = []
         for h, info in self.data.items():
             if h.startswith(identifier) or info["filename"] == identifier:
-                to_remove.append(h)
+                matches.append(h)
+        return matches
+
+    def remove_model(self, identifier: str):
+        """Removes a model by either exact hash or filename prefix."""
+        to_remove = self._find_matches(identifier)
 
         if not to_remove:
             print(f"No models found matching '{identifier}'.")
@@ -84,6 +90,45 @@ class LeaderboardManager:
             del self.data[h]
             print(f"Removed model {h[:8]}.")
         self._save()
+
+    def add_block(self, identifier_a: str, identifier_b: str):
+        """Adds an undirected block between two models."""
+        matches_a = self._find_matches(identifier_a)
+        matches_b = self._find_matches(identifier_b)
+
+        if not matches_a:
+            print(f"No models found matching '{identifier_a}'.")
+            return
+        if len(matches_a) > 1:
+            print(f"Multiple models found matching '{identifier_a}'. Be more specific.")
+            return
+
+        if not matches_b:
+            print(f"No models found matching '{identifier_b}'.")
+            return
+        if len(matches_b) > 1:
+            print(f"Multiple models found matching '{identifier_b}'. Be more specific.")
+            return
+
+        hash_a = matches_a[0]
+        hash_b = matches_b[0]
+
+        if hash_a == hash_b:
+            print("Cannot block a model from itself.")
+            return
+
+        if "blocked" not in self.data[hash_a]:
+            self.data[hash_a]["blocked"] = []
+        if "blocked" not in self.data[hash_b]:
+            self.data[hash_b]["blocked"] = []
+
+        if hash_b not in self.data[hash_a]["blocked"]:
+            self.data[hash_a]["blocked"].append(hash_b)
+        if hash_a not in self.data[hash_b]["blocked"]:
+            self.data[hash_b]["blocked"].append(hash_a)
+
+        self._save()
+        print(f"Added undirected block between {hash_a[:8]} and {hash_b[:8]}.")
 
     def get_matchup(self, mode: str):
         """Returns a tuple of two model hashes to play against each other."""
@@ -97,15 +142,24 @@ class LeaderboardManager:
         elif mode == "intelligent":
             # Pick Model A: The model with the fewest games played
             hashes.sort(key=lambda h: self.data[h]["games"])
-            model_a = hashes[0]
-
-            # Pick Model B: The model closest in Elo to Model A
-            elo_a = self.data[model_a]["elo"]
-            remaining_hashes = hashes[1:]
-            remaining_hashes.sort(key=lambda h: abs(self.data[h]["elo"] - elo_a))
-            model_b = remaining_hashes[0]
             
-            return model_a, model_b
+            for model_a in hashes:
+                elo_a = self.data[model_a]["elo"]
+                blocked_by_a = self.data[model_a].get("blocked", [])
+                
+                # Filter out model_a and any blocked models
+                remaining_hashes = [
+                    h for h in hashes 
+                    if h != model_a and h not in blocked_by_a and model_a not in self.data[h].get("blocked", [])
+                ]
+                
+                if remaining_hashes:
+                    # Pick Model B: The model closest in Elo to Model A
+                    remaining_hashes.sort(key=lambda h: abs(self.data[h]["elo"] - elo_a))
+                    model_b = remaining_hashes[0]
+                    return model_a, model_b
+                    
+            return None, None
 
     def update_elo(self, hash_a: str, hash_b: str, score_a: float):
         """
@@ -274,6 +328,11 @@ def main():
 
     # List command
     subparsers.add_parser("list", help="Display the leaderboard.")
+    
+    # Block command
+    parser_block = subparsers.add_parser("block", help="Add an undirected block between two models.")
+    parser_block.add_argument("identifier_a", type=str, help="Hash or filename of the first model.")
+    parser_block.add_argument("identifier_b", type=str, help="Hash or filename of the second model.")
 
     # Play command
     parser_play = subparsers.add_parser("play", help="Play models against each other to update Elo.")
@@ -298,11 +357,14 @@ def main():
 
     elif args.command == "list":
         manager.display()
+        
+    elif args.command == "block":
+        manager.add_block(args.identifier_a, args.identifier_b)
 
     elif args.command == "play":
         hash_a, hash_b = manager.get_matchup(args.mode)
         if not hash_a or not hash_b:
-            print("You need at least 2 models in the leaderboard to run a match.")
+            print("Not enough eligible models in the leaderboard to run a match.")
             print("Use the 'add' command to register more models.")
             return
             
