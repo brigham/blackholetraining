@@ -75,17 +75,31 @@ _AROUND_CHANGED_ROWS_MAP = {
 }
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
+_BOARD_DEFAULT_CELLS = tuple([
+    tuple(i * [0]) for i in range(1, 7)
+])
+_BOARD_DEFAULT_OPEN = tuple([
+    tuple(len(around(row, col)) for col in range(row + 1)) for row in range(6)
+])
+
+
 class Board:
-    _cells: tuple[tuple[int, ...], ...] = tuple([
-        tuple(i * [0]) for i in range(1, 7)
-    ])
-    _open: tuple[tuple[int, ...], ...] = tuple([
-        tuple(len(around(row, col)) for col in range(row + 1)) for row in range(6)
-    ])
-    _next_move: int = 1
-    _score: int = 0
-    _sparse_scoring: bool = False
+    __slots__ = ('_cells', '_open', '_next_move', '_score', '_sparse_scoring')
+
+    def __init__(self,
+                 _cells: tuple[tuple[int, ...], ...] = _BOARD_DEFAULT_CELLS,
+                 _open: tuple[tuple[int, ...], ...] = _BOARD_DEFAULT_OPEN,
+                 _next_move: int = 1,
+                 _score: int = 0,
+                 _sparse_scoring: bool = False):
+        self._cells = _cells
+        self._open = _open
+        self._next_move = _next_move
+        self._score = _score
+        self._sparse_scoring = _sparse_scoring
+
+    def __repr__(self):
+        return f"Board(cells={self._cells}, next_move={self._next_move}, score={self._score})"
 
     def next_move(self) -> int:
         if self.is_game_over():
