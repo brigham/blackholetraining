@@ -1,4 +1,6 @@
 import argparse
+from datetime import datetime
+import os
 import random
 from argparse import BooleanOptionalAction
 from collections import Counter
@@ -8,7 +10,7 @@ import gymnasium as gym
 import torch
 from black_hole_env.wrappers import OpponentWrapper, get_opponent_action, AugmentationWrapper, \
     RecordCustomStatisticsWrapper
-from gymnasium.wrappers import RecordEpisodeStatistics
+from gymnasium.wrappers import RecordEpisodeStatistics, RecordVideo
 from sb3_contrib import MaskablePPO
 from sb3_contrib.common.maskable.callbacks import MaskableEvalCallback
 from sb3_contrib.common.maskable.evaluation import evaluate_policy
@@ -34,6 +36,8 @@ class OpponentPoolManager(gym.Wrapper):
 
 
 def main():
+    process_start = datetime.now()
+
     parser = argparse.ArgumentParser(description="Train Black Hole agent.")
     parser.add_argument("--opponent-models", type=str, nargs='+', default=[],
                         help="Path(s) to saved MaskablePPO model(s) to use as opponents.")
@@ -207,10 +211,19 @@ def main():
     print("Starting inference loop...")
     # Close the training environment and open a new one with rendering enabled
     env.close()
+
+    now_str = process_start.isoformat().replace(":", "-")
+    video_path = f'./video/{now_str}/'
+    os.makedirs(video_path)
+    with open(os.path.join(video_path, "arguments.txt"), 'wt') as args_fp:
+        args_fp.write(str(args))
+
+
     env = gym.make("black_hole_env/BlackHoleEnv-v0",
-                   render_mode="human",
+                   render_mode="rgb_array",
                    jiggle_steps=args.jiggle_steps,
                    sparse_scoring=args.sparse_scoring)
+    env = RecordVideo(env, video_path, episode_trigger=lambda x: True, fps=4)
     if all_opponents:
         env = OpponentPoolManager(env, all_opponents)
     env = OpponentWrapper(env, get_opponent_callback(), forced_player=args.forced_player)
@@ -249,15 +262,26 @@ def main():
         if terminated or truncated:
             episodes += 1
 
-            if total_reward > 0:
-                stats[current_agent_slot]["wins"] += 1
-                outcome = "Win"
-            elif total_reward < 0:
-                stats[current_agent_slot]["losses"] += 1
-                outcome = "Loss"
+            if not args.sparse_scoring:
+                if total_reward > 0:
+                    stats[current_agent_slot]["wins"] += 1
+                    outcome = "Win"
+                elif total_reward < 0:
+                    stats[current_agent_slot]["losses"] += 1
+                    outcome = "Loss"
+                else:
+                    stats[current_agent_slot]["draws"] += 1
+                    outcome = "Draw"
             else:
-                stats[current_agent_slot]["draws"] += 1
-                outcome = "Draw"
+                if total_reward > 0.5:
+                    stats[current_agent_slot]["wins"] += 1
+                    outcome = "Win"
+                elif total_reward < 0:
+                    stats[current_agent_slot]["losses"] += 1
+                    outcome = "Loss"
+                else:
+                    stats[current_agent_slot]["draws"] += 1
+                    outcome = "Draw"
 
             print(f"\n--- Episode {episodes} Finished ---")
             print(f"Agent played as Player {current_agent_slot} | Outcome: {outcome} (Reward: {total_reward})")
