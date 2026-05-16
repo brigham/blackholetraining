@@ -1,0 +1,175 @@
+from io import StringIO
+
+import gymnasium
+import numpy as np
+from gymnasium import spaces
+
+from black_hole_env.envs.black_hole_game import print_board
+from black_hole_env.envs.mutable_black_hole_game import Board
+
+PLAYER_1_PLANES = range(0, 10)
+PLAYER_2_PLANES = range(10, 20)
+EMPTY_SPOTS_PLANE = 20
+VALID_BOARD_MASK_PLANE = 21
+CURRENT_TURN_PLANE = 22
+
+class BlackHolePlaneEnv(gymnasium.Env):
+    metadata = {"render_modes": ["ansi", "human", "rgb_array"], "render_fps": 60}
+
+    def __init__(self, render_mode=None, jiggle_steps=0, sparse_scoring=False):
+        super().__init__()
+        assert render_mode is None or render_mode in self.metadata["render_modes"]
+        self.render_mode = render_mode
+        self.jiggle_steps = jiggle_steps
+
+        self.board = Board(_sparse_scoring=sparse_scoring)
+        self.sparse_scoring = sparse_scoring
+
+        self.observation_space = spaces.Box(low=0, high=1, shape=(23, 6, 6), dtype=np.int8)
+
+        self.action_space = spaces.Discrete(36)
+
+        # Map 36-element flattened 6x6 grid to 21-element lower triangle 
+        mapping = np.full((6, 6), -1, dtype=np.int8)
+        mapping[np.tril_indices(6)] = np.arange(21)
+        self._action_to_board_index = mapping.flatten()
+
+        if self.render_mode is not None:
+            from black_hole_env.envs.black_hole_renderer import BlackHoleRenderer
+            self.renderer = BlackHoleRenderer(self.render_mode, self.metadata["render_fps"])
+        self.q_values = None
+
+    def reset(self, seed=None, options=None):
+        super().reset(seed=seed)
+        self.board = Board(_sparse_scoring=self.sparse_scoring)
+
+        # Advance the board by `jiggle_steps` random valid moves
+        for _ in range(self.jiggle_steps):
+            if self.board.is_game_over():
+                break
+            valid_actions = np.where(self.action_masks())[0]
+            action = self.np_random.choice(valid_actions)
+            board_action = self._action_to_board_index[action]
+            self.board = self.board.play_direct(board_action)
+
+        self.q_values = None
+        if self.render_mode == "human":
+            self.renderer.render(self.board, q_values=self.q_values)
+
+        return self._get_obs(), {"board": self.board}
+
+    def step(self, action):
+        truncated = False
+        initial_score = self.board.score()
+        board_action = self._action_to_board_index[action]
+        
+        if board_action == -1:
+            # Gracefully handle the agent picking an invalid corner of the 6x6 matrix
+            return self._get_obs(), -100.0, True, False, {"board": self.board, "error": "Invalid out-of-bounds action"}
+
+        self.board = self.board.play_direct(board_action)
+        terminated = self.board.is_game_over()
+        reward = float(self.board.score() - initial_score) if not truncated else -100
+        if terminated and self.sparse_scoring:
+            reward = -1.0 if reward < 0 else 1.0 if reward > 0 else 0.5
+        observation = self._get_obs()
+        info = {"board": self.board}
+
+        if self.render_mode == "human":
+            self.renderer.render(self.board, q_values=self.q_values)
+
+        return observation, reward, terminated, truncated, info
+
+    def _get_obs(self):
+        # Planes 0 to 9     Player 1's Pieces	10 distinct planes. Plane 0 has a 1 where P1 placed a 1; Plane 9 has a 1 where P1 placed a 10.
+        # Planes 10 to 19	Player 2's Pieces	10 distinct planes for Player 2's tokens (1 through 10).
+        # Plane 20	        Empty Spots     	Contains a 1 for every playable spot that is currently empty.
+        # Plane 21	        Valid Board Mask	A static plane with 1s on the 21 valid pyramid spots and 0s on the 15 padded out-of-bounds spots. This prevents the CNN from getting confused by the empty corners of the matrix.
+        # Plane 22	        Current Turn	    Filled entirely with 1s if it is Player 1's turn to move, or entirely 0s if it is Player 2's turn.
+
+        
+        cells = self.board.dangerous_cells
+        # Each row is one element longer than previous row, first row is 1 element, last row is six elements.
+        # The grid will have between 0 and 5 irrelevant elements.
+        cells_as_grid = np.zeros((6, 6), dtype=np.int8)
+        cells_as_grid[np.tril_indices(6)] = cells
+
+        # 10 planes for Player 1 (pieces 1 through 10)
+        player1_planes = [(cells_as_grid == i).astype(np.int8) for i in range(1, 11)]
+        
+        # 10 planes for Player 2 (pieces -1 through -10)
+        player2_planes = [(cells_as_grid == -i).astype(np.int8) for i in range(1, 11)]
+        
+        # Valid plane: lower triangle of 6x6 matrix
+        valid_plane = np.tri(6, 6, dtype=np.int8)
+        
+        # Empty spots (must be valid spots, otherwise padded 0s get confused for empty cells)
+        empty_plane = ((cells_as_grid == 0) & (valid_plane == 1)).astype(np.int8)
+        
+        # Current turn plane
+        turn_plane = np.full((6, 6), 1 if self.board.next_move() > 0 else 0, dtype=np.int8)
+
+        result = np.array([*player1_planes, *player2_planes, empty_plane, valid_plane, turn_plane], dtype=np.int8)
+
+        return result
+
+    def action_masks(self) -> np.ndarray:
+        """
+        Returns a boolean mask of valid actions. 
+        True means the action is valid (the cell is empty).
+        This is used by sb3-contrib's MaskablePPO.
+        """
+        cells = self.board.dangerous_cells
+        # Each row is one element longer than previous row, first row is 1 element, last row is six elements.
+        # The grid will have between 0 and 5 irrelevant elements.
+        cells_as_grid = np.zeros((6, 6), dtype=np.int8)
+        cells_as_grid[np.tril_indices(6)] = cells
+
+        valid_plane = np.tri(6, 6, dtype=np.bool)
+
+        # Empty spots (must be valid spots, otherwise padded 0s get confused for empty cells)
+        empty_plane = (cells_as_grid == 0) & valid_plane
+
+
+        return empty_plane.flatten()
+
+    def render(self, q_values=None):
+        render_q_values = q_values if q_values is not None else self.q_values
+        if self.render_mode == "ansi":
+            ss = StringIO()
+            print_board(self.board, ss)
+            return ss
+        elif self.render_mode in ["human", "rgb_array"]:
+            return self.renderer.render(self.board, q_values=render_q_values)
+        return None
+
+    def close(self):
+        if hasattr(self, "renderer") and self.renderer:
+            self.renderer.close()
+
+def game_loop(player1, player2):
+    env = BlackHolePlaneEnv()
+
+    done = False
+    observation, info = env.reset()
+    while not done:
+        print(observation)
+        print_board(env.board)
+
+        player1_turn = observation[CURRENT_TURN_PLANE].any() == 1
+        if player1_turn:
+            action = player1(observation, env, env.board)
+        else:
+            action = player2(observation, env, env.board)
+
+        observation, reward, terminated, truncated, info = env.step(action)
+        done = terminated or truncated
+
+    print_board(env.board)
+    score = env.board.score()
+    if score > 0:
+        print('1st player won by', score, 'points!')
+    elif score < 0:
+        print('2nd player won by', -score, 'points!')
+    else:
+        print('It was a tie.')

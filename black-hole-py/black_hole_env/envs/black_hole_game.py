@@ -268,7 +268,7 @@ def _moves(b: Board) -> list[int]:
     return result
 
 
-def ask_player() -> Cell:
+def ask_player(b: Board) -> Cell:
     # Read move:
     print('Enter your move (A-U):')
     pin = input()
@@ -284,7 +284,7 @@ def random_move(b: Board) -> Cell:
     return cell
 
 
-def main():
+def game_loop(player1, player2):
     board = Board()
     while not board.is_game_over():
         print_board(board)
@@ -304,6 +304,10 @@ def main():
         print('1st player won by', score, 'points!')
     else:
         print('2nd player won by', -score, 'points!')
+
+
+def main():
+    game_loop(ask_player, random_move)
 
 
 if __name__ == '__main__':

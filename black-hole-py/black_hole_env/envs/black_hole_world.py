@@ -95,3 +95,30 @@ class BlackHoleEnv(gymnasium.Env):
     def close(self):
         if hasattr(self, "renderer") and self.renderer:
             self.renderer.close()
+
+def game_loop(player1, player2):
+    env = BlackHoleEnv()
+
+    done = False
+    observation, info = env.reset()
+    while not done:
+        print_board(env.board)
+
+        if len(np.where(observation == 0)[0]) % 2 == 0:
+            action = player1(observation, env, env.board)
+        else:
+            action = player2(observation, env, env.board)
+
+        observation, reward, terminated, truncated, info = env.step(action)
+        done = terminated or truncated
+
+    print_board(env.board)
+    score = env.board.score()
+    if score > 0:
+        print('1st player won by', score, 'points!')
+    elif score < 0:
+        print('2nd player won by', -score, 'points!')
+    else:
+        print('It was a tie.')
+
+

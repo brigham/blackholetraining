@@ -28,6 +28,8 @@ class BlackHoleRenderer:
         if self.render_mode not in ["human", "rgb_array"]:
             return None
 
+        min_q = 0
+        max_q = 0
         if q_values is not None:
             valid_qs = [
                 q_values[i * (i + 1) // 2 + j]
@@ -77,12 +79,19 @@ class BlackHoleRenderer:
                     text_rect = text_surface.get_rect(center=(center_x, center_y))
                     canvas.blit(text_surface, text_rect)
 
+        # Draw the score in the top left corner in black text
+        score_text = f"Score: {board.score()}"
+        score_surface = self.font.render(score_text, True, (0, 0, 0))
+        canvas.blit(score_surface, (10, 10))
+
         if self.render_mode == "human":
             # The following line copies our drawings from `canvas` to the visible window
-            self.window.blit(canvas, canvas.get_rect())
+            if self.window is not None:
+                self.window.blit(canvas, canvas.get_rect())
             pygame.event.pump()
             pygame.display.update()
-            self.clock.tick(self.render_fps)
+            if self.clock is not None:
+                self.clock.tick(self.render_fps)
             return None
         else:  # rgb_array
             return np.transpose(
