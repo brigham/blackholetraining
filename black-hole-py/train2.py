@@ -13,7 +13,7 @@ from stable_baselines3.common.monitor import Monitor
 from black_hole.cnn import BlackHoleCNN
 from black_hole.training import (
     OpponentPoolManager, load_opponents, make_opponent_callback,
-    add_common_train_args, setup_video_output, run_inference_loop,
+    add_common_train_args, setup_video_output, run_inference_loop, save_provenance,
 )
 
 
@@ -71,11 +71,22 @@ def main():
         )
 
         model.learn(200_000, callback=eval_callback)
-        model.save("maskable_ppo_2_black_hole_model")
+        model_name = "maskable_ppo_2_black_hole_model"
+        model.save(f"models/{model_name}")
         print("Model saved successfully!")
 
         mean_reward, std_reward = evaluate_policy(model, env, n_eval_episodes=30)
         print(f"Mean reward: {mean_reward:.2f} +/- {std_reward:.2f}")
+
+        save_provenance(
+            model_name=model_name,
+            args=args,
+            env_id="black_hole_env/BlackHolePlaneEnv-v0",
+            policy="CnnPolicy",
+            steps_trained=200_000,
+            mean_reward=mean_reward,
+            std_reward=std_reward,
+        )
 
     print("Starting inference loop...")
     video_path = setup_video_output(process_start, args)

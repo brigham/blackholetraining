@@ -1,8 +1,10 @@
+import json
 import os
 import random
-from argparse import BooleanOptionalAction
+from argparse import BooleanOptionalAction, Namespace
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Callable
 
 import gymnasium as gym
@@ -73,6 +75,45 @@ def add_common_train_args(parser) -> None:
                         help="If set, which player the agent will play as.")
     parser.add_argument("--sparse-scoring", action=BooleanOptionalAction, default=False,
                         help="Whether to delay reward till end condition.")
+
+
+def save_provenance(
+    model_name: str,
+    args: Namespace,
+    env_id: str,
+    policy: str,
+    steps_trained: int,
+    mean_reward: float,
+    std_reward: float,
+) -> None:
+    """Write a sidecar JSON file to models/ recording how a model was produced."""
+    models_dir = Path("models")
+    models_dir.mkdir(exist_ok=True)
+    provenance = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "model_name": model_name,
+        "env_id": env_id,
+        "policy": policy,
+        "steps_trained": steps_trained,
+        "parent_model": args.agent_model,
+        "opponent_models": args.opponent_models,
+        "heuristic_models": args.heuristic_models,
+        "eval": {
+            "mean_reward": mean_reward,
+            "std_reward": std_reward,
+        },
+        "hyperparameters": {
+            "ent_coef": getattr(args, "ent_coef", None),
+            "gamma": getattr(args, "gamma", None),
+            "jiggle_steps": args.jiggle_steps,
+            "sparse_scoring": args.sparse_scoring,
+            "forced_player": args.forced_player,
+        },
+    }
+    out_path = models_dir / f"{model_name}.json"
+    with open(out_path, "wt") as f:
+        json.dump(provenance, f, indent=2)
+    print(f"Provenance saved to {out_path}")
 
 
 def setup_video_output(process_start: datetime, args) -> str:
