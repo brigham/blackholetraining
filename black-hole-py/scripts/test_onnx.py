@@ -40,8 +40,10 @@ def main(model_path, input_json=None):
     print(outputs[0])
 
     # --- PyTorch inference ---
-    # Infer the base model name by stripping '.onnx'
-    pt_model_path = model_path[:-5] if model_path.endswith('.onnx') else model_path
+    # Derive model name from the onnx path and look for it in models/
+    from pathlib import Path
+    onnx_stem = Path(model_path).stem  # e.g. maskable_ppo_black_hole_model_v30
+    pt_model_path = str(Path(__file__).parent.parent / "models" / onnx_stem)
     
     try:
         # Load the PyTorch model (SB3 handles appending .zip if needed)

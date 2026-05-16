@@ -9,7 +9,7 @@ from sb3_contrib import MaskablePPO
 from sb3_contrib.common.wrappers import ActionMasker
 import black_hole_env  # noqa: F401 (Registers the environment)
 from black_hole_env.wrappers import OpponentWrapper
-import bots
+from black_hole import bots
 
 LEADERBOARD_FILE = "leaderboard.json"
 DEFAULT_ELO = 1200

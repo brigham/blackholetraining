@@ -8,3 +8,9 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Generated ONNX/ORT export artifacts (produced by scripts/export_to_web.py)
+export/
+
+# Trained model files — large binaries, not tracked by default
+models/

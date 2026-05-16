@@ -5,8 +5,8 @@ import unittest
 from black_hole_env.envs.black_hole_game import print_board
 from black_hole_env.envs.mutable_black_hole_game import Board, Cell
 
-import bots
-from bots import EvenSmarterEdgeHuggerBot, DeeperEdgeHuggerBot, MuchDeeperEdgeHuggerBot, TwoLevelsDeeperEdgeHuggerBot
+from black_hole import bots
+from black_hole.bots import EvenSmarterEdgeHuggerBot, DeeperEdgeHuggerBot, MuchDeeperEdgeHuggerBot, TwoLevelsDeeperEdgeHuggerBot
 
 
 class BotsTestCase(unittest.TestCase):

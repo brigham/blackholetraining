@@ -16,8 +16,8 @@ from sb3_contrib.common.maskable.callbacks import MaskableEvalCallback
 from sb3_contrib.common.maskable.evaluation import evaluate_policy
 from stable_baselines3.common.monitor import Monitor
 
-import bots
-from black_hole_train.black_hole_cnn import BlackHoleCNN
+from black_hole import bots
+from black_hole.cnn import BlackHoleCNN
 
 OpponentWrapper = PlaneOpponentWrapper
 get_opponent_action = get_plane_opponent_action

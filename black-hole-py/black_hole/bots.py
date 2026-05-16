@@ -6,7 +6,7 @@ from black_hole_env.envs.black_hole_plane_env import game_loop
 from black_hole_env.envs.mutable_black_hole_game import Board, Cell
 from black_hole_env.wrappers.augmentation_wrapper import ijk_to_row_col
 
-from black_hole_train.minmax import maxmin, minmax, win_or_loss
+from black_hole.minmax import maxmin, minmax, win_or_loss
 
 _ALL_CELLS = [
     Cell(row, col)
