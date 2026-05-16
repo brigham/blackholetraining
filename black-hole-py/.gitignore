@@ -1,13 +1,39 @@
 # Python-generated files
 __pycache__/
 *.py[oc]
+*.so
 build/
 dist/
 wheels/
-*.egg-info
+*.egg-info/
+MANIFEST
 
 # Virtual environments
+.env
 .venv
+env/
+venv/
+
+# Test / coverage
+.coverage
+.coverage.*
+.cache
+.pytest_cache/
+htmlcov/
+
+# Type checkers / linters
+.mypy_cache/
+.dmypy.json
+.ruff_cache/
+.pyre/
+.pytype/
+cython_debug/
+
+# Tools
+.pdm.toml
+poetry.toml
+pyrightconfig.json
+.ipynb_checkpoints
 
 # Generated ONNX/ORT export artifacts (produced by scripts/export_to_web.py)
 export/
