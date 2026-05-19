@@ -1,5 +1,5 @@
-import React from 'react';
-import { Board } from './black_hole_game';
+import React, {useState} from 'react';
+import {Board} from './black_hole_game';
 import './BlackHole.css';
 import BoardView from './BoardView';
 
@@ -7,9 +7,11 @@ interface BlackHoleGameProps {
     board: Board;
     setBoard: (board: Board) => void;
     playerNames: [string, string];
+    showUndoButton?: boolean;
 }
 
-const BlackHoleGame: React.FC<BlackHoleGameProps> = ({ board, setBoard, playerNames }) => {
+const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNames, showUndoButton}) => {
+    const [history, setHistory] = useState<Board[]>([]);
     const getPlayer1Name = () => `${playerNames[0]} (Red)`;
     const getPlayer2Name = () => `${playerNames[1]} (Blue)`;
 
@@ -23,6 +25,7 @@ const BlackHoleGame: React.FC<BlackHoleGameProps> = ({ board, setBoard, playerNa
         try {
             const newBoard = board.play(row, col);
             setBoard(newBoard);
+            setHistory([...history, newBoard]);
         } catch (error) {
             console.error("Error making a move:", error);
             // Optionally, display an error to the user
@@ -31,11 +34,22 @@ const BlackHoleGame: React.FC<BlackHoleGameProps> = ({ board, setBoard, playerNa
 
     const handleRestart = () => {
         setBoard(new Board());
+        setHistory([]);
     };
+
+    const handleUndo = () => {
+        if (history.length > 1) {
+            const newBoard = history[history.length - 2];
+            setBoard(newBoard);
+            setHistory(history.slice(0, -1));
+        } else {
+            handleRestart();
+        }
+    }
 
     let scoreDisplay;
     let winnerDisplay = null;
-    
+
     try {
         const scores = board.scores();
         scoreDisplay = (
@@ -82,7 +96,9 @@ const BlackHoleGame: React.FC<BlackHoleGameProps> = ({ board, setBoard, playerNa
                     </div>
                 )}
             </div>
-            <BoardView board={board} onCellClick={handleCellClick} />
+            {showUndoButton &&
+                <><button onClick={handleUndo}>Undo</button></>}
+            <BoardView board={board} onCellClick={handleCellClick}/>
         </>
     );
 };
