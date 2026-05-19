@@ -1,16 +1,15 @@
-package main
+package blackhole
 
 import (
-	"fmt"
 	"iter"
 )
 
-type board struct {
+type Board struct {
 	cells  [][]int
 	filled int
 }
 
-func (b board) NextMove() int {
+func (b Board) NextMove() int {
 	if b.filled%2 == 0 {
 		return b.filled/2 + 1
 	}
@@ -18,7 +17,7 @@ func (b board) NextMove() int {
 	return -(b.filled/2 + 1)
 }
 
-func (b board) isValid(row int, col int) bool {
+func (b Board) isValid(row int, col int) bool {
 	return row < len(b.cells) && col >= 0 && col <= row
 }
 
@@ -46,7 +45,7 @@ func (e GameInProgressError) Error() string {
 	return "cannot score until game is over"
 }
 
-func (b board) Play(row int, col int) (Board, error) {
+func (b Board) Play(row int, col int) (Board, error) {
 	if !b.isValid(row, col) {
 		return b, OutOfBoundsError{}
 	}
@@ -59,12 +58,24 @@ func (b board) Play(row int, col int) (Board, error) {
 		return b, GameOverError{}
 	}
 
-	b.cells[row][col] = b.NextMove()
-	b.filled++
-	return b, nil
+	// Create a new board with a deep copy of cells
+	newCells := make([][]int, len(b.cells))
+	for i := range b.cells {
+		newCells[i] = make([]int, len(b.cells[i]))
+		copy(newCells[i], b.cells[i])
+	}
+
+	newBoard := Board{
+		cells:  newCells,
+		filled: b.filled,
+	}
+
+	newBoard.cells[row][col] = newBoard.NextMove()
+	newBoard.filled++
+	return newBoard, nil
 }
 
-func (b board) At(row int, col int) (int, error) {
+func (b Board) At(row int, col int) (int, error) {
 	if !b.isValid(row, col) {
 		return 0, OutOfBoundsError{}
 	}
@@ -72,11 +83,11 @@ func (b board) At(row int, col int) (int, error) {
 	return b.cells[row][col], nil
 }
 
-func (b board) IsGameOver() bool {
+func (b Board) IsGameOver() bool {
 	return b.filled >= 20
 }
 
-func (b board) Score() (int, error) {
+func (b Board) Score() (int, error) {
 	if !b.IsGameOver() {
 		return 0, GameInProgressError{}
 	}
@@ -102,7 +113,6 @@ outer:
 
 	score := 0
 	for cell := range around(row, col) {
-		fmt.Println(cell)
 		score -= b.cells[cell.row][cell.col]
 	}
 	return score, nil
@@ -148,20 +158,12 @@ func around(row int, col int) iter.Seq[Cell] {
 	}
 }
 
-type Board interface {
-	NextMove() int
-	Play(row int, col int) (Board, error)
-	At(row int, col int) (int, error)
-	IsGameOver() bool
-	Score() (int, error)
-}
-
 func NewBoard() Board {
 	cells := make([][]int, 6)
 	for i := range cells {
 		cells[i] = make([]int, i+1)
 	}
-	return board{
+	return Board{
 		cells: cells, filled: 0,
 	}
 }
