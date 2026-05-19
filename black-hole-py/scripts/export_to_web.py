@@ -9,6 +9,7 @@ Steps:
     2. Convert ONNX to ORT via onnxruntime tools
     3. Copy ORT file to ../black-hole-ts/public/
 """
+import argparse
 import shutil
 import subprocess
 import sys
@@ -21,17 +22,25 @@ from scripts.export_model import export_to_onnx
 
 
 def main():
-    if len(sys.argv) < 2:
-        print(__doc__)
-        sys.exit(1)
+    parser = argparse.ArgumentParser(
+        description="Export a trained model to the web project as ORT format."
+    )
+    parser.add_argument("model_name", help="Name of the model in models/ folder (without .zip)")
+    parser.add_argument(
+        "--dest",
+        type=Path,
+        default=ROOT.parent / "black-hole-ts" / "public",
+        help="Destination directory for the .ort file",
+    )
+    args = parser.parse_args()
 
-    model_name = sys.argv[1]
+    model_name = args.model_name
     if model_name.endswith('.zip'):
         model_name = model_name[:-4]
 
     onnx_path = ROOT / "export" / f"{model_name}.onnx"
     ort_path = ROOT / "export" / f"{model_name}.ort"
-    dest = ROOT.parent / "black-hole-ts" / "public" / f"{model_name}.ort"
+    dest = args.dest / f"{model_name}.ort"
 
     print(f"[1/3] Exporting {model_name} to ONNX...")
     export_to_onnx(model_name)
