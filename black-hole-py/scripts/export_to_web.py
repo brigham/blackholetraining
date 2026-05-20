@@ -35,8 +35,17 @@ def main():
     args = parser.parse_args()
 
     model_name = args.model_name
+    
+    # Support autocomplete: strip common prefixes/suffixes
     if model_name.endswith('.zip'):
         model_name = model_name[:-4]
+    
+    # If the file doesn't exist with the current name, try stripping 'models/'
+    model_path = ROOT / "models" / f"{model_name}.zip"
+    if not model_path.exists() and model_name.startswith("models/"):
+        stripped_name = model_name[len("models/"):]
+        if (ROOT / "models" / f"{stripped_name}.zip").exists():
+            model_name = stripped_name
 
     onnx_path = ROOT / "export" / f"{model_name}.onnx"
     ort_path = ROOT / "export" / f"{model_name}.ort"

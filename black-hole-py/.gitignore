@@ -40,3 +40,5 @@ export/
 
 # Trained model files — large binaries, not tracked by default
 models/
+video/*
+logs/*

@@ -33,9 +33,8 @@ def load_opponents(opponent_model_paths: list[str], heuristic_names: list[str]) 
     for path in opponent_model_paths:
         print(f"Loading opponent model from {path}...")
         opponents.append(MaskablePPO.load(path))
-    for name in heuristic_names:
-        bot_class = getattr(bots, name)
-        opponents.append(bot_class())
+    for spec in heuristic_names:
+        opponents.append(bots.create_bot(spec))
     return opponents
 
 
@@ -69,8 +68,8 @@ def add_common_train_args(parser) -> None:
                         help="Entropy coefficient for PPO")
     parser.add_argument("--gamma", type=float, default=0.99,
                         help="Discount factor for PPO")
-    parser.add_argument("--heuristic-models", type=str, nargs='+', default=[],
-                        help="Class name of heuristic bot to use as opponent.")
+    parser.add_argument("--heuristic-models", "--heuristic", type=str, nargs='+', default=[],
+                        help="Bot specification (e.g., 'SmartEdgeHuggerBot' or 'ParameterizableBot:starting_depth=7')")
     parser.add_argument("--forced-player", type=int, default=None, choices=[None, 1, 2],
                         help="If set, which player the agent will play as.")
     parser.add_argument("--sparse-scoring", action=BooleanOptionalAction, default=False,

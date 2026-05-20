@@ -10,6 +10,7 @@ from sb3_contrib.common.wrappers import ActionMasker
 import black_hole_env  # noqa: F401 (Registers the environment)
 from black_hole_env.wrappers import OpponentWrapper
 from black_hole import bots
+from black_hole_env.envs.black_hole_game import print_board, _ascii_to_cell, _ROW_COL_TO_INDEX
 
 LEADERBOARD_FILE = "leaderboard.json"
 DEFAULT_ELO = 1200
@@ -225,6 +226,98 @@ class LeaderboardManager:
         print("\n")
 
 
+class HumanArena:
+    @staticmethod
+    def play_human_vs_model(manager: LeaderboardManager, model_hash: str):
+        if not manager.verify_integrity(model_hash):
+            return
+
+        file_path = manager.data[model_hash]["filename"]
+        print(f"Loading Model: {file_path} (Hash: {model_hash[:8]})")
+        
+        if file_path.startswith("heuristic:"):
+            model = bots.create_bot(file_path[len("heuristic:"):])
+        else:
+            model = MaskablePPO.load(file_path)
+
+        env = gym.make("black_hole_env/BlackHoleEnv-v0")
+        env = ActionMasker(env, mask_fn)
+        
+        obs, info = env.reset()
+        done = False
+        
+        # Decide who goes first randomly
+        human_first = random.choice([True, False])
+        if human_first:
+            print("\nYou are Player 1 (Numbers 1-10). The model is Player 2 (Numbers -1 to -10).")
+        else:
+            print("\nThe model is Player 1 (Numbers 1-10). You are Player 2 (Numbers -1 to -10).")
+            
+        print("Board Coordinates:")
+        print("      A")
+        print("     B C")
+        print("    D E F")
+        print("   G H I J")
+        print("  K L M N O")
+        print(" P Q R S T U")
+
+        while not done:
+            board = info.get("board")
+            print_board(board)
+            print(f"Current Score: {board.score()}")
+            
+            # Determine whose turn it is
+            # In Black Hole, moves alternate 1, -1, 2, -2, ...
+            # next_move tells us what the NEXT value to be placed is.
+            # If absolute value of next_move is N, it's the 2N-1 or 2N-th move.
+            next_val = board.next_move()
+            is_human_turn = (next_val > 0) == human_first
+
+            if is_human_turn:
+                print(f"\nYour turn (Value to place: {next_val})")
+                while True:
+                    try:
+                        move_input = input("Enter your move (A-U): ").strip().upper()
+                        if not move_input:
+                            continue
+                        cell = _ascii_to_cell(ord(move_input[0]))
+                        action = _ROW_COL_TO_INDEX[(cell.row, cell.col)]
+                        
+                        if board.at_direct(action) != 0:
+                            print("That cell is already filled. Try again.")
+                            continue
+                        break
+                    except (ValueError, IndexError, KeyError):
+                        print("Invalid move. Enter a letter from A to U.")
+            else:
+                print(f"\nModel's turn (Value to place: {next_val})...")
+                action_masks = mask_fn(env)
+                if hasattr(model, 'get_opponent_action'):
+                    action = model.get_opponent_action(obs, env, board)
+                else:
+                    action, _ = model.predict(obs, action_masks=action_masks, deterministic=True)
+                
+                # Convert action to letter for display
+                letter = chr(65 + action)
+                print(f"Model chose: {letter}")
+
+            obs, reward, terminated, truncated, info = env.step(action)
+            done = terminated or truncated
+
+        print_board(info.get("board"))
+        final_score = info.get("board").score()
+        print(f"\nGame Over! Final Score: {final_score}")
+        
+        if (final_score > 0 and human_first) or (final_score < 0 and not human_first):
+            print("Congratulations! You won!")
+        elif final_score == 0:
+            print("It's a draw!")
+        else:
+            print("The model won. Better luck next time!")
+        
+        env.close()
+
+
 class ModelArena:
     @staticmethod
     def play_match(manager: LeaderboardManager, hash_a: str, hash_b: str, num_games: int):
@@ -237,13 +330,13 @@ class ModelArena:
         
         print(f"Loading Model A: {file_a} (Hash: {hash_a[:8]})")
         if file_a.startswith("heuristic:"):
-            model_a = getattr(bots, file_a.split(":")[1])()
+            model_a = bots.create_bot(file_a[len("heuristic:"):])
         else:
             model_a = MaskablePPO.load(file_a)
         
         print(f"Loading Model B: {file_b} (Hash: {hash_b[:8]})")
         if file_b.startswith("heuristic:"):
-            model_b = getattr(bots, file_b.split(":")[1])()
+            model_b = bots.create_bot(file_b[len("heuristic:"):])
         else:
             model_b = MaskablePPO.load(file_b)
 
@@ -341,6 +434,10 @@ def main():
     parser_play.add_argument("--games", type=int, default=50,
                              help="Number of games to play in the match. Default is 50.")
 
+    # human-eval command
+    parser_human = subparsers.add_parser("human-eval", help="Play against a model from the leaderboard.")
+    parser_human.add_argument("identifier", type=str, nargs="?", help="Hash or filename of the model to play against.")
+
     args = parser.parse_args()
     manager = LeaderboardManager()
 
@@ -370,6 +467,33 @@ def main():
             
         print(f"Matchmaking ({args.mode}): Preparing to play {hash_a[:8]} vs {hash_b[:8]}")
         ModelArena.play_match(manager, hash_a, hash_b, args.games)
+
+    elif args.command == "human-eval":
+        identifier = args.identifier
+        if not identifier:
+            manager.display()
+            identifier = input("Enter the Rank, Hash, or Filename of the model to play against: ").strip()
+            
+            # Check if user entered a rank
+            if identifier.isdigit():
+                sorted_models = sorted(manager.data.items(), key=lambda item: item[1]["elo"], reverse=True)
+                rank = int(identifier)
+                if 1 <= rank <= len(sorted_models):
+                    identifier = sorted_models[rank-1][0]
+
+        matches = manager._find_matches(identifier)
+        if not matches:
+            print(f"No models found matching '{identifier}'.")
+            return
+        if len(matches) > 1:
+            print(f"Multiple models found matching '{identifier}':")
+            for m in matches:
+                print(f"  {m[:8]} - {manager.data[m]['filename']}")
+            print("Be more specific.")
+            return
+            
+        model_hash = matches[0]
+        HumanArena.play_human_vs_model(manager, model_hash)
 
 
 if __name__ == "__main__":
