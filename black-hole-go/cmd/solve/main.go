@@ -77,7 +77,7 @@ func main() {
 	}()
 
 	blackhole.ResetStats()
-	move, score := blackhole.GetBestMove(b, false)
+	move, score := blackhole.ParallelSolve(b, false)
 
 	elapsed := time.Since(startTime)
 

@@ -7,11 +7,15 @@ import (
 	"io"
 	"math/bits"
 	"os"
+	"runtime"
 	"sort"
+	"sync"
+	"sync/atomic"
 )
 
 const ImpossibleScore = 100
 
+// Use atomic for global counters to be thread-safe
 var Nodes uint64
 var NodesAtDepth [22]uint64
 
@@ -30,11 +34,18 @@ type TTEntry struct {
 }
 
 const TTSize = 1 << 24 // 16M entries
+const LockCount = 1024 // Power of 2
 var TT = make([]TTEntry, TTSize)
+var TTLocks [LockCount]sync.RWMutex
+
+func getLock(hash uint64) *sync.RWMutex {
+	return &TTLocks[hash&(LockCount-1)]
+}
 
 func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool) int {
-	Nodes++
-	NodesAtDepth[b.Filled()]++
+	atomic.AddUint64(&Nodes, 1)
+	atomic.AddUint64(&NodesAtDepth[b.Filled()], 1)
+
 	if b.IsGameOver() {
 		score := b.Score()
 		if useWinLoss {
@@ -50,24 +61,32 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 	}
 
 	hash := b.CanonicalHash()
-	entry := &TT[hash%TTSize]
+	idx := hash % TTSize
+
+	// Thread-safe TT Read
+	lock := getLock(hash)
+	lock.RLock()
+	entry := TT[idx]
 	if entry.Hash == hash {
 		if entry.Type == Exact {
+			lock.RUnlock()
 			return int(entry.Score)
 		}
 		if entry.Type == Alpha && int(entry.Score) <= alpha {
+			lock.RUnlock()
 			return alpha
 		}
 		if entry.Type == Beta && int(entry.Score) >= beta {
+			lock.RUnlock()
 			return beta
 		}
 	}
+	lock.RUnlock()
 
 	resScore := 0
 	origAlpha := alpha
 	mask := b.Mask()
-	
-	// Move ordering: get moves and sort them
+
 	moves := make([]int8, 0, 21-b.Filled())
 	tempMask := mask
 	for tempMask != 0 {
@@ -75,7 +94,7 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 		moves = append(moves, i)
 		tempMask &= ^(1 << i)
 	}
-	
+
 	sort.Slice(moves, func(i, j int) bool {
 		return neighborCounts[moves[i]] > neighborCounts[moves[j]]
 	})
@@ -118,16 +137,21 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 		resScore = bestScore
 	}
 
-	// Store in TT
-	entry.Hash = hash
-	entry.Score = int8(resScore)
-	if resScore <= origAlpha {
-		entry.Type = Alpha
-	} else if resScore >= beta {
-		entry.Type = Beta
-	} else {
-		entry.Type = Exact
+	// Thread-safe TT Write
+	lock.Lock()
+	TT[idx] = TTEntry{
+		Hash:  hash,
+		Score: int8(resScore),
+		Type: func() NodeType {
+			if resScore <= origAlpha {
+				return Alpha
+			} else if resScore >= beta {
+				return Beta
+			}
+			return Exact
+		}(),
 	}
+	lock.Unlock()
 
 	return resScore
 }
@@ -185,9 +209,103 @@ func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
 	}
 }
 
+// ParallelSolve solves the game from the current board state using all available CPUs
+func ParallelSolve(b *MutableBoard, useWinLoss bool) (int8, int) {
+	numCPUs := runtime.NumCPU()
+	fmt.Printf("Starting Parallel Solve with %d workers...\n", numCPUs)
+
+	mask := b.Mask()
+	allMoves := make([]int8, 0, 21-b.Filled())
+	tempMask := mask
+	for tempMask != 0 {
+		i := int8(bits.TrailingZeros32(tempMask))
+		allMoves = append(allMoves, i)
+		tempMask &= ^(1 << i)
+	}
+
+	// Root Symmetry Filtering
+	uniqueMoves := make([]int8, 0)
+	seenHashes := make(map[uint64]bool)
+	for _, m := range allMoves {
+		b.Play(m)
+		h := b.CanonicalHash()
+		if !seenHashes[h] {
+			seenHashes[h] = true
+			uniqueMoves = append(uniqueMoves, m)
+		}
+		b.Undo()
+	}
+	fmt.Printf("Root symmetry filtering: %d -> %d unique moves\n", len(allMoves), len(uniqueMoves))
+
+	type result struct {
+		move  int8
+		score int
+	}
+
+	jobs := make(chan int8, len(uniqueMoves))
+	results := make(chan result, len(uniqueMoves))
+
+	var wg sync.WaitGroup
+	for i := 0; i < numCPUs; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// Each worker needs its own board clone
+			workerBoard := NewMutableBoard()
+
+			for move := range jobs {
+				workerBoard.Play(move)
+				// The first move is fixed, now minmax the rest
+				score := Minimax(workerBoard, -ImpossibleScore-1, ImpossibleScore+1, b.NextMove() < 0, useWinLoss)
+				results <- result{move, score}
+				workerBoard.Undo()
+			}
+		}()
+	}
+
+	for _, m := range uniqueMoves {
+		jobs <- m
+	}
+	close(jobs)
+
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	bestMove := int8(-1)
+	maximizing := b.NextMove() > 0
+
+	if maximizing {
+		bestScore := -ImpossibleScore - 1
+		for res := range results {
+			if res.score > bestScore {
+				bestScore = res.score
+				bestMove = res.move
+			}
+		}
+		return bestMove, bestScore
+	} else {
+		bestScore := ImpossibleScore + 1
+		for res := range results {
+			if res.score < bestScore {
+				bestScore = res.score
+				bestMove = res.move
+			}
+		}
+		return bestMove, bestScore
+	}
+}
+
 func ClearTT() {
+	for i := range TTLocks {
+		TTLocks[i].Lock()
+	}
 	for i := range TT {
 		TT[i] = TTEntry{}
+	}
+	for i := range TTLocks {
+		TTLocks[i].Unlock()
 	}
 }
 
@@ -197,10 +315,11 @@ func SaveTT(filename string) error {
 	if err != nil {
 		return err
 	}
-	
+
 	bw := bufio.NewWriterSize(f, 1<<20) // 1MB buffer
 
 	for i := range TT {
+		// No need to lock for save, stale/torn entries will be caught by hash mismatch on load
 		if TT[i].Hash != 0 {
 			if err := binary.Write(bw, binary.LittleEndian, uint32(i)); err != nil {
 				f.Close()
@@ -273,12 +392,16 @@ func LoadTT(filename string) error {
 }
 
 func ResetStats() {
-	Nodes = 0
+	atomic.StoreUint64(&Nodes, 0)
 	for i := range NodesAtDepth {
-		NodesAtDepth[i] = 0
+		atomic.StoreUint64(&NodesAtDepth[i], 0)
 	}
 }
 
 func GetStats() (uint64, [22]uint64) {
-	return Nodes, NodesAtDepth
+	var nAtD [22]uint64
+	for i := range nAtD {
+		nAtD[i] = atomic.LoadUint64(&NodesAtDepth[i])
+	}
+	return atomic.LoadUint64(&Nodes), nAtD
 }
