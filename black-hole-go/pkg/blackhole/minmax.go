@@ -212,89 +212,126 @@ func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
 // ParallelSolve solves the game from the current board state using all available CPUs
 func ParallelSolve(b *MutableBoard, useWinLoss bool) (int8, int) {
 	numCPUs := runtime.NumCPU()
-	fmt.Printf("Starting Parallel Solve with %d workers...\n", numCPUs)
+	fmt.Printf("Starting 2-Level Parallel Solve with %d workers...\n", numCPUs)
 
-	mask := b.Mask()
-	allMoves := make([]int8, 0, 21-b.Filled())
-	tempMask := mask
-	for tempMask != 0 {
-		i := int8(bits.TrailingZeros32(tempMask))
-		allMoves = append(allMoves, i)
-		tempMask &= ^(1 << i)
+	type movePair struct {
+		m1, m2 int8
 	}
-
-	// Root Symmetry Filtering
-	uniqueMoves := make([]int8, 0)
-	seenHashes := make(map[uint64]bool)
-	for _, m := range allMoves {
-		b.Play(m)
-		h := b.CanonicalHash()
-		if !seenHashes[h] {
-			seenHashes[h] = true
-			uniqueMoves = append(uniqueMoves, m)
-		}
-		b.Undo()
+	type job struct {
+		hash   uint64
+		m1, m2 int8
 	}
-	fmt.Printf("Root symmetry filtering: %d -> %d unique moves\n", len(allMoves), len(uniqueMoves))
-
-	type result struct {
-		move  int8
+	type hashResult struct {
+		hash  uint64
 		score int
 	}
 
-	jobs := make(chan int8, len(uniqueMoves))
-	results := make(chan result, len(uniqueMoves))
+	uniqueJobs := make(map[uint64]job)
+	pairToHash := make(map[movePair]uint64)
 
+	allM1 := b.EmptyIndices()
+	for _, m1 := range allM1 {
+		b.Play(m1)
+		allM2 := b.EmptyIndices()
+		for _, m2 := range allM2 {
+			b.Play(m2)
+			h := b.CanonicalHash()
+			pairToHash[movePair{m1, m2}] = h
+			if _, exists := uniqueJobs[h]; !exists {
+				uniqueJobs[h] = job{h, m1, m2}
+			}
+			b.Undo()
+		}
+		b.Undo()
+	}
+
+	fmt.Printf("Job decomposition: %d pairs -> %d unique states\n", len(pairToHash), len(uniqueJobs))
+
+	jobsChan := make(chan job, len(uniqueJobs))
+	resultsChan := make(chan hashResult, len(uniqueJobs))
 	var wg sync.WaitGroup
+
 	for i := 0; i < numCPUs; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			// Each worker needs its own board clone
-			workerBoard := NewMutableBoard()
-
-			for move := range jobs {
-				workerBoard.Play(move)
-				// The first move is fixed, now minmax the rest
-				score := Minimax(workerBoard, -ImpossibleScore-1, ImpossibleScore+1, b.NextMove() < 0, useWinLoss)
-				results <- result{move, score}
+			workerBoard := b.Clone()
+			for j := range jobsChan {
+				workerBoard.Play(j.m1)
+				workerBoard.Play(j.m2)
+				// P1 played, P2 played. Next is P1turn (maximizing depends on board state)
+				// From empty root: P1 played +1, P2 played -1. Next is +2 (maximizing=true)
+				score := Minimax(workerBoard, -ImpossibleScore-1, ImpossibleScore+1, workerBoard.NextMove() > 0, useWinLoss)
+				resultsChan <- hashResult{j.hash, score}
+				workerBoard.Undo()
 				workerBoard.Undo()
 			}
 		}()
 	}
 
-	for _, m := range uniqueMoves {
-		jobs <- m
+	for _, j := range uniqueJobs {
+		jobsChan <- j
 	}
-	close(jobs)
+	close(jobsChan)
 
 	go func() {
 		wg.Wait()
-		close(results)
+		close(resultsChan)
 	}()
 
+	hashToScore := make(map[uint64]int)
+	for res := range resultsChan {
+		hashToScore[res.hash] = res.score
+	}
+
+	// Aggregate results
 	bestMove := int8(-1)
+	bestScore := -ImpossibleScore - 1
 	maximizing := b.NextMove() > 0
 
 	if maximizing {
-		bestScore := -ImpossibleScore - 1
-		for res := range results {
-			if res.score > bestScore {
-				bestScore = res.score
-				bestMove = res.move
+		for _, m1 := range allM1 {
+			b.Play(m1)
+			allM2 := b.EmptyIndices()
+			minScoreForM1 := ImpossibleScore + 1
+			for _, m2 := range allM2 {
+				h := pairToHash[movePair{m1, m2}]
+				score := hashToScore[h]
+				if score < minScoreForM1 {
+					minScoreForM1 = score
+				}
+			}
+			b.Undo()
+
+			if minScoreForM1 > bestScore {
+				bestScore = minScoreForM1
+				bestMove = m1
 			}
 		}
-		return bestMove, bestScore
 	} else {
-		bestScore := ImpossibleScore + 1
-		for res := range results {
-			if res.score < bestScore {
-				bestScore = res.score
-				bestMove = res.move
+		// If the root is minimizing (should not be for Solve, but for completeness)
+		bestScore = ImpossibleScore + 1
+		for _, m1 := range allM1 {
+			b.Play(m1)
+			allM2 := b.EmptyIndices()
+			maxScoreForM1 := -ImpossibleScore - 1
+			for _, m2 := range allM2 {
+				h := pairToHash[movePair{m1, m2}]
+				score := hashToScore[h]
+				if score > maxScoreForM1 {
+					maxScoreForM1 = score
+				}
+			}
+			b.Undo()
+
+			if maxScoreForM1 < bestScore {
+				bestScore = maxScoreForM1
+				bestMove = m1
 			}
 		}
-		return bestMove, bestScore
 	}
+
+	return bestMove, bestScore
 }
 
 func ClearTT() {

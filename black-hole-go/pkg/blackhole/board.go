@@ -67,13 +67,19 @@ func NewMutableBoard() *MutableBoard {
 	for i := 0; i < 21; i++ {
 		b.openCount[i] = neighborCounts[i]
 	}
+	// Initial score hash (score is 0)
+	hScore := zobristScoreTable[scoreToZobristIdx(0)]
+	for s := 0; s < 6; s++ {
+		b.hashes[s] = hScore
+	}
 	return b
 }
 
 func (b *MutableBoard) Play(idx int8) {
-	valIdx := valToZobristIdx(b.nextMove)
+	// 1. XOR out old score
+	hScoreOld := zobristScoreTable[scoreToZobristIdx(int(b.score))]
 	for s := 0; s < 6; s++ {
-		b.hashes[s] ^= zobristTable[symMaps[s][idx]][valIdx]
+		b.hashes[s] ^= hScoreOld
 	}
 
 	b.history[b.filled] = idx
@@ -81,54 +87,114 @@ func (b *MutableBoard) Play(idx int8) {
 	b.filled++
 	b.mask &= ^(1 << idx)
 
+	// 2. Handle new piece safety
+	valIdx := valToZobristIdx(b.nextMove)
 	if b.openCount[idx] == 0 {
+		// Piece is safe immediately
 		b.score += int16(b.cells[idx])
-	}
-
-	for i := int8(0); i < neighborCounts[idx]; i++ {
-		nIdx := neighbors[idx][i]
-		b.openCount[nIdx]--
-		if b.openCount[nIdx] == 0 {
-			b.score += int16(b.cells[nIdx])
+		for s := 0; s < 6; s++ {
+			b.hashes[s] ^= zobristTable[symMaps[s][idx]][SAFE_SENTINEL_IDX]
+		}
+	} else {
+		// Piece is still open
+		for s := 0; s < 6; s++ {
+			b.hashes[s] ^= zobristTable[symMaps[s][idx]][valIdx]
 		}
 	}
 
+	// 3. Update neighbors and their safety
+	for i := int8(0); i < neighborCounts[idx]; i++ {
+		nIdx := neighbors[idx][i]
+		b.openCount[nIdx]--
+		
+		if b.openCount[nIdx] == 0 {
+			// Neighbor just became safe!
+			nVal := b.cells[nIdx]
+			if nVal != 0 {
+				b.score += int16(nVal)
+				nValIdx := valToZobristIdx(nVal)
+				for s := 0; s < 6; s++ {
+					// Swap specific value for safe sentinel
+					b.hashes[s] ^= zobristTable[symMaps[s][nIdx]][nValIdx]
+					b.hashes[s] ^= zobristTable[symMaps[s][nIdx]][SAFE_SENTINEL_IDX]
+				}
+			}
+		}
+	}
+
+	// 4. Update next move
 	if b.nextMove > 0 {
 		b.nextMove = -b.nextMove
 	} else {
 		b.nextMove = -b.nextMove + 1
 	}
+
+	// 5. XOR in new score
+	hScoreNew := zobristScoreTable[scoreToZobristIdx(int(b.score))]
+	for s := 0; s < 6; s++ {
+		b.hashes[s] ^= hScoreNew
+	}
 }
 
 func (b *MutableBoard) Undo() {
+	// 1. XOR out old score
+	hScoreOld := zobristScoreTable[scoreToZobristIdx(int(b.score))]
+	for s := 0; s < 6; s++ {
+		b.hashes[s] ^= hScoreOld
+	}
+
 	b.filled--
 	idx := b.history[b.filled]
 	b.mask |= 1 << idx
 
-	valIdx := valToZobristIdx(b.cells[idx])
-	for s := 0; s < 6; s++ {
-		b.hashes[s] ^= zobristTable[symMaps[s][idx]][valIdx]
-	}
-
+	// 2. Revert next move
 	if b.nextMove <= 0 {
 		b.nextMove = -b.nextMove
 	} else {
 		b.nextMove = -(b.nextMove - 1)
 	}
 
+	// 3. Revert neighbor safety
 	for i := int8(0); i < neighborCounts[idx]; i++ {
 		nIdx := neighbors[idx][i]
 		if b.openCount[nIdx] == 0 {
-			b.score -= int16(b.cells[nIdx])
+			// Neighbor was safe, now becoming open
+			nVal := b.cells[nIdx]
+			if nVal != 0 {
+				b.score -= int16(nVal)
+				nValIdx := valToZobristIdx(nVal)
+				for s := 0; s < 6; s++ {
+					// Swap safe sentinel back to specific value
+					b.hashes[s] ^= zobristTable[symMaps[s][nIdx]][SAFE_SENTINEL_IDX]
+					b.hashes[s] ^= zobristTable[symMaps[s][nIdx]][nValIdx]
+				}
+			}
 		}
 		b.openCount[nIdx]++
 	}
 
+	// 4. Handle piece removal
+	valIdx := valToZobristIdx(b.cells[idx])
 	if b.openCount[idx] == 0 {
+		// Piece was safe
 		b.score -= int16(b.cells[idx])
+		for s := 0; s < 6; s++ {
+			b.hashes[s] ^= zobristTable[symMaps[s][idx]][SAFE_SENTINEL_IDX]
+		}
+	} else {
+		// Piece was open
+		for s := 0; s < 6; s++ {
+			b.hashes[s] ^= zobristTable[symMaps[s][idx]][valIdx]
+		}
 	}
 
 	b.cells[idx] = 0
+
+	// 5. XOR in new score
+	hScoreNew := zobristScoreTable[scoreToZobristIdx(int(b.score))]
+	for s := 0; s < 6; s++ {
+		b.hashes[s] ^= hScoreNew
+	}
 }
 
 func (b *MutableBoard) IsGameOver() bool {
@@ -193,4 +259,9 @@ func (b *MutableBoard) CanonicalHash() uint64 {
 		}
 	}
 	return minHash
+}
+
+func (b *MutableBoard) Clone() *MutableBoard {
+	newB := *b
+	return &newB
 }
