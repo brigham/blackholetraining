@@ -13,6 +13,7 @@ type MutableBoard struct {
 	filled    int8
 	score     int16
 	mask      uint32
+	hashes    [6]uint64
 }
 
 var neighbors [21][6]int8
@@ -70,6 +71,11 @@ func NewMutableBoard() *MutableBoard {
 }
 
 func (b *MutableBoard) Play(idx int8) {
+	valIdx := valToZobristIdx(b.nextMove)
+	for s := 0; s < 6; s++ {
+		b.hashes[s] ^= zobristTable[symMaps[s][idx]][valIdx]
+	}
+
 	b.history[b.filled] = idx
 	b.cells[idx] = b.nextMove
 	b.filled++
@@ -97,7 +103,12 @@ func (b *MutableBoard) Play(idx int8) {
 func (b *MutableBoard) Undo() {
 	b.filled--
 	idx := b.history[b.filled]
-	b.mask |= (1 << idx)
+	b.mask |= 1 << idx
+
+	valIdx := valToZobristIdx(b.cells[idx])
+	for s := 0; s < 6; s++ {
+		b.hashes[s] ^= zobristTable[symMaps[s][idx]][valIdx]
+	}
 
 	if b.nextMove <= 0 {
 		b.nextMove = -b.nextMove
@@ -147,6 +158,13 @@ func (b *MutableBoard) At(row, col int) (int, error) {
 	return int(b.cells[idx]), nil
 }
 
+func (b *MutableBoard) AtIjk(coord BaryCoord) (int, error) {
+	row := 5 - coord.i
+	col := coord.k
+
+	return b.At(row, col)
+}
+
 func (b *MutableBoard) NextMove() int8 {
 	return b.nextMove
 }
@@ -157,4 +175,22 @@ func (b *MutableBoard) Filled() int8 {
 
 func (b *MutableBoard) Mask() uint32 {
 	return b.mask
+}
+
+func (b *MutableBoard) GetNeighbors(idx int) []int8 {
+	var res []int8
+	for i := int8(0); i < neighborCounts[idx]; i++ {
+		res = append(res, neighbors[idx][i])
+	}
+	return res
+}
+
+func (b *MutableBoard) CanonicalHash() uint64 {
+	minHash := b.hashes[0]
+	for s := 1; s < 6; s++ {
+		if b.hashes[s] < minHash {
+			minHash = b.hashes[s]
+		}
+	}
+	return minHash
 }

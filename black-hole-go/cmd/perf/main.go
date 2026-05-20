@@ -23,8 +23,9 @@ func main() {
 			b.Play(move)
 		}
 
-		fmt.Printf("Testing Depth: x=%d (Remaining: %d)\n", x, 20-x)
+		fmt.Printf("Testing Depth: x=%d (Remaining: %d)\n", x, 21-x)
 
+		blackhole.ClearTT()
 		blackhole.Nodes = 0
 		start := time.Now()
 		move, score := blackhole.GetBestMove(b, true)

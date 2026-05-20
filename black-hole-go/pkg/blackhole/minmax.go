@@ -1,13 +1,40 @@
 package blackhole
 
-import "math/bits"
+import (
+	"bufio"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"math/bits"
+	"os"
+	"sort"
+)
 
 const ImpossibleScore = 100
 
 var Nodes uint64
+var NodesAtDepth [22]uint64
+
+type NodeType int8
+
+const (
+	Exact NodeType = iota
+	Alpha
+	Beta
+)
+
+type TTEntry struct {
+	Hash  uint64
+	Score int8
+	Type  NodeType
+}
+
+const TTSize = 1 << 24 // 16M entries
+var TT = make([]TTEntry, TTSize)
 
 func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool) int {
 	Nodes++
+	NodesAtDepth[b.Filled()]++
 	if b.IsGameOver() {
 		score := b.Score()
 		if useWinLoss {
@@ -22,13 +49,40 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 		return score
 	}
 
+	hash := b.CanonicalHash()
+	entry := &TT[hash%TTSize]
+	if entry.Hash == hash {
+		if entry.Type == Exact {
+			return int(entry.Score)
+		}
+		if entry.Type == Alpha && int(entry.Score) <= alpha {
+			return alpha
+		}
+		if entry.Type == Beta && int(entry.Score) >= beta {
+			return beta
+		}
+	}
+
+	resScore := 0
+	origAlpha := alpha
 	mask := b.Mask()
+	
+	// Move ordering: get moves and sort them
+	moves := make([]int8, 0, 21-b.Filled())
+	tempMask := mask
+	for tempMask != 0 {
+		i := int8(bits.TrailingZeros32(tempMask))
+		moves = append(moves, i)
+		tempMask &= ^(1 << i)
+	}
+	
+	sort.Slice(moves, func(i, j int) bool {
+		return neighborCounts[moves[i]] > neighborCounts[moves[j]]
+	})
+
 	if maximizing {
 		bestScore := -ImpossibleScore - 1
-		for mask != 0 {
-			i := int8(bits.TrailingZeros32(mask))
-			mask &= ^(1 << i)
-
+		for _, i := range moves {
 			b.Play(i)
 			score := Minimax(b, alpha, beta, false, useWinLoss)
 			b.Undo()
@@ -43,13 +97,10 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 				break
 			}
 		}
-		return bestScore
+		resScore = bestScore
 	} else {
 		bestScore := ImpossibleScore + 1
-		for mask != 0 {
-			i := int8(bits.TrailingZeros32(mask))
-			mask &= ^(1 << i)
-
+		for _, i := range moves {
 			b.Play(i)
 			score := Minimax(b, alpha, beta, true, useWinLoss)
 			b.Undo()
@@ -64,8 +115,21 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 				break
 			}
 		}
-		return bestScore
+		resScore = bestScore
 	}
+
+	// Store in TT
+	entry.Hash = hash
+	entry.Score = int8(resScore)
+	if resScore <= origAlpha {
+		entry.Type = Alpha
+	} else if resScore >= beta {
+		entry.Type = Beta
+	} else {
+		entry.Type = Exact
+	}
+
+	return resScore
 }
 
 func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
@@ -73,14 +137,22 @@ func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
 	beta := ImpossibleScore + 1
 	maximizing := b.NextMove() > 0
 
-	bestMove := int8(-1)
 	mask := b.Mask()
+	moves := make([]int8, 0, 21-b.Filled())
+	tempMask := mask
+	for tempMask != 0 {
+		i := int8(bits.TrailingZeros32(tempMask))
+		moves = append(moves, i)
+		tempMask &= ^(1 << i)
+	}
+	sort.Slice(moves, func(i, j int) bool {
+		return neighborCounts[moves[i]] > neighborCounts[moves[j]]
+	})
+
+	bestMove := int8(-1)
 	if maximizing {
 		bestScore := -ImpossibleScore - 1
-		for mask != 0 {
-			i := int8(bits.TrailingZeros32(mask))
-			mask &= ^(1 << i)
-
+		for _, i := range moves {
 			b.Play(i)
 			score := Minimax(b, alpha, beta, false, useWinLoss)
 			b.Undo()
@@ -96,10 +168,7 @@ func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
 		return bestMove, bestScore
 	} else {
 		bestScore := ImpossibleScore + 1
-		for mask != 0 {
-			i := int8(bits.TrailingZeros32(mask))
-			mask &= ^(1 << i)
-
+		for _, i := range moves {
 			b.Play(i)
 			score := Minimax(b, alpha, beta, true, useWinLoss)
 			b.Undo()
@@ -114,4 +183,102 @@ func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
 		}
 		return bestMove, bestScore
 	}
+}
+
+func ClearTT() {
+	for i := range TT {
+		TT[i] = TTEntry{}
+	}
+}
+
+func SaveTT(filename string) error {
+	tmpName := filename + ".tmp"
+	f, err := os.Create(tmpName)
+	if err != nil {
+		return err
+	}
+	
+	bw := bufio.NewWriterSize(f, 1<<20) // 1MB buffer
+
+	for i := range TT {
+		if TT[i].Hash != 0 {
+			if err := binary.Write(bw, binary.LittleEndian, uint32(i)); err != nil {
+				f.Close()
+				return err
+			}
+			if err := binary.Write(bw, binary.LittleEndian, TT[i].Hash); err != nil {
+				f.Close()
+				return err
+			}
+			if err := binary.Write(bw, binary.LittleEndian, TT[i].Score); err != nil {
+				f.Close()
+				return err
+			}
+			if err := binary.Write(bw, binary.LittleEndian, TT[i].Type); err != nil {
+				f.Close()
+				return err
+			}
+		}
+	}
+	if err := bw.Flush(); err != nil {
+		f.Close()
+		return err
+	}
+	f.Close()
+	return os.Rename(tmpName, filename)
+}
+
+func LoadTT(filename string) error {
+	f, err := os.Open(filename)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	defer f.Close()
+
+	br := bufio.NewReaderSize(f, 1<<20) // 1MB buffer
+
+	for {
+		var i uint32
+		if err := binary.Read(br, binary.LittleEndian, &i); err != nil {
+			if err == io.EOF {
+				break
+			}
+			return err
+		}
+
+		var hash uint64
+		var score int8
+		var nodeType NodeType
+
+		if err := binary.Read(br, binary.LittleEndian, &hash); err != nil {
+			return fmt.Errorf("failed to read hash for index %d: %w", i, err)
+		}
+		if err := binary.Read(br, binary.LittleEndian, &score); err != nil {
+			return fmt.Errorf("failed to read score for index %d: %w", i, err)
+		}
+		if err := binary.Read(br, binary.LittleEndian, &nodeType); err != nil {
+			return fmt.Errorf("failed to read type for index %d: %w", i, err)
+		}
+
+		TT[i] = TTEntry{
+			Hash:  hash,
+			Score: score,
+			Type:  nodeType,
+		}
+	}
+	return nil
+}
+
+func ResetStats() {
+	Nodes = 0
+	for i := range NodesAtDepth {
+		NodesAtDepth[i] = 0
+	}
+}
+
+func GetStats() (uint64, [22]uint64) {
+	return Nodes, NodesAtDepth
 }
