@@ -3,18 +3,115 @@ import json
 import hashlib
 import os
 import random
+import numpy as np
 import gymnasium as gym
 
 from sb3_contrib import MaskablePPO
-from sb3_contrib.common.wrappers import ActionMasker
 import black_hole_env  # noqa: F401 (Registers the environment)
-from black_hole_env.wrappers import OpponentWrapper
 from black_hole import bots
+from black_hole.cnn import BlackHoleCNN
 from black_hole_env.envs.black_hole_game import print_board, _ascii_to_cell, _ROW_COL_TO_INDEX
 
 LEADERBOARD_FILE = "leaderboard.json"
 DEFAULT_ELO = 1200
 K_FACTOR = 32
+
+
+class UnifiedModel:
+    def __init__(self, identifier, filename, model_hash):
+        self.identifier = identifier
+        self.filename = filename
+        self.model_hash = model_hash
+        self.is_heuristic = filename.startswith("heuristic:")
+        
+        if self.is_heuristic:
+            self.model = bots.create_bot(filename[len("heuristic:"):])
+            self.model_type = "heuristic"
+        else:
+            self.model = MaskablePPO.load(filename)
+            # Detect model type by observation space
+            obs_shape = self.model.observation_space.shape
+            if obs_shape == (21,):
+                self.model_type = "mlp"
+            elif obs_shape == (23, 6, 6):
+                self.model_type = "cnn"
+            else:
+                raise ValueError(f"Unknown model architecture with observation shape {obs_shape}")
+
+    def get_action(self, board, is_player_1, deterministic=False):
+        """Returns a board index (0-20) for the move."""
+        if self.is_heuristic:
+            # Heuristics usually take board directly
+            # Note: bots.py bots expect (obs, env, board)
+            # We'll pass None for obs and env as most don't use them, 
+            # or we can generate them if needed.
+            # However, looking at bots.py, they often just use 'board'.
+            # We need to be careful if they use 'obs'.
+            
+            # If the bot is Player 2, it should see its own pieces as positive if it uses 'obs'.
+            # But mostly they use board. Dangerous cells in board are NOT flipped.
+            # bots.py expects the board as is.
+            return self.model.get_opponent_action(None, None, board)
+
+        # RL models expect observation where their own pieces are positive
+        # If model is Player 1, board is already correct (1-10 are P1, -1 to -10 are P2)
+        # If model is Player 2, we must flip the board values for the observation
+        
+        if self.model_type == "mlp":
+            obs = np.array(board.dangerous_cells, dtype=np.int32)
+            if not is_player_1:
+                obs = -obs
+            
+            action_masks = np.array([val == 0 for val in board.dangerous_cells], dtype=bool)
+            action, _ = self.model.predict(obs, action_masks=action_masks, deterministic=deterministic)
+            return int(action)
+
+        elif self.model_type == "cnn":
+            # Generate 23x6x6 observation
+            cells = np.array(board.dangerous_cells, dtype=np.int8)
+            if not is_player_1:
+                cells = -cells
+            
+            cells_as_grid = np.zeros((6, 6), dtype=np.int8)
+            cells_as_grid[np.tril_indices(6)] = cells
+
+            # 10 planes for "Self" (pieces 1 through 10)
+            self_planes = [(cells_as_grid == i).astype(np.int8) for i in range(1, 11)]
+            # 10 planes for "Opponent" (pieces -1 through -10)
+            opp_planes = [(cells_as_grid == -i).astype(np.int8) for i in range(1, 11)]
+            
+            valid_plane = np.tri(6, 6, dtype=np.int8)
+            empty_plane = ((cells_as_grid == 0) & (valid_plane == 1)).astype(np.int8)
+            
+            # Current turn plane
+            # In CNN model, it expects turn plane to be relative? 
+            # Looking at BlackHolePlaneEnv._get_obs: 
+            # turn_plane = np.full((6, 6), 1 if self.board.next_move() > 0 else 0, dtype=np.int8)
+            # This seems to be ABSOLUTE turn (P1's turn).
+            # But if we flipped cells, we might need to flip turn plane too?
+            # Actually, the CNN turn plane in train2.py is 1 if it's P1's turn.
+            # If the model is P2, and it's P2's turn, next_move is negative.
+            # If we want the model to see itself as the active player...
+            # Usually, agents are trained to see themselves as "the one moving".
+            # Let's check BlackHolePlaneEnv again.
+            turn_val = 1 if board.next_move() > 0 else 0
+            turn_plane = np.full((6, 6), turn_val, dtype=np.int8)
+
+            obs = np.array([*self_planes, *opp_planes, empty_plane, valid_plane, turn_plane], dtype=np.int8)
+            
+            # Action Mask (36 elements)
+            empty_grid = (cells_as_grid == 0) & (valid_plane == 1)
+            action_masks = empty_grid.flatten()
+            
+            action, _ = self.model.predict(obs, action_masks=action_masks, deterministic=deterministic)
+            
+            # Convert 0-35 action to 0-20 board index
+            mapping = np.full((6, 6), -1, dtype=np.int8)
+            mapping[np.tril_indices(6)] = np.arange(21)
+            action_to_board_index = mapping.flatten()
+            
+            board_action = action_to_board_index[action]
+            return int(board_action)
 
 
 def get_file_hash(filepath: str) -> str:
@@ -27,11 +124,6 @@ def get_file_hash(filepath: str) -> str:
         for chunk in iter(lambda: f.read(4096), b""):
             sha256.update(chunk)
     return sha256.hexdigest()
-
-
-def mask_fn(env: gym.Env):
-    """Helper to extract the action mask from the environment."""
-    return env.unwrapped.action_masks()
 
 
 class LeaderboardManager:
@@ -49,15 +141,15 @@ class LeaderboardManager:
         with open(self.filepath, "w") as f:
             json.dump(self.data, f, indent=4)
 
-    def add_model(self, filepath: str):
+    def add_model(self, filepath: str, save: bool = True):
         if not filepath.startswith("heuristic:") and not os.path.exists(filepath):
             print(f"Error: File '{filepath}' does not exist.")
-            return
+            return None
 
         file_hash = get_file_hash(filepath)
         if file_hash in self.data:
             print(f"Model already exists in leaderboard (Elo: {self.data[file_hash]['elo']}).")
-            return
+            return file_hash
 
         self.data[file_hash] = {
             "filename": filepath,
@@ -68,8 +160,10 @@ class LeaderboardManager:
             "games": 0,
             "blocked": []
         }
-        self._save()
-        print(f"Added '{filepath}' to the leaderboard with hash {file_hash[:8]} and starting Elo {DEFAULT_ELO}.")
+        if save:
+            self._save()
+            print(f"Added '{filepath}' to the leaderboard with hash {file_hash[:8]} and starting Elo {DEFAULT_ELO}.")
+        return file_hash
 
     def _find_matches(self, identifier: str):
         """Helper to find model hashes matching an identifier."""
@@ -162,7 +256,7 @@ class LeaderboardManager:
                     
             return None, None
 
-    def update_elo(self, hash_a: str, hash_b: str, score_a: float):
+    def update_elo(self, hash_a: str, hash_b: str, score_a: float, save: bool = True):
         """
         Updates Elo ratings for both models.
         score_a: 1.0 for Win, 0.5 for Draw, 0.0 for Loss
@@ -189,7 +283,8 @@ class LeaderboardManager:
             self.data[hash_a]["draws"] += 1
             self.data[hash_b]["draws"] += 1
 
-        self._save()
+        if save:
+            self._save()
 
     def verify_integrity(self, model_hash: str) -> bool:
         """Ensures the file on disk matches the hash recorded in the leaderboard."""
@@ -232,19 +327,11 @@ class HumanArena:
         if not manager.verify_integrity(model_hash):
             return
 
-        file_path = manager.data[model_hash]["filename"]
-        print(f"Loading Model: {file_path} (Hash: {model_hash[:8]})")
-        
-        if file_path.startswith("heuristic:"):
-            model = bots.create_bot(file_path[len("heuristic:"):])
-        else:
-            model = MaskablePPO.load(file_path)
+        print(f"Loading Model (Hash: {model_hash[:8]})")
+        model = UnifiedModel(model_hash, manager.data[model_hash]["filename"], model_hash)
 
-        env = gym.make("black_hole_env/BlackHoleEnv-v0")
-        env = ActionMasker(env, mask_fn)
-        
-        obs, info = env.reset()
-        done = False
+        from black_hole_env.envs.mutable_black_hole_game import Board
+        board = Board()
         
         # Decide who goes first randomly
         human_first = random.choice([True, False])
@@ -261,15 +348,10 @@ class HumanArena:
         print("  K L M N O")
         print(" P Q R S T U")
 
-        while not done:
-            board = info.get("board")
+        while not board.is_game_over():
             print_board(board)
             print(f"Current Score: {board.score()}")
             
-            # Determine whose turn it is
-            # In Black Hole, moves alternate 1, -1, 2, -2, ...
-            # next_move tells us what the NEXT value to be placed is.
-            # If absolute value of next_move is N, it's the 2N-1 or 2N-th move.
             next_val = board.next_move()
             is_human_turn = (next_val > 0) == human_first
 
@@ -291,21 +373,16 @@ class HumanArena:
                         print("Invalid move. Enter a letter from A to U.")
             else:
                 print(f"\nModel's turn (Value to place: {next_val})...")
-                action_masks = mask_fn(env)
-                if hasattr(model, 'get_opponent_action'):
-                    action = model.get_opponent_action(obs, env, board)
-                else:
-                    action, _ = model.predict(obs, action_masks=action_masks, deterministic=True)
+                action = model.get_action(board, is_player_1=(next_val > 0), deterministic=True)
                 
                 # Convert action to letter for display
                 letter = chr(65 + action)
                 print(f"Model chose: {letter}")
 
-            obs, reward, terminated, truncated, info = env.step(action)
-            done = terminated or truncated
+            board.play_direct(action)
 
-        print_board(info.get("board"))
-        final_score = info.get("board").score()
+        print_board(board)
+        final_score = board.score()
         print(f"\nGame Over! Final Score: {final_score}")
         
         if (final_score > 0 and human_first) or (final_score < 0 and not human_first):
@@ -314,88 +391,74 @@ class HumanArena:
             print("It's a draw!")
         else:
             print("The model won. Better luck next time!")
-        
-        env.close()
 
 
 class ModelArena:
     @staticmethod
-    def play_match(manager: LeaderboardManager, hash_a: str, hash_b: str, num_games: int):
+    def play_match(manager: LeaderboardManager, hash_a: str, hash_b: str, num_games: int, save: bool = True):
         # 1. Verify files haven't been corrupted/overwritten
         if not manager.verify_integrity(hash_a) or not manager.verify_integrity(hash_b):
             return
         
-        file_a = manager.data[hash_a]["filename"]
-        file_b = manager.data[hash_b]["filename"]
+        print(f"Loading Model A (Hash: {hash_a[:8]})")
+        model_a = UnifiedModel(hash_a, manager.data[hash_a]["filename"], hash_a)
         
-        print(f"Loading Model A: {file_a} (Hash: {hash_a[:8]})")
-        if file_a.startswith("heuristic:"):
-            model_a = bots.create_bot(file_a[len("heuristic:"):])
-        else:
-            model_a = MaskablePPO.load(file_a)
-        
-        print(f"Loading Model B: {file_b} (Hash: {hash_b[:8]})")
-        if file_b.startswith("heuristic:"):
-            model_b = bots.create_bot(file_b[len("heuristic:"):])
-        else:
-            model_b = MaskablePPO.load(file_b)
-
-        # 2. Setup Opponent callback wrapper for Model B
-        def get_opponent_callback(env_instance):
-            def model_action_fn(obs, env, board=None, *args, **kwargs):
-                if hasattr(model_b, 'get_opponent_action'):
-                    return model_b.get_opponent_action(obs, env, board)
-                else:
-                    action_masks = env.unwrapped.action_masks()
-                    # Stochastic moves for variety over 50 games
-                    action, _ = model_b.predict(obs, action_masks=action_masks, deterministic=False)
-                    return action
-            return model_action_fn
-
-        # 3. Setup environment
-        env = gym.make("black_hole_env/BlackHoleEnv-v0")
-        env = OpponentWrapper(env, get_opponent_callback(env))
-        env = ActionMasker(env, mask_fn)
+        print(f"Loading Model B (Hash: {hash_b[:8]})")
+        model_b = UnifiedModel(hash_b, manager.data[hash_b]["filename"], hash_b)
 
         print(f"\nStarting {num_games} games...")
-        
         stats = {"A_wins": 0, "B_wins": 0, "Draws": 0}
 
-        # 4. Play Loop
+        # 2. Play Loop
         for i in range(num_games):
-            obs, info = env.reset()
-            total_reward = 0
-            done = False
+            from black_hole_env.envs.mutable_black_hole_game import Board
+            board = Board()
             
-            while not done:
-                action_masks = mask_fn(env)
+            # Alternate who is Player 1 (first mover)
+            # Game 0: A is P1, B is P2
+            # Game 1: B is P1, A is P2
+            a_is_p1 = (i % 2 == 0)
+            
+            while not board.is_game_over():
+                next_val = board.next_move()
+                is_p1_turn = (next_val > 0)
                 
-                if hasattr(model_a, 'get_opponent_action'):
-                    action = model_a.get_opponent_action(obs, env, info.get('board'))
+                if (is_p1_turn and a_is_p1) or (not is_p1_turn and not a_is_p1):
+                    # Model A's turn
+                    action = model_a.get_action(board, is_player_1=is_p1_turn, deterministic=False)
                 else:
-                    # Model A also plays stochastically to ensure game variety
-                    action, _ = model_a.predict(obs, action_masks=action_masks, deterministic=False)
-                    
-                obs, reward, terminated, truncated, info = env.step(action)
-                total_reward += reward
-                done = terminated or truncated
+                    # Model B's turn
+                    action = model_b.get_action(board, is_player_1=is_p1_turn, deterministic=False)
+                
+                board.play_direct(action)
 
-            # Process match outcome (From perspective of Model A)
-            if total_reward > 0:
-                stats["A_wins"] += 1
-                manager.update_elo(hash_a, hash_b, score_a=1.0)
-            elif total_reward < 0:
-                stats["B_wins"] += 1
-                manager.update_elo(hash_a, hash_b, score_a=0.0)
+            # Process match outcome
+            final_score = board.score()
+            if final_score > 0:
+                # Player 1 won
+                winner_is_a = a_is_p1
+                if winner_is_a:
+                    stats["A_wins"] += 1
+                    manager.update_elo(hash_a, hash_b, score_a=1.0, save=save)
+                else:
+                    stats["B_wins"] += 1
+                    manager.update_elo(hash_a, hash_b, score_a=0.0, save=save)
+            elif final_score < 0:
+                # Player 2 won
+                winner_is_a = not a_is_p1
+                if winner_is_a:
+                    stats["A_wins"] += 1
+                    manager.update_elo(hash_a, hash_b, score_a=1.0, save=save)
+                else:
+                    stats["B_wins"] += 1
+                    manager.update_elo(hash_a, hash_b, score_a=0.0, save=save)
             else:
                 stats["Draws"] += 1
-                manager.update_elo(hash_a, hash_b, score_a=0.5)
+                manager.update_elo(hash_a, hash_b, score_a=0.5, save=save)
                 
-            # Print progress bar equivalent
+            # Print progress
             if (i + 1) % 10 == 0 or (i + 1) == num_games:
                 print(f"Game {i + 1}/{num_games} completed.")
-
-        env.close()
 
         print(f"\nMatch Results ({num_games} Games):")
         print(f"Model A ({hash_a[:8]}) Wins: {stats['A_wins']}")
@@ -429,14 +492,24 @@ def main():
 
     # Play command
     parser_play = subparsers.add_parser("play", help="Play models against each other to update Elo.")
+    parser_play.add_argument("identifier_a", type=str, nargs="?", help="Hash or filename of the first model.")
+    parser_play.add_argument("identifier_b", type=str, nargs="?", help="Hash or filename of the second model.")
     parser_play.add_argument("--mode", type=str, choices=["random", "intelligent"], default="intelligent",
-                             help="How to pick the models to play. Default is 'intelligent'.")
+                             help="How to pick the models if not specified. Default is 'intelligent'.")
     parser_play.add_argument("--games", type=int, default=50,
                              help="Number of games to play in the match. Default is 50.")
 
     # human-eval command
     parser_human = subparsers.add_parser("human-eval", help="Play against a model from the leaderboard.")
     parser_human.add_argument("identifier", type=str, nargs="?", help="Hash or filename of the model to play against.")
+
+    # audition command
+    parser_audition = subparsers.add_parser("audition", help="Evaluate a candidate model before adding it to the leaderboard.")
+    parser_audition.add_argument("filepath", type=str, help="Path to the saved MaskablePPO .zip file.")
+    parser_audition.add_argument("--rounds", type=int, default=40, help="Number of match rounds to play. Default is 40.")
+    parser_audition.add_argument("--games", type=int, default=50, help="Number of games per round. Default is 50.")
+    parser_audition.add_argument("--min-elo", type=int, help="Minimum Elo required to auto-add the model.")
+    parser_audition.add_argument("--min-rank", type=int, help="Minimum Rank required to auto-add the model.")
 
     args = parser.parse_args()
     manager = LeaderboardManager()
@@ -459,13 +532,22 @@ def main():
         manager.add_block(args.identifier_a, args.identifier_b)
 
     elif args.command == "play":
-        hash_a, hash_b = manager.get_matchup(args.mode)
+        if args.identifier_a and args.identifier_b:
+            matches_a = manager._find_matches(args.identifier_a)
+            matches_b = manager._find_matches(args.identifier_b)
+            if not matches_a or not matches_b:
+                print("One or both models not found.")
+                return
+            hash_a, hash_b = matches_a[0], matches_b[0]
+        else:
+            hash_a, hash_b = manager.get_matchup(args.mode)
+            
         if not hash_a or not hash_b:
             print("Not enough eligible models in the leaderboard to run a match.")
             print("Use the 'add' command to register more models.")
             return
             
-        print(f"Matchmaking ({args.mode}): Preparing to play {hash_a[:8]} vs {hash_b[:8]}")
+        print(f"Matchmaking: Preparing to play {hash_a[:8]} vs {hash_b[:8]}")
         ModelArena.play_match(manager, hash_a, hash_b, args.games)
 
     elif args.command == "human-eval":
@@ -494,6 +576,100 @@ def main():
             
         model_hash = matches[0]
         HumanArena.play_human_vs_model(manager, model_hash)
+
+    elif args.command == "audition":
+        filepath = args.filepath
+        if not os.path.exists(filepath):
+            print(f"Error: File '{filepath}' does not exist.")
+            return
+
+        # 1. Add model temporarily (don't save)
+        candidate_hash = manager.add_model(filepath, save=False)
+        if not candidate_hash:
+            return
+
+        print(f"Starting audition for candidate model: {filepath} ({candidate_hash[:8]})")
+        print(f"Running {args.rounds} rounds of {args.games} games each...")
+
+        # 2. Run match rounds
+        for r in range(args.rounds):
+            # For audition, we always want the candidate to be one of the players
+            # We'll use intelligent matchmaking, but force one model to be candidate
+            hashes = list(manager.data.keys())
+            if len(hashes) < 2:
+                print("Error: Need at least one other model in leaderboard to audition.")
+                return
+
+            elo_candidate = manager.data[candidate_hash]["elo"]
+            blocked_by_candidate = manager.data[candidate_hash].get("blocked", [])
+            
+            opponents = [
+                h for h in hashes 
+                if h != candidate_hash and h not in blocked_by_candidate and candidate_hash not in manager.data[h].get("blocked", [])
+            ]
+            
+            if not opponents:
+                print("No eligible opponents found for audition.")
+                break
+                
+            # Pick opponent closest in Elo
+            opponents.sort(key=lambda h: abs(manager.data[h]["elo"] - elo_candidate))
+            opponent_hash = opponents[0]
+            
+            print(f"\n--- Round {r+1}/{args.rounds} ---")
+            print(f"Matchup: Candidate ({candidate_hash[:8]}, Elo {elo_candidate}) vs {opponent_hash[:8]} (Elo {manager.data[opponent_hash]['elo']})")
+            
+            ModelArena.play_match(manager, candidate_hash, opponent_hash, args.games, save=False)
+            
+            # Since ModelArena.play_match updates Elo, we don't need to do it manually here.
+            # But we must NOT call manager._save() if we want it to stay temporary.
+            # Wait, ModelArena calls manager.update_elo which calls manager._save().
+            # I need to fix LeaderboardManager.update_elo to respect a "temporary" flag or just handle it.
+            # Actually, let's just NOT save during the whole audition.
+            # I'll modify update_elo to take a save flag too.
+
+        # 3. Final evaluation
+        final_elo = manager.data[candidate_hash]["elo"]
+        # Determine Rank
+        sorted_models = sorted(manager.data.items(), key=lambda item: item[1]["elo"], reverse=True)
+        final_rank = 1
+        for i, (h, _) in enumerate(sorted_models, 1):
+            if h == candidate_hash:
+                final_rank = i
+                break
+        
+        print("\n" + "="*50)
+        print(f"Audition Complete for {filepath}")
+        print(f"Final Elo: {final_elo}")
+        print(f"Final Rank: {final_rank}/{len(sorted_models)}")
+        print("="*50)
+
+        should_add = False
+        
+        # Check auto-promotion
+        if args.min_elo is not None and final_elo >= args.min_elo:
+            print(f"Auto-promoting: Elo {final_elo} >= {args.min_elo}")
+            should_add = True
+        elif args.min_rank is not None and final_rank <= args.min_rank:
+            print(f"Auto-promoting: Rank {final_rank} <= {args.min_rank}")
+            should_add = True
+        else:
+            if args.min_elo is not None or args.min_rank is not None:
+                print("Thresholds not met. Auto-rejecting.")
+                should_add = False
+            else:
+                choice = input("Do you want to add this model to the leaderboard? (y/n): ").strip().lower()
+                should_add = (choice == 'y')
+
+        if should_add:
+            # Re-load from disk to ensure we don't have temporary state if we want 
+            # (actually the state in manager.data is exactly what we want to save now)
+            manager._save()
+            print("Model successfully added to the leaderboard.")
+        else:
+            print("Audition rejected. Model not added.")
+            # We don't need to do anything to "remove" it since we never saved.
+            # But subsequent runs of the manager will load from the file and it will be gone.
 
 
 if __name__ == "__main__":
