@@ -1,51 +1,51 @@
 {
     "846e0f155e547e62cda3e928f72bd381ba7acdf2597ba0f27cd6b1bd7ee40425": {
         "filename": "models/maskable_ppo_black_hole_model_v0.zip",
-        "elo": 884,
-        "wins": 1560,
-        "losses": 1850,
-        "draws": 190,
-        "games": 3600
+        "elo": 959,
+        "wins": 1596,
+        "losses": 1862,
+        "draws": 192,
+        "games": 3650
     },
     "446f67883067c662350f29f87d2fea0c13c59e18c3af18ff8e23d90131a3cad1": {
         "filename": "models/maskable_ppo_black_hole_model_v1.zip",
-        "elo": 183,
-        "wins": 1069,
-        "losses": 2405,
-        "draws": 76,
-        "games": 3550
+        "elo": 494,
+        "wins": 2081,
+        "losses": 2530,
+        "draws": 89,
+        "games": 4700
     },
     "4387c0cb707d3e37de79e17d10bcdc16ff5a6bd89d7564d74b79ea16c5452f4b": {
         "filename": "models/maskable_ppo_black_hole_model_v2.zip",
-        "elo": 416,
-        "wins": 2164,
-        "losses": 2484,
-        "draws": 155,
-        "games": 4803
+        "elo": 534,
+        "wins": 2265,
+        "losses": 2529,
+        "draws": 159,
+        "games": 4953
     },
     "ab073a11d85bc0b82fa03fee663a3405c92cbf78e47fc135bceeb48353f531d9": {
         "filename": "models/maskable_ppo_black_hole_model_v3.zip",
-        "elo": 456,
-        "wins": 1511,
-        "losses": 1986,
-        "draws": 103,
-        "games": 3600
+        "elo": 295,
+        "wins": 2054,
+        "losses": 2326,
+        "draws": 120,
+        "games": 4500
     },
     "a79a9a561a41d81e63ac0c362e3282d630d99ba5d3e3c38b5d766b4146ac0ab1": {
         "filename": "models/maskable_ppo_black_hole_model_v4.zip",
-        "elo": 460,
-        "wins": 1795,
-        "losses": 1931,
-        "draws": 124,
-        "games": 3850
+        "elo": 490,
+        "wins": 1820,
+        "losses": 1953,
+        "draws": 127,
+        "games": 3900
     },
     "408547ec0f86a21259638e4672695c9d09ed26dca150d303623e0722b9c456b3": {
         "filename": "models/maskable_ppo_black_hole_model_v5.zip",
-        "elo": 540,
-        "wins": 1910,
-        "losses": 2136,
-        "draws": 104,
-        "games": 4150
+        "elo": 659,
+        "wins": 1948,
+        "losses": 2146,
+        "draws": 106,
+        "games": 4200
     },
     "e4981fff2fcaa1ce93bc48a3b0e4c469afe4208d652f8c8a8041dbe2f0c81dd3": {
         "filename": "models/maskable_ppo_black_hole_model_v6.zip",
@@ -57,11 +57,11 @@
     },
     "8521a24a2a6b77d11ba3ee24e6fa8e01f5d052b5ce12921f9a67d66a47bfaa19": {
         "filename": "models/maskable_ppo_black_hole_model_v7.zip",
-        "elo": 1304,
-        "wins": 3603,
-        "losses": 4420,
-        "draws": 178,
-        "games": 8201
+        "elo": 1459,
+        "wins": 4054,
+        "losses": 4707,
+        "draws": 192,
+        "games": 8953
     },
     "75e9f63e22079131137daa485fd0aa43f3f4c3003f35cb6d61e7940aa4639b05": {
         "filename": "models/maskable_ppo_black_hole_model_v8.zip",
@@ -73,19 +73,19 @@
     },
     "d9ab63f75bb4caa4d27d57183c2cbb16de40337a93a3a830659e1414b4763e20": {
         "filename": "models/maskable_ppo_black_hole_model_v9.zip",
-        "elo": 1024,
-        "wins": 1977,
-        "losses": 2172,
-        "draws": 101,
-        "games": 4250
+        "elo": 1096,
+        "wins": 2011,
+        "losses": 2184,
+        "draws": 105,
+        "games": 4300
     },
     "0a1eaf584b0616feb313079d5d30e84dd620f776ce55408d6950f3deb41a0319": {
         "filename": "models/maskable_ppo_black_hole_model_v10.zip",
-        "elo": 664,
-        "wins": 1898,
-        "losses": 2010,
-        "draws": 142,
-        "games": 4050
+        "elo": 756,
+        "wins": 1932,
+        "losses": 2025,
+        "draws": 143,
+        "games": 4100
     },
     "9b353ffe28858a198be9dd4aece215af9057fadf43b13c04a37c602fba0f4343": {
         "filename": "models/maskable_ppo_black_hole_model_v11.zip",
@@ -105,19 +105,19 @@
     },
     "8b997f2937681cedb7eeab31535cc358aa7091b0206dcc221e3d72c91722fe59": {
         "filename": "models/maskable_ppo_black_hole_model_v13.zip",
-        "elo": 922,
-        "wins": 3301,
-        "losses": 3548,
-        "draws": 301,
-        "games": 7150
+        "elo": 986,
+        "wins": 3337,
+        "losses": 3559,
+        "draws": 304,
+        "games": 7200
     },
     "0b8b20089e37a724f1382f8fd320ebe1625fb874fa8e6b5bb1302993bfd75736": {
         "filename": "models/maskable_ppo_black_hole_model_v14.zip",
-        "elo": 1283,
-        "wins": 4175,
-        "losses": 4134,
-        "draws": 391,
-        "games": 8700
+        "elo": 1540,
+        "wins": 4371,
+        "losses": 4226,
+        "draws": 403,
+        "games": 9000
     },
     "ebad6d7903a3c6802160a0a94ac31c25ed7bfe6e36230327785a33fb96fbb5af": {
         "filename": "models/maskable_ppo_black_hole_model_v15.zip",
@@ -129,35 +129,35 @@
     },
     "f7a7d09a9930d298a77227b4308e26ba4c0895a0a1b9aa7752df17592bd39b28": {
         "filename": "heuristic:EdgeHuggerBot",
-        "elo": 725,
-        "wins": 1754,
-        "losses": 1701,
-        "draws": 95,
-        "games": 3550
+        "elo": 779,
+        "wins": 1804,
+        "losses": 1746,
+        "draws": 100,
+        "games": 3650
     },
     "a6e2565767c5ccb5dce8c50dc4a2129bbfdfa0364f7cee340ea267122dcbc447": {
         "filename": "models/maskable_ppo_black_hole_model_v16.zip",
-        "elo": 752,
+        "elo": 750,
         "wins": 1619,
-        "losses": 1897,
+        "losses": 1899,
         "draws": 86,
-        "games": 3602
+        "games": 3604
     },
     "19f0f2fcde96197bd111a3af21bee1247df87407468f2bbba6e9a19c6215623d": {
         "filename": "heuristic:SmartEdgeHuggerBot",
-        "elo": 839,
-        "wins": 1681,
-        "losses": 1767,
+        "elo": 840,
+        "wins": 1682,
+        "losses": 1768,
         "draws": 102,
-        "games": 3550
+        "games": 3552
     },
     "2f61aafcdcdd9bac2c6be6a96c2e3f527a05e4fc84ed07bfa9fe12990a07d712": {
         "filename": "models/maskable_ppo_black_hole_model_v17.zip",
-        "elo": 1146,
-        "wins": 2017,
-        "losses": 2089,
-        "draws": 194,
-        "games": 4300
+        "elo": 1122,
+        "wins": 2079,
+        "losses": 2169,
+        "draws": 202,
+        "games": 4450
     },
     "367b3f4a4a767093a3548c1d48ca65572311d9b9faeeed2c2acd95fdeebd3286": {
         "filename": "models/maskable_ppo_black_hole_model_v18.zip",
@@ -177,19 +177,19 @@
     },
     "09fefa89a4af6b296c968a535699355f91c3398208f27fc0392f0319c105ea51": {
         "filename": "models/maskable_ppo_black_hole_model_v20.zip",
-        "elo": 838,
-        "wins": 1717,
-        "losses": 1697,
-        "draws": 136,
-        "games": 3550
+        "elo": 888,
+        "wins": 1750,
+        "losses": 1713,
+        "draws": 138,
+        "games": 3601
     },
     "0da353252e0cbe24ff3cc3a36386f6651c55aea0dba4c3c53f3f7e6423f2bb81": {
         "filename": "models/maskable_ppo_black_hole_model_v21.zip",
-        "elo": 1267,
-        "wins": 1531,
-        "losses": 3251,
-        "draws": 68,
-        "games": 4850
+        "elo": 1122,
+        "wins": 1559,
+        "losses": 3319,
+        "draws": 72,
+        "games": 4950
     },
     "3d3416334503fa4115647cf9a5869924b10f0df7a238ffdf60aeab75466f64e4": {
         "filename": "models/maskable_ppo_black_hole_model_v22.zip",
@@ -209,19 +209,19 @@
     },
     "3d3f5b58c83020b42d7b1e8d18ec3a0022c0dac82e3dc32c5b14e9c3ad797f24": {
         "filename": "models/maskable_ppo_black_hole_model_v24.zip",
-        "elo": 1452,
-        "wins": 1663,
-        "losses": 2287,
-        "draws": 101,
-        "games": 4051
+        "elo": 1109,
+        "wins": 1893,
+        "losses": 2668,
+        "draws": 140,
+        "games": 4701
     },
     "4c40008ab2cac5c90853ce1f13a45e07a86548d9e61eedf4af3334e64e237f0a": {
         "filename": "heuristic:EvenSmarterEdgeHuggerBot",
-        "elo": 1240,
-        "wins": 1124,
+        "elo": 1659,
+        "wins": 1215,
         "losses": 1392,
-        "draws": 1034,
-        "games": 3550,
+        "draws": 1043,
+        "games": 3650,
         "blocked": [
             "9bb645853d1909bcff96cded9c50da0ac039b2a3158cfeb942432bbb9c054cb9",
             "4e1b2809edb3deff7faa775eb274ab63a5dd5ce39538e460242e7e4f4e946f90"
@@ -241,11 +241,11 @@
     },
     "f00093452767de354779ef47988c3432f46026fb04de9f7ea23f0b746963364c": {
         "filename": "models/maskable_ppo_black_hole_model_v25.zip",
-        "elo": 1153,
-        "wins": 1760,
-        "losses": 1763,
-        "draws": 127,
-        "games": 3650,
+        "elo": 1080,
+        "wins": 1793,
+        "losses": 1827,
+        "draws": 130,
+        "games": 3750,
         "blocked": []
     },
     "23585ceb75304a63c9ab919e7907a438b34d9a232c5fd4326c648932223c1037": {
@@ -271,11 +271,11 @@
     },
     "a6deb1a27d6f75d20ed95b8d4f5189c7ce00d0e5d9746685f8fbefdd636fa118": {
         "filename": "models/maskable_ppo_black_hole_model_v27.zip",
-        "elo": 1296,
-        "wins": 1754,
-        "losses": 2891,
-        "draws": 255,
-        "games": 4900,
+        "elo": 1102,
+        "wins": 1958,
+        "losses": 3270,
+        "draws": 272,
+        "games": 5500,
         "blocked": []
     },
     "9b5b7831f8ceded144f8c2a512d5bf398923cf4f5a944419e8964359239493f3": {
@@ -289,29 +289,38 @@
     },
     "1ce90af58be09291fc289505c94a5db64eb344b1ecacf4ac6e5c32794c612a96": {
         "filename": "models/maskable_ppo_black_hole_model_v29.zip",
-        "elo": 2426,
-        "wins": 2416,
-        "losses": 1718,
-        "draws": 166,
-        "games": 4300,
+        "elo": 2425,
+        "wins": 2613,
+        "losses": 2267,
+        "draws": 170,
+        "games": 5050,
         "blocked": []
     },
     "49a977ac60239925e153a337f2d4f260c263bcdc76def93ec0f95129bc1f683e": {
         "filename": "heuristic:MuchDeeperEdgeHuggerBot",
-        "elo": 2675,
-        "wins": 1055,
-        "losses": 240,
-        "draws": 705,
-        "games": 2000,
+        "elo": 2676,
+        "wins": 1604,
+        "losses": 437,
+        "draws": 709,
+        "games": 2750,
         "blocked": []
     },
     "c35b2e335e642a60480e46bd8d1e157ec6faff679582e381e19d74659d465c8b": {
         "filename": "models/maskable_ppo_2_black_hole_model_v0.zip",
-        "elo": 1222,
-        "wins": 1,
-        "losses": 0,
-        "draws": 0,
-        "games": 1,
+        "elo": 171,
+        "wins": 655,
+        "losses": 1992,
+        "draws": 57,
+        "games": 2704,
+        "blocked": []
+    },
+    "fa6a49346a861a0e4f35aaaa0c7536cf6229591d850fde695be97c216751301d": {
+        "filename": "models/maskable_ppo_2_black_hole_model_v1.zip",
+        "elo": 1376,
+        "wins": 1351,
+        "losses": 1244,
+        "draws": 105,
+        "games": 2700,
         "blocked": []
     }
 }

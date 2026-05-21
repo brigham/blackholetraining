@@ -14,6 +14,7 @@ from black_hole.cnn import BlackHoleCNN
 from black_hole.training import (
     OpponentPoolManager, load_opponents, make_opponent_callback,
     add_common_train_args, setup_video_output, run_inference_loop, save_provenance,
+    resolve_model_name,
 )
 
 
@@ -24,6 +25,9 @@ def main():
     add_common_train_args(parser)
     args = parser.parse_args()
 
+    model_name = resolve_model_name(args, "maskable_ppo_2_black_hole_model")
+    print(f"Model will be saved as: {model_name}")
+
     all_opponents = load_opponents(args.opponent_models, args.heuristic_models)
 
     def get_opponent_callback():
@@ -33,7 +37,7 @@ def main():
                    sparse_scoring=args.sparse_scoring)
     if all_opponents:
         env = OpponentPoolManager(env, all_opponents)
-    env = PlaneOpponentWrapper(env, get_opponent_callback(), forced_player=2)
+    env = PlaneOpponentWrapper(env, get_opponent_callback(), forced_player=args.forced_player)
     env = RecordEpisodeStatistics(env)
 
     policy_kwargs = dict(
@@ -71,9 +75,8 @@ def main():
         )
 
         model.learn(200_000, callback=eval_callback)
-        model_name = "maskable_ppo_2_black_hole_model"
         model.save(f"models/{model_name}")
-        print("Model saved successfully!")
+        print(f"Model saved successfully to models/{model_name}.zip")
 
         mean_reward, std_reward = evaluate_policy(model, env, n_eval_episodes=30)
         print(f"Mean reward: {mean_reward:.2f} +/- {std_reward:.2f}")

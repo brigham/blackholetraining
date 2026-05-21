@@ -75,6 +75,8 @@ class PlaneOpponentWrapper(gymnasium.Wrapper):
 
         # 2. If the agent's move ends the game, return immediately
         if terminated or truncated:
+            if reward == -100:
+                print("Agent made an illegal move.")
             info['agent_is_player_1'] = self.agent_is_player_1
             info['agent_slot'] = 1 if self.agent_is_player_1 else 2
             # Invert the board so the agent always sees its own pieces as positive
@@ -86,7 +88,7 @@ class PlaneOpponentWrapper(gymnasium.Wrapper):
         opp_action = self.opponent_policy(obs, self.env, info['board'])
         obs, opp_reward, terminated, truncated, info = self.env.step(opp_action)
 
-        if truncated:
+        if opp_reward == -100:
             print("Opponent made an illegal move.")
 
         # Combine rewards

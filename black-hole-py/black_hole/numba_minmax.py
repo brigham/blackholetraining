@@ -26,63 +26,87 @@ MODE_MIN_MAX = 1
 
 
 # Mode is 0 for maxmin, 1 for minmax.
-# @njit(nb.typeof((1, 1))(nb.int64, board_type, nb.int64, nb.int64, ft.FunctionType(nb.int64(nb.int64)), nb.boolean), cache=True)
-@njit(cache=True)
+@njit
 def _maxmin(mode: int,
             data: board_type,
             alpha: int,
             beta: int,
-            scorer: Optional[Callable[[int], int]],
-            shuffle) -> Tuple[int, int]:
+            scorer_type: int,
+            shuffle: bool):
     if board_is_game_over(data):
-        return -1, board_score(data) if scorer is None else scorer(board_score(data))
+        score = board_score(data)
+        if scorer_type == 1:
+            score = win_or_loss(score)
+        return np.int64(-1), np.int64(score)
 
-    inner_cells = data[0]
-    remaining_cells = np.where(inner_cells == 0)[0]  # [i for i in range(21) if inner_cells[i] == 0]
+    cells = data[0]
+    remaining_cells = np.empty(21, dtype=np.int8)
+    count = 0
+    for i in range(21):
+        if cells[i] == 0:
+            remaining_cells[count] = i
+            count += 1
+
     if shuffle:
-        np.random.shuffle(remaining_cells)
+        for i in range(count - 1, 0, -1):
+            j = np.random.randint(0, i + 1)
+            temp = remaining_cells[i]
+            remaining_cells[i] = remaining_cells[j]
+            remaining_cells[j] = temp
 
     if mode == MODE_MAX_MIN:
-        best: Tuple[int, int] = (-1, -IMPOSSIBLE_SCORE)
-        for attempt in remaining_cells:
-            res = board_play_direct(data, attempt)
-            try:
-                min_score = _maxmin(MODE_MIN_MAX, data, alpha=alpha, beta=beta, scorer=scorer, shuffle=shuffle)[1]
-            finally:
-                res = board_undo(data)
-            if min_score > best[1]:
-                best = (attempt, min_score)
+        best_attempt = np.int64(-1)
+        best_val = np.int64(-IMPOSSIBLE_SCORE)
+        for idx in range(count):
+            attempt = np.int64(remaining_cells[idx])
+            status = board_play_direct(data, attempt)
+            assert status == 0
+            min_score = _maxmin(MODE_MIN_MAX, data, alpha, beta, scorer_type, shuffle)[1]
+            board_undo(data)
+            
+            if min_score > best_val:
+                best_val = min_score
+                best_attempt = attempt
                 alpha = max(alpha, min_score)
                 if beta <= alpha:
                     break
-        return best
+        return best_attempt, best_val
     else:
-        best: Tuple[int, int] = (-1, IMPOSSIBLE_SCORE)
-        for attempt in remaining_cells:
-            res = board_play_direct(data, attempt)
-            try:
-                max_score = _maxmin(MODE_MAX_MIN, data, alpha=alpha, beta=beta, scorer=scorer, shuffle=shuffle)[1]
-            finally:
-                res = board_undo(data)
-            if max_score < best[1]:
-                best = (attempt, max_score)
+        best_attempt = np.int64(-1)
+        best_val = np.int64(IMPOSSIBLE_SCORE)
+        for idx in range(count):
+            attempt = np.int64(remaining_cells[idx])
+            status = board_play_direct(data, attempt)
+            assert status == 0
+            max_score = _maxmin(MODE_MAX_MIN, data, alpha, beta, scorer_type, shuffle)[1]
+            board_undo(data)
+            
+            if max_score < best_val:
+                best_val = max_score
+                best_attempt = attempt
                 beta = min(beta, max_score)
                 if beta <= alpha:
                     break
-        return best
+        return best_attempt, best_val
 
 
 def maxmin(board: Board,
            scorer: Optional[Callable[[int], int]] = None,
            shuffle=True) -> Tuple[int, int]:
-    result = _maxmin(MODE_MAX_MIN, board.data, alpha=-IMPOSSIBLE_SCORE - 1, beta=IMPOSSIBLE_SCORE + 1, scorer=scorer, shuffle=shuffle)
+    scorer_type = 0
+    if scorer is not None:
+        scorer_type = 1
+    result = _maxmin(MODE_MAX_MIN, board.data, alpha=-IMPOSSIBLE_SCORE - 1, beta=IMPOSSIBLE_SCORE + 1, scorer_type=scorer_type, shuffle=shuffle)
     return result
-
 
 
 def minmax(board: Board,
            scorer: Optional[Callable[[int], int]] = None,
            shuffle=True) -> Tuple[int, int]:
-    result = _maxmin(MODE_MIN_MAX, board.data, alpha=-IMPOSSIBLE_SCORE - 1, beta=IMPOSSIBLE_SCORE + 1, scorer=scorer, shuffle=shuffle)
+    scorer_type = 0
+    if scorer is not None:
+        scorer_type = 1
+    result = _maxmin(MODE_MIN_MAX, board.data, alpha=-IMPOSSIBLE_SCORE - 1, beta=IMPOSSIBLE_SCORE + 1, scorer_type=scorer_type, shuffle=shuffle)
     return result
+
 

@@ -10,6 +10,12 @@ from black_hole.bots import EvenSmarterEdgeHuggerBot, DeeperEdgeHuggerBot, MuchD
 
 
 class BotsTestCase(unittest.TestCase):
+    def setUp(self):
+        import random
+        import numpy as np
+        random.seed(42)
+        np.random.seed(42)
+
     def test_spiral(self):
         coords = list(bots.spiral())
         print(coords)

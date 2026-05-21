@@ -1,17 +1,19 @@
 import json
 import os
 import random
+import re
 from argparse import BooleanOptionalAction, Namespace
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Optional
 
 import gymnasium as gym
 import torch
 from sb3_contrib import MaskablePPO
 
 from black_hole import bots
+from black_hole.bots import convert_legacy_move
 
 
 class OpponentPoolManager(gym.Wrapper):
@@ -46,7 +48,10 @@ def make_opponent_callback(all_opponents: list, fallback_fn: Callable) -> Callab
     def model_action_fn(obs, env, board=None, *args, **kwargs):
         active_model = getattr(env.unwrapped, 'active_opponent', all_opponents[0])
         if hasattr(active_model, 'get_opponent_action'):
-            return active_model.get_opponent_action(obs, env, board)
+            action = active_model.get_opponent_action(obs, env, board)
+            if env.action_space.n == 36:
+                return convert_legacy_move(action)
+            return action
         action_masks = env.unwrapped.action_masks()
         action, _ = active_model.predict(obs, action_masks=action_masks, deterministic=True)
         return action
@@ -76,6 +81,135 @@ def add_common_train_args(parser) -> None:
                         help="Whether to delay reward till end condition.")
 
 
+def parse_model_name(name: str):
+    """Parse a model name like 'base_v12b' into ('base', 12, 'b')."""
+    match = re.search(r'^(.*)_v(\d+)([a-z]*)$', name)
+    if match:
+        return match.group(1), int(match.group(2)), match.group(3)
+    return name, None, None
+
+
+def increment_subversion(s: str) -> str:
+    """Increment subversion letter: '' -> 'a', 'a' -> 'b', ..., 'z' -> 'aa'."""
+    if not s:
+        return 'a'
+    if s == 'z':
+        return 'aa'
+
+    chars = list(s)
+    for i in range(len(chars) - 1, -1, -1):
+        if chars[i] < 'z':
+            chars[i] = chr(ord(chars[i]) + 1)
+            return "".join(chars)
+        else:
+            chars[i] = 'a'
+    return "a" + "".join(chars)
+
+
+def get_functional_args(args: Namespace) -> dict:
+    """Extract arguments that affect model behavior/training."""
+    return {
+        "opponent_models": sorted(args.opponent_models) if args.opponent_models else [],
+        "heuristic_models": sorted(args.heuristic_models) if args.heuristic_models else [],
+        "jiggle_steps": args.jiggle_steps,
+        "ent_coef": getattr(args, "ent_coef", None),
+        "gamma": getattr(args, "gamma", None),
+        "forced_player": args.forced_player,
+        "sparse_scoring": args.sparse_scoring,
+    }
+
+
+def resolve_model_name(args: Namespace, default_base_name: str) -> str:
+    """
+    Determine the next model name based on the starting point and arguments.
+
+    1. If no agent_model: next available vX.
+    2. If agent_model exists but no version: same as 1.
+    3. If agent_model has version vX[s]:
+       - If args match parent's provenance: use parent's name (overwrite).
+       - If args differ: find next available subversion vX[s+1].
+    """
+    models_dir = Path("models")
+    models_dir.mkdir(exist_ok=True)
+
+    if not args.agent_model:
+        base_name = default_base_name
+        version = None
+        subversion = None
+    else:
+        parent_path = Path(args.agent_model)
+        base_name, version, subversion = parse_model_name(parent_path.stem)
+
+    # 1 & 2: No version or no agent_model
+    if version is None:
+        # Find next available version for this base_name
+        existing_versions = []
+        for p in models_dir.glob(f"{base_name}_v*.zip"):
+            _, v, _ = parse_model_name(p.stem)
+            if v is not None:
+                existing_versions.append(v)
+
+        next_v = max(existing_versions) + 1 if existing_versions else 0
+        return f"{base_name}_v{next_v}"
+
+    # 3: Parent has version
+    parent_json = Path(args.agent_model).with_suffix(".json")
+    if parent_json.exists():
+        try:
+            with open(parent_json, "r") as f:
+                parent_provenance = json.load(f)
+
+            parent_hparams = parent_provenance.get("hyperparameters", {})
+            current_hparams = get_functional_args(args)
+
+            is_same = True
+            for k, v in current_hparams.items():
+                parent_val = parent_hparams.get(k)
+                if parent_val is None:
+                    parent_val = parent_provenance.get(k)
+
+                if parent_val != v:
+                    is_same = False
+                    break
+
+            if is_same:
+                return Path(args.agent_model).stem
+        except Exception as e:
+            print(f"Warning: Could not read parent provenance: {e}")
+
+    # Args differ or no provenance: increment subversion
+    current_subversions = []
+    pattern = f"{base_name}_v{version}"
+    for p in models_dir.glob(f"{pattern}*.zip"):
+        _, v, s = parse_model_name(p.stem)
+        if v == version:
+            # Check if any of THESE match our current args first
+            json_p = p.with_suffix(".json")
+            if json_p.exists():
+                try:
+                    with open(json_p, "r") as f:
+                        prov = json.load(f)
+                    prov_hparams = prov.get("hyperparameters", {})
+                    is_match = True
+                    for k, v_curr in get_functional_args(args).items():
+                        prov_val = prov_hparams.get(k) or prov.get(k)
+                        if prov_val != v_curr:
+                            is_match = False
+                            break
+                    if is_match:
+                        return p.stem
+                except:
+                    pass
+            current_subversions.append(s)
+
+    if not current_subversions or (len(current_subversions) == 1 and current_subversions[0] == ''):
+        return f"{base_name}_v{version}a"
+
+    subs = sorted([s for s in current_subversions if s])
+    last_s = subs[-1] if subs else ''
+    return f"{base_name}_v{version}{increment_subversion(last_s)}"
+
+
 def save_provenance(
     model_name: str,
     args: Namespace,
@@ -101,13 +235,7 @@ def save_provenance(
             "mean_reward": mean_reward,
             "std_reward": std_reward,
         },
-        "hyperparameters": {
-            "ent_coef": getattr(args, "ent_coef", None),
-            "gamma": getattr(args, "gamma", None),
-            "jiggle_steps": args.jiggle_steps,
-            "sparse_scoring": args.sparse_scoring,
-            "forced_player": args.forced_player,
-        },
+        "hyperparameters": get_functional_args(args),
     }
     out_path = models_dir / f"{model_name}.json"
     with open(out_path, "wt") as f:

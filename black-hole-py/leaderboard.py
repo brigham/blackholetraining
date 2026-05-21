@@ -11,6 +11,7 @@ import black_hole_env  # noqa: F401 (Registers the environment)
 from black_hole import bots
 from black_hole.cnn import BlackHoleCNN
 from black_hole_env.envs.black_hole_game import print_board, _ascii_to_cell, _ROW_COL_TO_INDEX
+from black_hole_env.envs.mutable_black_hole_game import Board
 
 LEADERBOARD_FILE = "leaderboard.json"
 DEFAULT_ELO = 1200
@@ -83,17 +84,6 @@ class UnifiedModel:
             valid_plane = np.tri(6, 6, dtype=np.int8)
             empty_plane = ((cells_as_grid == 0) & (valid_plane == 1)).astype(np.int8)
             
-            # Current turn plane
-            # In CNN model, it expects turn plane to be relative? 
-            # Looking at BlackHolePlaneEnv._get_obs: 
-            # turn_plane = np.full((6, 6), 1 if self.board.next_move() > 0 else 0, dtype=np.int8)
-            # This seems to be ABSOLUTE turn (P1's turn).
-            # But if we flipped cells, we might need to flip turn plane too?
-            # Actually, the CNN turn plane in train2.py is 1 if it's P1's turn.
-            # If the model is P2, and it's P2's turn, next_move is negative.
-            # If we want the model to see itself as the active player...
-            # Usually, agents are trained to see themselves as "the one moving".
-            # Let's check BlackHolePlaneEnv again.
             turn_val = 1 if board.next_move() > 0 else 0
             turn_plane = np.full((6, 6), turn_val, dtype=np.int8)
 
@@ -400,18 +390,20 @@ class ModelArena:
         if not manager.verify_integrity(hash_a) or not manager.verify_integrity(hash_b):
             return
         
-        print(f"Loading Model A (Hash: {hash_a[:8]})")
-        model_a = UnifiedModel(hash_a, manager.data[hash_a]["filename"], hash_a)
+        file_a = manager.data[hash_a]["filename"]
+        file_b = manager.data[hash_b]["filename"]
         
-        print(f"Loading Model B (Hash: {hash_b[:8]})")
-        model_b = UnifiedModel(hash_b, manager.data[hash_b]["filename"], hash_b)
+        print(f"Loading Model A: {file_a} (Hash: {hash_a[:8]})")
+        model_a = UnifiedModel(hash_a, file_a, hash_a)
+        
+        print(f"Loading Model B: {file_b} (Hash: {hash_b[:8]})")
+        model_b = UnifiedModel(hash_b, file_b, hash_b)
 
         print(f"\nStarting {num_games} games...")
         stats = {"A_wins": 0, "B_wins": 0, "Draws": 0}
 
         # 2. Play Loop
         for i in range(num_games):
-            from black_hole_env.envs.mutable_black_hole_game import Board
             board = Board()
             
             # Alternate who is Player 1 (first mover)
@@ -461,8 +453,8 @@ class ModelArena:
                 print(f"Game {i + 1}/{num_games} completed.")
 
         print(f"\nMatch Results ({num_games} Games):")
-        print(f"Model A ({hash_a[:8]}) Wins: {stats['A_wins']}")
-        print(f"Model B ({hash_b[:8]}) Wins: {stats['B_wins']}")
+        print(f"Model A ({file_a}, {hash_a[:8]}) Wins: {stats['A_wins']}")
+        print(f"Model B ({file_b}, {hash_b[:8]}) Wins: {stats['B_wins']}")
         print(f"Draws: {stats['Draws']}\n")
         
         print("Updated Standings:")
