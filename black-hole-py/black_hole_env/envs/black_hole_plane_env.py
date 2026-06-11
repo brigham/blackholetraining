@@ -16,11 +16,12 @@ CURRENT_TURN_PLANE = 22
 class BlackHolePlaneEnv(gymnasium.Env):
     metadata = {"render_modes": ["ansi", "human", "rgb_array"], "render_fps": 60}
 
-    def __init__(self, render_mode=None, jiggle_steps=0, sparse_scoring=False):
+    def __init__(self, render_mode=None, jiggle_steps=0, sparse_scoring=False, minmax_threshold=9):
         super().__init__()
         assert render_mode is None or render_mode in self.metadata["render_modes"]
         self.render_mode = render_mode
         self.jiggle_steps = jiggle_steps
+        self.minmax_threshold = minmax_threshold
 
         self.board = Board(_sparse_scoring=sparse_scoring)
         self.sparse_scoring = sparse_scoring
@@ -34,6 +35,13 @@ class BlackHolePlaneEnv(gymnasium.Env):
         mapping[np.tril_indices(6)] = np.arange(21)
         self._action_to_board_index = mapping.flatten()
 
+        # Reverse mapping for minimax moves
+        self._board_index_to_action = np.zeros(21, dtype=np.int32)
+        for i in range(36):
+            bi = self._action_to_board_index[i]
+            if bi != -1:
+                self._board_index_to_action[bi] = i
+
         if self.render_mode is not None:
             from black_hole_env.envs.black_hole_renderer import BlackHoleRenderer
             self.renderer = BlackHoleRenderer(self.render_mode, self.metadata["render_fps"])
@@ -41,16 +49,57 @@ class BlackHolePlaneEnv(gymnasium.Env):
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
-        self.board = Board(_sparse_scoring=self.sparse_scoring)
 
-        # Advance the board by `jiggle_steps` random valid moves
-        for _ in range(self.jiggle_steps):
-            if self.board.is_game_over():
-                break
-            valid_actions = np.where(self.action_masks())[0]
-            action = self.np_random.choice(valid_actions)
-            board_action = self._action_to_board_index[action]
-            self.board = self.board.play_direct(board_action)
+        from black_hole.minmax import maxmin, minmax, win_or_loss
+
+        for retry in range(20):
+            self.board = Board(_sparse_scoring=self.sparse_scoring)
+
+            # Advance the board by `jiggle_steps` random valid moves
+            for _ in range(self.jiggle_steps):
+                if self.board.is_game_over():
+                    break
+
+                moves_remaining = 21 - self.board.filled
+                if moves_remaining <= self.minmax_threshold:
+                    if self.board.next_move_value > 0:
+                        board_action, _ = maxmin(self.board, shuffle=True)
+                    else:
+                        board_action, _ = minmax(self.board, shuffle=True)
+                else:
+                    valid_actions = np.where(self.action_masks())[0]
+                    action = self.np_random.choice(valid_actions)
+                    board_action = self._action_to_board_index[action]
+
+                self.board = self.board.play_direct(board_action)
+
+            # If we're deep enough to check fairness, do so.
+            # Avoid states where the outcome is guaranteed no matter what the player does.
+            moves_remaining = 21 - self.board.filled
+            if 0 < moves_remaining <= self.minmax_threshold:
+                scorer = win_or_loss if self.sparse_scoring else None
+                
+                # Check all possible moves from this state
+                valid_moves = np.where(self.action_masks())[0]
+                outcomes = set()
+                for move in valid_moves:
+                    board_index = self._action_to_board_index[move]
+                    if board_index == -1: continue
+                    
+                    self.board.play_direct(board_index)
+                    if self.board.next_move_value > 0:
+                        _, val = maxmin(self.board, scorer=scorer)
+                    else:
+                        _, val = minmax(self.board, scorer=scorer)
+                    self.board.undo()
+                    outcomes.add(val)
+                    if len(outcomes) > 1:
+                        break
+                
+                if len(outcomes) <= 1:
+                    continue  # All moves lead to the same outcome, retry
+
+            break
 
         self.q_values = None
         if self.render_mode == "human":
@@ -71,7 +120,7 @@ class BlackHolePlaneEnv(gymnasium.Env):
         terminated = self.board.is_game_over()
         reward = float(self.board.score() - initial_score) if not truncated else -100
         if terminated and self.sparse_scoring:
-            reward = -1.0 if reward < 0 else 1.0 if reward > 0 else 0.5
+            reward = -1.0 if reward < 0 else 1.0 if reward > 0 else 0.0
         observation = self._get_obs()
         info = {"board": self.board}
 

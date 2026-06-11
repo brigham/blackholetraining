@@ -72,7 +72,7 @@ def main():
             render=False,
         )
 
-        model.learn(200_000, callback=eval_callback)
+        model.learn(args.total_timesteps, callback=eval_callback)
         model.save(f"models/{model_name}")
         print(f"Model saved successfully to models/{model_name}.zip")
 
@@ -84,7 +84,7 @@ def main():
             args=args,
             env_id="black_hole_env/BlackHoleEnv-v0",
             policy="MlpPolicy",
-            steps_trained=200_000,
+            steps_trained=args.total_timesteps,
             mean_reward=mean_reward,
             std_reward=std_reward,
         )

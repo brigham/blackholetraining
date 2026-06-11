@@ -79,6 +79,8 @@ def add_common_train_args(parser) -> None:
                         help="If set, which player the agent will play as.")
     parser.add_argument("--sparse-scoring", action=BooleanOptionalAction, default=False,
                         help="Whether to delay reward till end condition.")
+    parser.add_argument("--total-timesteps", type=int, default=200_000,
+                        help="Total environment steps to train for.")
 
 
 def parse_model_name(name: str):
@@ -108,8 +110,19 @@ def increment_subversion(s: str) -> str:
 
 def get_functional_args(args: Namespace) -> dict:
     """Extract arguments that affect model behavior/training."""
+    agent_path = Path(args.agent_model).resolve() if args.agent_model else None
+    
+    normalized_opponents = []
+    if args.opponent_models:
+        for p in args.opponent_models:
+            p_path = Path(p).resolve()
+            if agent_path and p_path == agent_path:
+                normalized_opponents.append("__SELF__")
+            else:
+                normalized_opponents.append(p)
+
     return {
-        "opponent_models": sorted(args.opponent_models) if args.opponent_models else [],
+        "opponent_models": sorted(normalized_opponents),
         "heuristic_models": sorted(args.heuristic_models) if args.heuristic_models else [],
         "jiggle_steps": args.jiggle_steps,
         "ent_coef": getattr(args, "ent_coef", None),
@@ -283,26 +296,15 @@ def run_inference_loop(env, model, args) -> None:
         if terminated or truncated:
             episodes += 1
 
-            if not args.sparse_scoring:
-                if total_reward > 0:
-                    stats[current_agent_slot]["wins"] += 1
-                    outcome = "Win"
-                elif total_reward < 0:
-                    stats[current_agent_slot]["losses"] += 1
-                    outcome = "Loss"
-                else:
-                    stats[current_agent_slot]["draws"] += 1
-                    outcome = "Draw"
+            if total_reward > 0:
+                stats[current_agent_slot]["wins"] += 1
+                outcome = "Win"
+            elif total_reward < 0:
+                stats[current_agent_slot]["losses"] += 1
+                outcome = "Loss"
             else:
-                if total_reward > 0.5:
-                    stats[current_agent_slot]["wins"] += 1
-                    outcome = "Win"
-                elif total_reward < 0:
-                    stats[current_agent_slot]["losses"] += 1
-                    outcome = "Loss"
-                else:
-                    stats[current_agent_slot]["draws"] += 1
-                    outcome = "Draw"
+                stats[current_agent_slot]["draws"] += 1
+                outcome = "Draw"
 
             print(f"\n--- Episode {episodes} Finished ---")
             print(f"Agent played as Player {current_agent_slot} | Outcome: {outcome} (Reward: {total_reward})")

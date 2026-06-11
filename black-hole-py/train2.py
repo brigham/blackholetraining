@@ -53,6 +53,8 @@ def main():
         model = MaskablePPO("CnnPolicy", env,
                             policy_kwargs=policy_kwargs,
                             learning_rate=3e-4,
+                            ent_coef=args.ent_coef,
+                            gamma=args.gamma,
                             batch_size=64,
                             n_steps=2048)
 
@@ -74,7 +76,7 @@ def main():
             render=False,
         )
 
-        model.learn(200_000, callback=eval_callback)
+        model.learn(args.total_timesteps, callback=eval_callback)
         model.save(f"models/{model_name}")
         print(f"Model saved successfully to models/{model_name}.zip")
 
@@ -86,7 +88,7 @@ def main():
             args=args,
             env_id="black_hole_env/BlackHolePlaneEnv-v0",
             policy="CnnPolicy",
-            steps_trained=200_000,
+            steps_trained=args.total_timesteps,
             mean_reward=mean_reward,
             std_reward=std_reward,
         )
