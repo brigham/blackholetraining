@@ -1,3 +1,5 @@
+import copy
+import io
 import json
 import os
 import random
@@ -11,6 +13,7 @@ from typing import Callable, Optional
 import gymnasium as gym
 import torch
 from sb3_contrib import MaskablePPO
+from stable_baselines3.common.callbacks import BaseCallback
 
 from black_hole import bots
 from black_hole.bots import convert_legacy_move
@@ -89,6 +92,8 @@ def add_common_train_args(parser) -> None:
                         help="Whether to delay reward till end condition.")
     parser.add_argument("--total-timesteps", type=int, default=200_000,
                         help="Total environment steps to train for.")
+    parser.add_argument("--random-opponent", action="store_true",
+                        help="Use a pure random opponent instead of the default heuristic pool.")
 
 
 def parse_model_name(name: str):
@@ -229,6 +234,30 @@ def resolve_model_name(args: Namespace, default_base_name: str) -> str:
     subs = sorted([s for s in current_subversions if s])
     last_s = subs[-1] if subs else ''
     return f"{base_name}_v{version}{increment_subversion(last_s)}"
+
+
+class SelfPlaySnapshotCallback(BaseCallback):
+    """Every `freq` steps, snapshot the current policy and add it to the opponent pool."""
+
+    def __init__(self, pool: list, freq: int = 100_000, max_snapshots: int = 5):
+        super().__init__()
+        self.pool = pool
+        self.freq = freq
+        self.max_snapshots = max_snapshots
+        self._snapshots: list = []
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps > 0 and self.num_timesteps % self.freq == 0:
+            buf = io.BytesIO()
+            self.model.save(buf)
+            buf.seek(0)
+            snap = type(self.model).load(buf, device=self.model.device)
+            self._snapshots.append(snap)
+            self.pool.append(snap)
+            if len(self._snapshots) > self.max_snapshots:
+                old = self._snapshots.pop(0)
+                self.pool.remove(old)
+        return True
 
 
 def save_provenance(

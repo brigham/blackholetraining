@@ -8,14 +8,36 @@ from gymnasium.wrappers import RecordEpisodeStatistics, RecordVideo
 from sb3_contrib import MaskablePPO
 from sb3_contrib.common.maskable.callbacks import MaskableEvalCallback
 from sb3_contrib.common.maskable.evaluation import evaluate_policy
+from stable_baselines3.common.callbacks import CallbackList
 from stable_baselines3.common.monitor import Monitor
+from stable_baselines3.common.vec_env import SubprocVecEnv
 
 from black_hole.cnn import BlackHoleCNN
 from black_hole.training import (
     OpponentPoolManager, load_opponents, make_opponent_callback,
     add_common_train_args, setup_video_output, run_inference_loop, save_provenance,
-    resolve_model_name,
+    resolve_model_name, SelfPlaySnapshotCallback,
 )
+
+N_ENVS = 8
+
+
+def build_env_fn(all_opponents, args):
+    """Return a factory that creates one fully-wrapped training env (for SubprocVecEnv)."""
+    def env_fn():
+        env = gym.make("black_hole_env/BlackHolePlaneEnv-v1",
+                       jiggle_steps=args.jiggle_steps,
+                       sparse_scoring=args.sparse_scoring)
+        if all_opponents:
+            env = OpponentPoolManager(env, all_opponents)
+        env = PlaneOpponentWrapper(
+            env,
+            make_opponent_callback(all_opponents, get_plane_opponent_action),
+            forced_player=args.forced_player,
+        )
+        env = RecordEpisodeStatistics(env)
+        return env
+    return env_fn
 
 
 def main():
@@ -31,15 +53,14 @@ def main():
     all_opponents = load_opponents(args.opponent_models, args.heuristic_models,
                                    expected_obs_shape=(26, 6, 6))
 
-    def get_opponent_callback():
-        return make_opponent_callback(all_opponents, get_plane_opponent_action)
+    # 3.1: Default to heuristic pool when no opponents given and --random-opponent not set.
+    if not all_opponents and not args.random_opponent:
+        all_opponents = load_opponents(
+            [],
+            ["SmartEdgeHuggerBot", "EvenSmarterEdgeHuggerBot", "FairAndBalancedEdgeHuggerBot"],
+        )
 
-    env = gym.make("black_hole_env/BlackHolePlaneEnv-v1", jiggle_steps=args.jiggle_steps,
-                   sparse_scoring=args.sparse_scoring)
-    if all_opponents:
-        env = OpponentPoolManager(env, all_opponents)
-    env = PlaneOpponentWrapper(env, get_opponent_callback(), forced_player=args.forced_player)
-    env = RecordEpisodeStatistics(env)
+    env = SubprocVecEnv([build_env_fn(all_opponents, args)] * N_ENVS)
 
     policy_kwargs = dict(
         features_extractor_class=BlackHoleCNN,
@@ -60,11 +81,18 @@ def main():
                             n_steps=2048)
 
     if not args.skip_training:
-        eval_env = gym.make("black_hole_env/BlackHolePlaneEnv-v1", jiggle_steps=args.jiggle_steps,
+        # Eval uses a fixed copy of the initial opponent pool so it stays stationary.
+        eval_opponents = list(all_opponents)
+        eval_env = gym.make("black_hole_env/BlackHolePlaneEnv-v1",
+                            jiggle_steps=args.jiggle_steps,
                             sparse_scoring=args.sparse_scoring)
-        if all_opponents:
-            eval_env = OpponentPoolManager(eval_env, all_opponents)
-        eval_env = PlaneOpponentWrapper(eval_env, get_opponent_callback(), forced_player=args.forced_player)
+        if eval_opponents:
+            eval_env = OpponentPoolManager(eval_env, eval_opponents)
+        eval_env = PlaneOpponentWrapper(
+            eval_env,
+            make_opponent_callback(eval_opponents, get_plane_opponent_action),
+            forced_player=args.forced_player,
+        )
         eval_env = Monitor(eval_env)
 
         eval_callback = MaskableEvalCallback(
@@ -77,11 +105,15 @@ def main():
             render=False,
         )
 
-        model.learn(args.total_timesteps, callback=eval_callback)
+        # 3.2: Self-play snapshots update all_opponents (training pool in main process).
+        selfplay_callback = SelfPlaySnapshotCallback(pool=all_opponents, freq=100_000, max_snapshots=5)
+        callbacks = CallbackList([eval_callback, selfplay_callback])
+
+        model.learn(args.total_timesteps, callback=callbacks)
         model.save(f"models/{model_name}")
         print(f"Model saved successfully to models/{model_name}.zip")
 
-        mean_reward, std_reward = evaluate_policy(model, env, n_eval_episodes=30)
+        mean_reward, std_reward = evaluate_policy(model, eval_env, n_eval_episodes=30)
         print(f"Mean reward: {mean_reward:.2f} +/- {std_reward:.2f}")
 
         save_provenance(
@@ -97,16 +129,20 @@ def main():
     print("Starting inference loop...")
     video_path = setup_video_output(process_start, args)
 
-    env = gym.make("black_hole_env/BlackHolePlaneEnv-v1",
-                   render_mode="rgb_array",
-                   jiggle_steps=args.jiggle_steps,
-                   sparse_scoring=args.sparse_scoring)
-    env = RecordVideo(env, video_path, episode_trigger=lambda x: True, fps=4)
+    inf_env = gym.make("black_hole_env/BlackHolePlaneEnv-v1",
+                       render_mode="rgb_array",
+                       jiggle_steps=args.jiggle_steps,
+                       sparse_scoring=args.sparse_scoring)
+    inf_env = RecordVideo(inf_env, video_path, episode_trigger=lambda x: True, fps=4)
     if all_opponents:
-        env = OpponentPoolManager(env, all_opponents)
-    env = PlaneOpponentWrapper(env, get_opponent_callback(), forced_player=args.forced_player)
+        inf_env = OpponentPoolManager(inf_env, all_opponents)
+    inf_env = PlaneOpponentWrapper(
+        inf_env,
+        make_opponent_callback(all_opponents, get_plane_opponent_action),
+        forced_player=args.forced_player,
+    )
 
-    run_inference_loop(env, model, args)
+    run_inference_loop(inf_env, model, args)
 
 
 if __name__ == '__main__':
