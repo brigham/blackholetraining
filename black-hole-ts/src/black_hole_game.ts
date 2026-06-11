@@ -127,6 +127,11 @@ export class Board {
         return { player1: player1Score, player2: player2Score };
     }
 
+    public lockedInDiff(): number {
+        const { player1, player2 } = this._lockedInScore();
+        return player1 - player2;
+    }
+
     public scores(): { player1: number, player2: number } {
         if (this._sparse_scoring && this._filled < 20) {
             throw new GameInProgressError();

@@ -1,5 +1,5 @@
 import ort from "onnxruntime-web";
-import {Board} from "./black_hole_game";
+import {Board, around} from "./black_hole_game";
 
 // Use local WASM files for PWA offline support. 
 // Vite will serve these from the /onnx/ folder.
@@ -16,7 +16,7 @@ let sessionPromise: Promise<ort.InferenceSession> | null = null;
 let currentModelPath: string | null = null;
 
 export type ModelDifficulty = 'easy' | 'medium' | 'hard' | 'experimental';
-export type ModelArch = 'ARCH_128_x_128' | 'ARCH_CNN_23_6_6';
+export type ModelArch = 'ARCH_128_x_128' | 'ARCH_CNN_23_6_6' | 'ARCH_CNN_26_6_6';
 
 export interface ModelDetails {
     path: string;
@@ -98,6 +98,22 @@ export async function runInference(board: Board, model: ModelDetails): Promise<[
 interface ArchHandlers {
     prepareInput: (board: Board) => ort.InferenceSession.OnnxValueMapType;
     processOutput: (board: Board, results: ort.InferenceSession.ReturnType) => [number, number] | null;
+}
+
+function cnnProcessOutput(board: Board, results: ort.InferenceSession.ReturnType): [number, number] | null {
+    const outputData = results.output.data as Float32Array;
+    let bestMove: [number, number] | null = null;
+    let maxLogit = -Infinity;
+    for (let row = 0; row < 6; row++) {
+        for (let col = 0; col <= row; col++) {
+            const i = row * 6 + col;
+            if (board.at(row, col) === 0 && outputData[i] > maxLogit) {
+                maxLogit = outputData[i];
+                bestMove = [row, col];
+            }
+        }
+    }
+    return bestMove;
 }
 
 const ARCH_HANDLERS: Record<ModelArch, ArchHandlers> = {
@@ -184,24 +200,67 @@ const ARCH_HANDLERS: Record<ModelArch, ArchHandlers> = {
             const inputTensor = new ort.Tensor('float32', result, [1, 23, 6, 6]);
             return {input: inputTensor};
         },
-        processOutput: (board: Board, results: ort.InferenceSession.ReturnType) => {
-            const outputData = results.output.data as Float32Array;
+        processOutput: cnnProcessOutput,
+    },
+    'ARCH_CNN_26_6_6': {
+        prepareInput: (board: Board) => {
+            const result = new Float32Array(26 * 6 * 6);
+            const getIdx = (p: number, r: number, c: number) => p * 36 + r * 6 + c;
 
-            let bestMove: [number, number] | null = null;
-            let maxLogit = -Infinity;
-            
+            const nextMove = board.nextMove();
+            const isP1Turn = nextMove > 0;
+            const banked = board.lockedInDiff();
+
             for (let row = 0; row < 6; row++) {
-                for (let col = 0; col <= row; col++) {
-                    const i = row * 6 + col;
-                    // The move is valid only if the cell is empty.
-                    if (board.at(row, col) === 0 && outputData[i] > maxLogit) {
-                        maxLogit = outputData[i];
-                        bestMove = [row, col];
+                for (let col = 0; col < 6; col++) {
+                    const isValid = col <= row;
+
+                    // Plane 22: turn (set for all cells, valid or not, matching Python behavior)
+                    if (isP1Turn) {
+                        result[getIdx(22, row, col)] = 1;
+                    }
+
+                    // Plane 25: banked score (fill all cells)
+                    result[getIdx(25, row, col)] = banked / 55.0;
+
+                    if (!isValid) continue;
+
+                    // Plane 21: valid board mask
+                    result[getIdx(21, row, col)] = 1;
+
+                    const val = board.at(row, col);
+
+                    // Determine if this cell is safe (occupied + no empty neighbor)
+                    let safe = false;
+                    if (val !== 0) {
+                        safe = true;
+                        for (const nb of around(row, col)) {
+                            if (board.at(nb.row, nb.col) === 0) {
+                                safe = false;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (val === 0) {
+                        // Plane 20: empty spots
+                        result[getIdx(20, row, col)] = 1;
+                    } else if (safe) {
+                        // Planes 23/24: safe cells (identity hidden from planes 0-19)
+                        result[getIdx(val > 0 ? 23 : 24, row, col)] = 1;
+                    } else if (val > 0) {
+                        // Planes 0-9: P1 open pieces
+                        result[getIdx(val - 1, row, col)] = 1;
+                    } else {
+                        // Planes 10-19: P2 open pieces
+                        result[getIdx(10 + (Math.abs(val) - 1), row, col)] = 1;
                     }
                 }
             }
 
-            return bestMove;
-        }
+            const inputTensor = new ort.Tensor('float32', result, [1, 26, 6, 6]);
+            return {input: inputTensor};
+        },
+        processOutput: cnnProcessOutput,
     }
 };
