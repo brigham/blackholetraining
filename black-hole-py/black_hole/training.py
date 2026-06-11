@@ -236,6 +236,60 @@ def resolve_model_name(args: Namespace, default_base_name: str) -> str:
     return f"{base_name}_v{version}{increment_subversion(last_s)}"
 
 
+class LadderEvalCallback(BaseCallback):
+    """Every freq steps, play n_rounds vs ParameterizableBot(depth=bot_depth) and log win-rate."""
+
+    def __init__(self, env_id: str, env_kwargs: dict, bot_depth: int = 8,
+                 n_rounds: int = 10, freq: int = 250_000):
+        super().__init__()
+        self.env_id = env_id
+        self.env_kwargs = env_kwargs
+        self.bot_depth = bot_depth
+        self.n_rounds = n_rounds
+        self.freq = freq
+        self._last_eval = 0
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps - self._last_eval >= self.freq:
+            self._last_eval = self.num_timesteps
+            self._run_eval()
+        return True
+
+    def _run_eval(self):
+        from black_hole_env.wrappers import PlaneOpponentWrapper, get_plane_opponent_action
+        from black_hole.bots import ParameterizableBot
+
+        bot = ParameterizableBot(starting_depth=self.bot_depth)
+        opponents = [bot]
+        env = gym.make(self.env_id, **self.env_kwargs)
+        env = OpponentPoolManager(env, opponents)
+        env = PlaneOpponentWrapper(env, make_opponent_callback(opponents, get_plane_opponent_action))
+
+        wins = draws = losses = 0
+        obs, _ = env.reset()
+        episode_reward = 0.0
+        while wins + draws + losses < self.n_rounds:
+            action_masks = env.action_masks()
+            action, _ = self.model.predict(obs, action_masks=action_masks, deterministic=True)
+            obs, reward, terminated, truncated, _ = env.step(action)
+            episode_reward += reward
+            if terminated or truncated:
+                if episode_reward > 0:
+                    wins += 1
+                elif episode_reward < 0:
+                    losses += 1
+                else:
+                    draws += 1
+                episode_reward = 0.0
+                obs, _ = env.reset()
+        env.close()
+
+        win_rate = wins / self.n_rounds
+        self.logger.record("eval/ladder_win_rate_depth8", win_rate)
+        print(f"Ladder eval (depth {self.bot_depth}, {self.n_rounds} rounds): "
+              f"{wins}W/{draws}D/{losses}L  win_rate={win_rate:.3f}")
+
+
 class SelfPlaySnapshotCallback(BaseCallback):
     """Every `freq` steps, snapshot the current policy and add it to the opponent pool."""
 
@@ -326,7 +380,7 @@ def run_inference_loop(env, model, args) -> None:
             distribution.apply_masking(mask_tensor)
             env.unwrapped.q_values = distribution.distribution.probs.cpu().numpy()[0]
 
-        action, _states = model.predict(obs, action_masks=action_masks, deterministic=False)
+        action, _states = model.predict(obs, action_masks=action_masks, deterministic=True)
         obs, reward, terminated, truncated, info = env.step(action)
         total_reward += reward
 

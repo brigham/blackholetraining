@@ -16,7 +16,7 @@ from black_hole.cnn import BlackHoleCNN
 from black_hole.training import (
     OpponentPoolManager, load_opponents, make_opponent_callback,
     add_common_train_args, setup_video_output, run_inference_loop, save_provenance,
-    resolve_model_name, SelfPlaySnapshotCallback,
+    resolve_model_name, SelfPlaySnapshotCallback, LadderEvalCallback,
 )
 
 N_ENVS = 8
@@ -107,7 +107,13 @@ def main():
 
         # 3.2: Self-play snapshots update all_opponents (training pool in main process).
         selfplay_callback = SelfPlaySnapshotCallback(pool=all_opponents, freq=100_000, max_snapshots=5)
-        callbacks = CallbackList([eval_callback, selfplay_callback])
+        # 4: Periodic ladder eval against depth-8 bot, logged to TensorBoard.
+        ladder_callback = LadderEvalCallback(
+            env_id="black_hole_env/BlackHolePlaneEnv-v1",
+            env_kwargs={"jiggle_steps": args.jiggle_steps, "sparse_scoring": args.sparse_scoring},
+            bot_depth=8, n_rounds=10, freq=250_000,
+        )
+        callbacks = CallbackList([eval_callback, selfplay_callback, ladder_callback])
 
         model.learn(args.total_timesteps, callback=callbacks)
         model.save(f"models/{model_name}")
