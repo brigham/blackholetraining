@@ -272,6 +272,24 @@ class Board:
         """This is an internal representation, so best not to rely on it if possible. Only for performance."""
         return self._data[0]
 
+    @property
+    def open_counts(self):
+        """Per-cell count of empty neighbors. Zero means the cell is safe (locked in)."""
+        return self._data[1]
+
+    @property
+    def banked_score(self) -> int:
+        """Raw incremental score regardless of sparse_scoring flag."""
+        return self._data[3][2]
+
+    @property
+    def next_move_value(self) -> int:
+        return self._data[3][0]
+
+    @property
+    def filled(self) -> int:
+        return self._data[3][1]
+
     def next_move(self) -> int:
         res = board_next_move(self._data)
         if res == -102:

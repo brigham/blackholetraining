@@ -28,12 +28,13 @@ def main():
     model_name = resolve_model_name(args, "maskable_ppo_2_black_hole_model")
     print(f"Model will be saved as: {model_name}")
 
-    all_opponents = load_opponents(args.opponent_models, args.heuristic_models)
+    all_opponents = load_opponents(args.opponent_models, args.heuristic_models,
+                                   expected_obs_shape=(26, 6, 6))
 
     def get_opponent_callback():
         return make_opponent_callback(all_opponents, get_plane_opponent_action)
 
-    env = gym.make("black_hole_env/BlackHolePlaneEnv-v0", jiggle_steps=args.jiggle_steps,
+    env = gym.make("black_hole_env/BlackHolePlaneEnv-v1", jiggle_steps=args.jiggle_steps,
                    sparse_scoring=args.sparse_scoring)
     if all_opponents:
         env = OpponentPoolManager(env, all_opponents)
@@ -59,7 +60,7 @@ def main():
                             n_steps=2048)
 
     if not args.skip_training:
-        eval_env = gym.make("black_hole_env/BlackHolePlaneEnv-v0", jiggle_steps=args.jiggle_steps,
+        eval_env = gym.make("black_hole_env/BlackHolePlaneEnv-v1", jiggle_steps=args.jiggle_steps,
                             sparse_scoring=args.sparse_scoring)
         if all_opponents:
             eval_env = OpponentPoolManager(eval_env, all_opponents)
@@ -86,7 +87,7 @@ def main():
         save_provenance(
             model_name=model_name,
             args=args,
-            env_id="black_hole_env/BlackHolePlaneEnv-v0",
+            env_id="black_hole_env/BlackHolePlaneEnv-v1",
             policy="CnnPolicy",
             steps_trained=args.total_timesteps,
             mean_reward=mean_reward,
@@ -96,7 +97,7 @@ def main():
     print("Starting inference loop...")
     video_path = setup_video_output(process_start, args)
 
-    env = gym.make("black_hole_env/BlackHolePlaneEnv-v0",
+    env = gym.make("black_hole_env/BlackHolePlaneEnv-v1",
                    render_mode="rgb_array",
                    jiggle_steps=args.jiggle_steps,
                    sparse_scoring=args.sparse_scoring)

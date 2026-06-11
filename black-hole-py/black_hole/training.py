@@ -29,12 +29,20 @@ class OpponentPoolManager(gym.Wrapper):
         return self.env.reset(**kwargs)
 
 
-def load_opponents(opponent_model_paths: list[str], heuristic_names: list[str]) -> list:
+def load_opponents(opponent_model_paths: list[str], heuristic_names: list[str],
+                   expected_obs_shape=None) -> list:
     """Return combined list of neural network + heuristic opponents."""
     opponents = []
     for path in opponent_model_paths:
         print(f"Loading opponent model from {path}...")
-        opponents.append(MaskablePPO.load(path))
+        opp = MaskablePPO.load(path)
+        if (expected_obs_shape is not None and
+                hasattr(opp, "observation_space") and
+                opp.observation_space.shape != expected_obs_shape):
+            print(f"Warning: opponent model {path} has obs shape "
+                  f"{opp.observation_space.shape}, expected {expected_obs_shape}. "
+                  f"It will receive v1 observations and may play poorly.")
+        opponents.append(opp)
     for spec in heuristic_names:
         opponents.append(bots.create_bot(spec))
     return opponents

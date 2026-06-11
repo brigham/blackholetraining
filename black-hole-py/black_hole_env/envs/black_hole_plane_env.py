@@ -12,21 +12,30 @@ PLAYER_2_PLANES = range(10, 20)
 EMPTY_SPOTS_PLANE = 20
 VALID_BOARD_MASK_PLANE = 21
 CURRENT_TURN_PLANE = 22
+# v1 planes
+P1_SAFE_PLANE = 23
+P2_SAFE_PLANE = 24
+SCORE_PLANE = 25
 
 class BlackHolePlaneEnv(gymnasium.Env):
     metadata = {"render_modes": ["ansi", "human", "rgb_array"], "render_fps": 60}
 
-    def __init__(self, render_mode=None, jiggle_steps=0, sparse_scoring=False, minmax_threshold=9):
+    def __init__(self, render_mode=None, jiggle_steps=0, sparse_scoring=False,
+                 minmax_threshold=9, obs_version=0):
         super().__init__()
         assert render_mode is None or render_mode in self.metadata["render_modes"]
         self.render_mode = render_mode
         self.jiggle_steps = jiggle_steps
         self.minmax_threshold = minmax_threshold
+        self.obs_version = obs_version
 
         self.board = Board(_sparse_scoring=sparse_scoring)
         self.sparse_scoring = sparse_scoring
 
-        self.observation_space = spaces.Box(low=0, high=1, shape=(23, 6, 6), dtype=np.int8)
+        if obs_version == 1:
+            self.observation_space = spaces.Box(low=-1, high=1, shape=(26, 6, 6), dtype=np.float32)
+        else:
+            self.observation_space = spaces.Box(low=0, high=1, shape=(23, 6, 6), dtype=np.int8)
 
         self.action_space = spaces.Discrete(36)
 
@@ -130,37 +139,45 @@ class BlackHolePlaneEnv(gymnasium.Env):
         return observation, reward, terminated, truncated, info
 
     def _get_obs(self):
-        # Planes 0 to 9     Player 1's Pieces	10 distinct planes. Plane 0 has a 1 where P1 placed a 1; Plane 9 has a 1 where P1 placed a 10.
-        # Planes 10 to 19	Player 2's Pieces	10 distinct planes for Player 2's tokens (1 through 10).
-        # Plane 20	        Empty Spots     	Contains a 1 for every playable spot that is currently empty.
-        # Plane 21	        Valid Board Mask	A static plane with 1s on the 21 valid pyramid spots and 0s on the 15 padded out-of-bounds spots. This prevents the CNN from getting confused by the empty corners of the matrix.
-        # Plane 22	        Current Turn	    Filled entirely with 1s if it is Player 1's turn to move, or entirely 0s if it is Player 2's turn.
+        if self.obs_version == 1:
+            return self._get_obs_v1()
+        return self._get_obs_v0()
 
-        
+    def _get_obs_v0(self):
         cells = self.board.dangerous_cells
-        # Each row is one element longer than previous row, first row is 1 element, last row is six elements.
-        # The grid will have between 0 and 5 irrelevant elements.
         cells_as_grid = np.zeros((6, 6), dtype=np.int8)
         cells_as_grid[np.tril_indices(6)] = cells
 
-        # 10 planes for Player 1 (pieces 1 through 10)
         player1_planes = [(cells_as_grid == i).astype(np.int8) for i in range(1, 11)]
-        
-        # 10 planes for Player 2 (pieces -1 through -10)
         player2_planes = [(cells_as_grid == -i).astype(np.int8) for i in range(1, 11)]
-        
-        # Valid plane: lower triangle of 6x6 matrix
         valid_plane = np.tri(6, 6, dtype=np.int8)
-        
-        # Empty spots (must be valid spots, otherwise padded 0s get confused for empty cells)
         empty_plane = ((cells_as_grid == 0) & (valid_plane == 1)).astype(np.int8)
-        
-        # Current turn plane
         turn_plane = np.full((6, 6), 1 if self.board.next_move() > 0 else 0, dtype=np.int8)
 
-        result = np.array([*player1_planes, *player2_planes, empty_plane, valid_plane, turn_plane], dtype=np.int8)
+        return np.array([*player1_planes, *player2_planes, empty_plane, valid_plane, turn_plane], dtype=np.int8)
 
-        return result
+    def _get_obs_v1(self):
+        cells = np.asarray(self.board.dangerous_cells)
+        opens = np.asarray(self.board.open_counts)
+        safe = (opens == 0) & (cells != 0)
+
+        cells_grid = np.zeros((6, 6), dtype=np.float32)
+        cells_grid[np.tril_indices(6)] = cells
+        safe_grid = np.zeros((6, 6), dtype=bool)
+        safe_grid[np.tril_indices(6)] = safe
+
+        open_grid = np.where(safe_grid, 0.0, cells_grid)  # identity hidden for safe pieces
+        player1_planes = [(open_grid == i).astype(np.float32) for i in range(1, 11)]
+        player2_planes = [(open_grid == -i).astype(np.float32) for i in range(1, 11)]
+        valid_plane = np.tri(6, 6, dtype=np.float32)
+        empty_plane = ((cells_grid == 0) & (valid_plane == 1)).astype(np.float32)
+        turn_plane = np.full((6, 6), 1.0 if self.board.next_move() > 0 else 0.0, dtype=np.float32)
+        p1_safe_plane = (safe_grid & (cells_grid > 0)).astype(np.float32)
+        p2_safe_plane = (safe_grid & (cells_grid < 0)).astype(np.float32)
+        score_plane = np.full((6, 6), self.board.banked_score / 55.0, dtype=np.float32)
+
+        return np.array([*player1_planes, *player2_planes, empty_plane, valid_plane, turn_plane,
+                         p1_safe_plane, p2_safe_plane, score_plane], dtype=np.float32)
 
     def action_masks(self) -> np.ndarray:
         """
