@@ -70,7 +70,8 @@ def main():
 
     if args.agent_model:
         print(f"Loading agent model from {args.agent_model} as a starting point...")
-        model = MaskablePPO.load(args.agent_model, env=env)
+        model = MaskablePPO.load(args.agent_model, env=env,
+                                 tensorboard_log="./logs/tensorboard/")
     else:
         model = MaskablePPO("CnnPolicy", env,
                             policy_kwargs=policy_kwargs,
@@ -78,7 +79,8 @@ def main():
                             ent_coef=args.ent_coef,
                             gamma=args.gamma,
                             batch_size=64,
-                            n_steps=2048)
+                            n_steps=2048,
+                            tensorboard_log="./logs/tensorboard/")
 
     if not args.skip_training:
         # Eval uses a fixed copy of the initial opponent pool so it stays stationary.
