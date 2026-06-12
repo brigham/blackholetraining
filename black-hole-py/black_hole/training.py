@@ -142,6 +142,7 @@ def get_functional_args(args: Namespace) -> dict:
         "gamma": getattr(args, "gamma", None),
         "forced_player": args.forced_player,
         "sparse_scoring": args.sparse_scoring,
+        "augment": getattr(args, "augment", None),
     }
 
 

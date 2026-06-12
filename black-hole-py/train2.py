@@ -3,7 +3,7 @@ from datetime import datetime
 
 import black_hole_env  # noqa: F401  (imported for side effect: registers the environment)
 import gymnasium as gym
-from black_hole_env.wrappers import PlaneOpponentWrapper, get_plane_opponent_action
+from black_hole_env.wrappers import PlaneOpponentWrapper, get_plane_opponent_action, PlaneAugmentationWrapper
 from gymnasium.wrappers import RecordEpisodeStatistics, RecordVideo
 from sb3_contrib import MaskablePPO
 from sb3_contrib.common.maskable.callbacks import MaskableEvalCallback
@@ -35,6 +35,8 @@ def build_env_fn(all_opponents, args):
             make_opponent_callback(all_opponents, get_plane_opponent_action),
             forced_player=args.forced_player,
         )
+        if args.augment:
+            env = PlaneAugmentationWrapper(env)
         env = RecordEpisodeStatistics(env)
         return env
     return env_fn
@@ -45,6 +47,8 @@ def main():
 
     parser = argparse.ArgumentParser(description="Train Black Hole agent (CNN policy, plane env).")
     add_common_train_args(parser)
+    parser.add_argument("--no-augment", dest="augment", action="store_false",
+                        help="Disable triangle-symmetry augmentation of training envs.")
     args = parser.parse_args()
 
     model_name = resolve_model_name(args, "maskable_ppo_2_black_hole_model")

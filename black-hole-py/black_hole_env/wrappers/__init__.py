@@ -2,3 +2,4 @@ from black_hole_env.wrappers.opponent_wrapper import OpponentWrapper, get_oppone
 from black_hole_env.wrappers.augmentation_wrapper import AugmentationWrapper
 from black_hole_env.wrappers.record_custom_statistics_wrapper import RecordCustomStatisticsWrapper
 from black_hole_env.wrappers.plane_opponent_wrapper import PlaneOpponentWrapper, get_plane_opponent_action
+from black_hole_env.wrappers.plane_augmentation_wrapper import PlaneAugmentationWrapper
