@@ -15,11 +15,11 @@ BOOK_DEPTH="${BOOK_DEPTH:-4}"
 REMOTE_LOG="${REMOTE_LOG:-solve_v3.log}"
 
 echo "--- 1. Ensuring GCS Bucket Exists ($BUCKET_NAME) ---"
-if gsutil -p "$PROJECT_ID" ls -b "gs://$BUCKET_NAME" >/dev/null 2>&1; then
+if gsutil ls -b "gs://$BUCKET_NAME" >/dev/null 2>&1; then
     echo "Bucket already exists."
 else
     echo "Creating bucket..."
-    gsutil -p "$PROJECT_ID" mb -l "${GCS_LOCATION:-us-central1}" "gs://$BUCKET_NAME"
+    gsutil mb -p "$PROJECT_ID" -l "${GCS_LOCATION:-us-central1}" "gs://$BUCKET_NAME"
 fi
 
 echo "--- 2. Building Linux Binary ---"
