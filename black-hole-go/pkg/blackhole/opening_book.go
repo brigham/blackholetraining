@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"time"
 )
 
 const OpeningBookVersion = 1
@@ -41,6 +42,26 @@ type OpeningBookStats struct {
 	ProgressWritten  int
 }
 
+type OpeningBookObserver interface {
+	OpeningBookLoaded(stats OpeningBookStats)
+	OpeningBookPositionStarted(event BookSearchEvent)
+	OpeningBookChildStarted(event BookSearchEvent)
+	OpeningBookChildFinished(event BookSearchEvent)
+	OpeningBookProgressWritten(entry BookProgressEntry, stats OpeningBookStats)
+	OpeningBookEntryWritten(entry BookEntry, stats OpeningBookStats)
+}
+
+type BookSearchEvent struct {
+	Hash         string
+	Ply          int8
+	Line         []int8
+	Move         int8
+	MoveCount    int
+	Score        int
+	FromProgress bool
+	Duration     time.Duration
+}
+
 type OpeningBook struct {
 	entries map[uint64]BookEntry
 }
@@ -59,6 +80,7 @@ type openingBookBuilder struct {
 	progressWriter  *bufio.Writer
 	progressEncoder *json.Encoder
 	stats           OpeningBookStats
+	observer        OpeningBookObserver
 	mu              sync.Mutex
 }
 
@@ -100,6 +122,10 @@ func (b *OpeningBook) Len() int {
 }
 
 func BuildOpeningBook(b *MutableBoard, maxPly int, filename string, useWinLoss bool) (BookEntry, OpeningBookStats, error) {
+	return BuildOpeningBookWithObserver(b, maxPly, filename, useWinLoss, nil)
+}
+
+func BuildOpeningBookWithObserver(b *MutableBoard, maxPly int, filename string, useWinLoss bool, observer OpeningBookObserver) (BookEntry, OpeningBookStats, error) {
 	if maxPly < int(b.Filled()) {
 		return BookEntry{}, OpeningBookStats{}, fmt.Errorf("book depth %d is shallower than board ply %d", maxPly, b.Filled())
 	}
@@ -135,6 +161,7 @@ func BuildOpeningBook(b *MutableBoard, maxPly int, filename string, useWinLoss b
 		writer:         bufio.NewWriterSize(f, 1<<20),
 		progressFile:   progressFile,
 		progressWriter: bufio.NewWriterSize(progressFile, 1<<20),
+		observer:       observer,
 		stats: OpeningBookStats{
 			Filename:         filename,
 			ProgressFilename: progressName,
@@ -144,6 +171,9 @@ func BuildOpeningBook(b *MutableBoard, maxPly int, filename string, useWinLoss b
 	}
 	builder.encoder = json.NewEncoder(builder.writer)
 	builder.progressEncoder = json.NewEncoder(builder.progressWriter)
+	if observer != nil {
+		observer.OpeningBookLoaded(builder.stats)
+	}
 
 	score, err := builder.solveBookPosition(b, nil)
 	if err != nil {
@@ -249,6 +279,8 @@ func (b *openingBookBuilder) solveBookPosition(board *MutableBoard, line []int8)
 	}
 
 	hash := board.CanonicalHash()
+	moves := orderedMoves(board)
+	b.notifyPositionStarted(hash, board.Filled(), line, len(moves))
 	if existing, ok := b.getEntry(hash); ok {
 		if int(board.Filled()) < b.maxPly {
 			if len(line) == 0 {
@@ -257,7 +289,7 @@ func (b *openingBookBuilder) solveBookPosition(board *MutableBoard, line []int8)
 				}
 				return existing.Score, nil
 			}
-			for _, move := range orderedMoves(board) {
+			for _, move := range moves {
 				board.Play(move)
 				if int(board.Filled()) <= b.maxPly {
 					if _, err := b.solveBookPosition(board, appendLine(line, move)); err != nil {
@@ -272,7 +304,6 @@ func (b *openingBookBuilder) solveBookPosition(board *MutableBoard, line []int8)
 	}
 
 	maximizing := board.NextMove() > 0
-	moves := orderedMoves(board)
 	if len(line) == 0 && int(board.Filled()) < b.maxPly {
 		return b.solveBookPositionParallel(board, line, hash, moves, maximizing)
 	}
@@ -288,6 +319,8 @@ func (b *openingBookBuilder) solveBookPosition(board *MutableBoard, line []int8)
 		var score int
 		var err error
 		fromProgress := false
+		start := time.Now()
+		b.notifyChildStarted(hash, board.Filled(), line, move, len(moves))
 		if progressScore, ok := b.lookupProgressScore(board, move); ok {
 			score = progressScore
 			fromProgress = true
@@ -308,6 +341,7 @@ func (b *openingBookBuilder) solveBookPosition(board *MutableBoard, line []int8)
 				return 0, err
 			}
 		}
+		b.notifyChildFinished(hash, board.Filled(), line, move, len(moves), score, fromProgress, time.Since(start))
 
 		moveScores = append(moveScores, BookMoveScore{Move: move, Score: score})
 		if maximizing {
@@ -368,6 +402,8 @@ func (b *openingBookBuilder) solveBookPositionParallel(board *MutableBoard, line
 				var score int
 				var err error
 				fromProgress := false
+				start := time.Now()
+				b.notifyChildStarted(hash, board.Filled(), line, j.move, len(moves))
 				if progressScore, ok := b.lookupProgressScore(workerBoard, j.move); ok {
 					score = progressScore
 					fromProgress = true
@@ -382,6 +418,9 @@ func (b *openingBookBuilder) solveBookPositionParallel(board *MutableBoard, line
 				}
 				if err == nil && !fromProgress {
 					err = b.writeProgress(workerBoard, j.move, score)
+				}
+				if err == nil {
+					b.notifyChildFinished(hash, board.Filled(), line, j.move, len(moves), score, fromProgress, time.Since(start))
 				}
 				results <- result{index: j.index, move: j.move, score: score, err: err}
 			}
@@ -496,18 +535,25 @@ func (b *openingBookBuilder) getEntry(hash uint64) (BookEntry, bool) {
 
 func (b *openingBookBuilder) writeEntry(hash uint64, entry BookEntry) error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if _, exists := b.entries[hash]; exists {
+		b.mu.Unlock()
 		return nil
 	}
 	if err := b.encoder.Encode(entry); err != nil {
+		b.mu.Unlock()
 		return err
 	}
 	if err := b.writer.Flush(); err != nil {
+		b.mu.Unlock()
 		return err
 	}
 	b.entries[hash] = entry
 	b.stats.Written++
+	stats := b.stats
+	b.mu.Unlock()
+	if b.observer != nil {
+		b.observer.OpeningBookEntryWritten(entry, stats)
+	}
 	return nil
 }
 
@@ -526,10 +572,10 @@ func (b *openingBookBuilder) lookupProgressScore(board *MutableBoard, move int8)
 
 func (b *openingBookBuilder) writeProgress(board *MutableBoard, move int8, score int) error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	hash := board.CanonicalHash()
 	for _, existing := range b.progress[hash] {
 		if transformedMove, ok := transformMoveForCells(existing.Cells, existing.Move, board); ok && transformedMove == move {
+			b.mu.Unlock()
 			return nil
 		}
 	}
@@ -543,14 +589,63 @@ func (b *openingBookBuilder) writeProgress(board *MutableBoard, move int8, score
 		UseWinLoss: b.useWinLoss,
 	}
 	if err := b.progressEncoder.Encode(entry); err != nil {
+		b.mu.Unlock()
 		return err
 	}
 	if err := b.progressWriter.Flush(); err != nil {
+		b.mu.Unlock()
 		return err
 	}
 	b.progress[hash] = append(b.progress[hash], entry)
 	b.stats.ProgressWritten++
+	stats := b.stats
+	b.mu.Unlock()
+	if b.observer != nil {
+		b.observer.OpeningBookProgressWritten(entry, stats)
+	}
 	return nil
+}
+
+func (b *openingBookBuilder) notifyPositionStarted(hash uint64, ply int8, line []int8, moveCount int) {
+	if b.observer == nil {
+		return
+	}
+	b.observer.OpeningBookPositionStarted(BookSearchEvent{
+		Hash:      fmt.Sprintf("%016x", hash),
+		Ply:       ply,
+		Line:      appendLine(nil, line...),
+		Move:      -1,
+		MoveCount: moveCount,
+	})
+}
+
+func (b *openingBookBuilder) notifyChildStarted(hash uint64, ply int8, line []int8, move int8, moveCount int) {
+	if b.observer == nil {
+		return
+	}
+	b.observer.OpeningBookChildStarted(BookSearchEvent{
+		Hash:      fmt.Sprintf("%016x", hash),
+		Ply:       ply,
+		Line:      appendLine(nil, line...),
+		Move:      move,
+		MoveCount: moveCount,
+	})
+}
+
+func (b *openingBookBuilder) notifyChildFinished(hash uint64, ply int8, line []int8, move int8, moveCount int, score int, fromProgress bool, duration time.Duration) {
+	if b.observer == nil {
+		return
+	}
+	b.observer.OpeningBookChildFinished(BookSearchEvent{
+		Hash:         fmt.Sprintf("%016x", hash),
+		Ply:          ply,
+		Line:         appendLine(nil, line...),
+		Move:         move,
+		MoveCount:    moveCount,
+		Score:        score,
+		FromProgress: fromProgress,
+		Duration:     duration,
+	})
 }
 
 func orderedMoves(b *MutableBoard) []int8 {

@@ -52,6 +52,12 @@ type TTShardSaveStats struct {
 	EntriesSaved  int
 }
 
+type TTShardStats struct {
+	ShardCount  int
+	DirtyShards int
+	TTSize      int
+}
+
 type ttShardMeta struct {
 	Version    int `json:"version"`
 	TTSize     int `json:"tt_size"`
@@ -460,6 +466,19 @@ func SaveAllTTShards(dir string) (TTShardSaveStats, error) {
 		}
 	}
 	return stats, nil
+}
+
+func GetTTShardStats() TTShardStats {
+	stats := TTShardStats{
+		ShardCount: TTShardCount,
+		TTSize:     TTSize,
+	}
+	for shard := 0; shard < TTShardCount; shard++ {
+		if TTShardGeneration[shard].Load() != TTShardSavedGeneration[shard].Load() {
+			stats.DirtyShards++
+		}
+	}
+	return stats
 }
 
 func saveTTShardAtGeneration(dir string, shard int, generation uint64) (int, bool, error) {

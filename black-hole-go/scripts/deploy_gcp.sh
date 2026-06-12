@@ -17,6 +17,8 @@ BOOK_FILE="${BOOK_FILE:-book_v3.jsonl}"
 BOOK_DEPTH="${BOOK_DEPTH:-4}"
 CHECKPOINT_INTERVAL="${CHECKPOINT_INTERVAL:-5m}"
 TT_BITS="${TT_BITS:-}"
+STATUS_FILE="${STATUS_FILE:-status_v3.json}"
+STATUS_INTERVAL="${STATUS_INTERVAL:-30s}"
 REMOTE_LOG="${REMOTE_LOG:-solve_v3.log}"
 
 echo "--- 1. Ensuring GCS Bucket Exists ($BUCKET_NAME) ---"
@@ -80,6 +82,7 @@ gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --com
 gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "gsutil cp gs://$BUCKET_NAME/$TT_FILE ~/$TT_FILE || echo 'No remote flat TT checkpoint found.'"
 gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "gsutil cp gs://$BUCKET_NAME/$BOOK_FILE ~/$BOOK_FILE || echo 'No remote opening book found, starting fresh.'"
 gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "gsutil cp gs://$BUCKET_NAME/$BOOK_FILE.progress.jsonl ~/$BOOK_FILE.progress.jsonl || echo 'No remote opening book progress found.'"
+gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "gsutil cp gs://$BUCKET_NAME/$STATUS_FILE ~/$STATUS_FILE || echo 'No remote status file found.'"
 
 echo "Checking VM GCS write access..."
 gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "echo ok > /tmp/black-hole-gcs-check && gsutil cp /tmp/black-hole-gcs-check gs://$BUCKET_NAME/black-hole-gcs-check && rm /tmp/black-hole-gcs-check"
@@ -108,7 +111,7 @@ REMOTE_ENV="GCS_BUCKET=$BUCKET_NAME"
 if [ -n "$TT_BITS" ]; then
     REMOTE_ENV="$REMOTE_ENV TT_BITS=$TT_BITS"
 fi
-REMOTE_START_CMD="cd ~ && export $REMOTE_ENV && nohup ./solve_linux -tt $TT_FILE -tt-shards $TT_SHARDS_DIR -book $BOOK_FILE -book-depth $BOOK_DEPTH -checkpoint-interval $CHECKPOINT_INTERVAL </dev/null >$REMOTE_LOG 2>&1 & echo \$! > solve_linux.pid"
+REMOTE_START_CMD="cd ~ && export $REMOTE_ENV && nohup ./solve_linux -tt $TT_FILE -tt-shards $TT_SHARDS_DIR -book $BOOK_FILE -book-depth $BOOK_DEPTH -checkpoint-interval $CHECKPOINT_INTERVAL -status $STATUS_FILE -status-interval $STATUS_INTERVAL </dev/null >$REMOTE_LOG 2>&1 & echo \$! > solve_linux.pid"
 gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "bash -lc '$REMOTE_START_CMD'"
 
 echo ""
@@ -123,8 +126,11 @@ if [ -n "$TT_BITS" ]; then
 fi
 echo "Book depth: $BOOK_DEPTH"
 echo "Checkpoint interval: $CHECKPOINT_INTERVAL"
+echo "Status: $STATUS_FILE every $STATUS_INTERVAL"
 echo "To monitor progress: gcloud compute ssh $INSTANCE_NAME --project=$PROJECT_ID --zone=$ZONE --command 'tail -f $REMOTE_LOG'"
+echo "To watch status: GCP_PROJECT_ID=$PROJECT_ID GCS_BUCKET=$BUCKET_NAME scripts/watch_gcp.sh"
 echo "To download TT shards: gcloud compute scp --recurse $INSTANCE_NAME:~/$TT_SHARDS_DIR . --project=$PROJECT_ID --zone=$ZONE"
 echo "To download book: gcloud compute scp $INSTANCE_NAME:~/$BOOK_FILE . --project=$PROJECT_ID --zone=$ZONE"
 echo "To download book progress: gcloud compute scp $INSTANCE_NAME:~/$BOOK_FILE.progress.jsonl . --project=$PROJECT_ID --zone=$ZONE"
+echo "To download status: gcloud compute scp $INSTANCE_NAME:~/$STATUS_FILE . --project=$PROJECT_ID --zone=$ZONE"
 echo "To delete instance: gcloud compute instances delete $INSTANCE_NAME --project=$PROJECT_ID --zone=$ZONE"

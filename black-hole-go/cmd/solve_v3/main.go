@@ -19,22 +19,30 @@ func main() {
 	bookFile := flag.String("book", "book_v3.jsonl", "opening book JSONL path")
 	bookDepth := flag.Int("book-depth", 4, "opening book depth in plies; use -1 to disable")
 	checkpointInterval := flag.Duration("checkpoint-interval", 5*time.Minute, "checkpoint interval")
+	statusFile := flag.String("status", "status_v3.json", "run status JSON path; empty disables status output")
+	statusInterval := flag.Duration("status-interval", 30*time.Second, "status write/sync interval")
 	flag.Parse()
 
+	startTime := time.Now()
 	b := blackhole.NewMutableBoard()
 	gcsBucket := os.Getenv("GCS_BUCKET")
+	status := newStatusTracker(*statusFile, startTime, *bookDepth, *ttFile, *ttShardsDir)
+	defer writeStatus(status, gcsBucket)
 
 	fmt.Printf("Solving Black Hole (V3: %d-row/%d-cell board, %d-entry TT) with Persistence...\n", blackhole.BoardRows, blackhole.CellCount, blackhole.TTSize)
 
 	// Load existing TT V3
+	status.SetPhase("loading_tt")
 	fmt.Println("Loading Transposition Table V3...")
 	startLoad := time.Now()
 	err := loadTT(*ttFile, *ttShardsDir)
 	if err != nil {
+		status.SetError(err)
 		fmt.Printf("Error loading TT: %v\n", err)
 	} else {
 		fmt.Printf("TT Loaded in %s\n", time.Since(startLoad))
 	}
+	status.SetPhase("initializing")
 
 	// Setup signal handler for graceful save on Ctrl+C or kill
 	sigs := make(chan os.Signal, 1)
@@ -42,12 +50,14 @@ func main() {
 	go func() {
 		<-sigs
 		fmt.Println("\nReceived interrupt, checkpointing TT V3...")
-		checkpointTT("Interrupt", *ttFile, *ttShardsDir, gcsBucket)
+		status.SetPhase("interrupted_checkpointing")
+		result := checkpointTT("Interrupt", *ttFile, *ttShardsDir, gcsBucket, status)
+		status.RecordCheckpoint(result)
+		writeStatus(status, gcsBucket)
 		os.Exit(0)
 	}()
 
 	// Setup periodic Progress Report
-	startTime := time.Now()
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
 		for range ticker.C {
@@ -76,15 +86,28 @@ func main() {
 		}
 	}()
 
+	if *statusFile != "" {
+		go func() {
+			ticker := time.NewTicker(*statusInterval)
+			for range ticker.C {
+				writeStatus(status, gcsBucket)
+			}
+		}()
+	}
+
 	// Setup separate periodic Save.
 	go func() {
 		ticker := time.NewTicker(*checkpointInterval)
 		for range ticker.C {
-			checkpointTT("Checkpoint", *ttFile, *ttShardsDir, gcsBucket)
+			status.SetPhase("checkpointing")
+			result := checkpointTT("Checkpoint", *ttFile, *ttShardsDir, gcsBucket, status)
+			status.RecordCheckpoint(result)
 			if gcsBucket != "" && *bookDepth >= 0 {
-				syncToGCS(gcsBucket, *bookFile)
-				syncToGCS(gcsBucket, *bookFile+".progress.jsonl")
+				status.RecordSync(syncToGCS(gcsBucket, *bookFile))
+				status.RecordSync(syncToGCS(gcsBucket, *bookFile+".progress.jsonl"))
 			}
+			status.SetPhase("solving")
+			writeStatus(status, gcsBucket)
 		}
 	}()
 
@@ -92,9 +115,13 @@ func main() {
 	var move int8
 	var score int
 	if *bookDepth >= 0 {
+		status.SetPhase("building_opening_book")
 		fmt.Printf("Building exact opening book to ply %d at %s...\n", *bookDepth, *bookFile)
-		rootEntry, stats, err := blackhole.BuildOpeningBook(b, *bookDepth, *bookFile, false)
+		rootEntry, stats, err := blackhole.BuildOpeningBookWithObserver(b, *bookDepth, *bookFile, false, status)
 		if err != nil {
+			status.SetError(err)
+			status.SetPhase("error")
+			writeStatus(status, gcsBucket)
 			fmt.Printf("Opening book error: %v\n", err)
 			os.Exit(1)
 		}
@@ -108,20 +135,25 @@ func main() {
 			stats.ProgressWritten,
 		)
 	} else {
+		status.SetPhase("solving")
 		move, score = blackhole.ParallelSolve(b, false)
 	}
 
 	elapsed := time.Since(startTime)
 
 	// Final Save
+	status.SetPhase("final_checkpointing")
 	fmt.Println("Final Save of TT V3...")
-	checkpointTT("Final", *ttFile, *ttShardsDir, gcsBucket)
+	result := checkpointTT("Final", *ttFile, *ttShardsDir, gcsBucket, status)
+	status.RecordCheckpoint(result)
 	if gcsBucket != "" {
 		if *bookDepth >= 0 {
-			syncToGCS(gcsBucket, *bookFile)
-			syncToGCS(gcsBucket, *bookFile+".progress.jsonl")
+			status.RecordSync(syncToGCS(gcsBucket, *bookFile))
+			status.RecordSync(syncToGCS(gcsBucket, *bookFile+".progress.jsonl"))
 		}
 	}
+	status.SetPhase("complete")
+	writeStatus(status, gcsBucket)
 
 	fmt.Printf("\n--- Final Results (V3) ---\n")
 	fmt.Printf("Perfect Play Score: %d\n", score)
@@ -153,44 +185,72 @@ func ttShardsExist(dir string) bool {
 	return err == nil && len(matches) > 0
 }
 
-func checkpointTT(label, ttFile, ttShardsDir, bucket string) {
+func checkpointTT(label, ttFile, ttShardsDir, bucket string, status *statusTracker) checkpointStatus {
 	fmt.Printf("\n%s: Saving TT V3...\n", label)
 	startSave := time.Now()
+	result := checkpointStatus{
+		Label:     label,
+		StartedAt: formatTime(startSave),
+	}
 	if ttShardsDir != "" {
 		stats, err := blackhole.SaveDirtyTTShards(ttShardsDir)
+		result.FinishedAt = formatTime(time.Now())
+		result.DurationMillis = time.Since(startSave).Milliseconds()
+		result.ShardsChecked = stats.ShardsChecked
+		result.ShardsSaved = stats.ShardsSaved
+		result.EntriesSaved = stats.EntriesSaved
 		if err != nil {
+			result.Error = err.Error()
 			fmt.Printf("%s TT shard save error: %v\n", label, err)
-			return
+			return result
 		}
 		fmt.Printf("%s Done (Save took %s, saved %d/%d shards, %d entries)\n", label, time.Since(startSave), stats.ShardsSaved, stats.ShardsChecked, stats.EntriesSaved)
 		if bucket != "" {
-			syncToGCS(bucket, ttShardsDir)
+			status.RecordSync(syncToGCS(bucket, ttShardsDir))
 		}
-		return
+		return result
 	}
 
 	if err := blackhole.SaveTT(ttFile); err != nil {
+		result.FinishedAt = formatTime(time.Now())
+		result.DurationMillis = time.Since(startSave).Milliseconds()
+		result.Error = err.Error()
 		fmt.Printf("%s TT save error: %v\n", label, err)
-		return
+		return result
 	}
+	result.FinishedAt = formatTime(time.Now())
+	result.DurationMillis = time.Since(startSave).Milliseconds()
 	fmt.Printf("%s Done (Save took %s)\n", label, time.Since(startSave))
 	if bucket != "" {
-		syncToGCS(bucket, ttFile)
+		status.RecordSync(syncToGCS(bucket, ttFile))
 	}
+	return result
 }
 
-func syncToGCS(bucket, filename string) {
+func syncToGCS(bucket, filename string) syncStatus {
+	started := time.Now()
+	result := syncStatus{
+		Path:      filename,
+		StartedAt: formatTime(started),
+	}
 	if _, err := os.Stat(filename); err != nil {
+		result.FinishedAt = formatTime(time.Now())
+		result.DurationMillis = time.Since(started).Milliseconds()
+		result.Error = err.Error()
 		fmt.Printf("Skipping GCS sync for %s: %v\n", filename, err)
-		return
+		return result
 	}
 
 	dest := fmt.Sprintf("gs://%s/%s", bucket, filename)
+	result.Destination = dest
 	fmt.Printf("Syncing %s to %s...\n", filename, dest)
 	info, err := os.Stat(filename)
 	if err != nil {
+		result.FinishedAt = formatTime(time.Now())
+		result.DurationMillis = time.Since(started).Milliseconds()
+		result.Error = err.Error()
 		fmt.Printf("Skipping GCS sync for %s: %v\n", filename, err)
-		return
+		return result
 	}
 	var cmd *exec.Cmd
 	if info.IsDir() {
@@ -199,15 +259,33 @@ func syncToGCS(bucket, filename string) {
 		cmd = exec.Command("gsutil", "cp", filename, dest)
 	}
 	output, err := cmd.CombinedOutput()
+	result.FinishedAt = formatTime(time.Now())
+	result.DurationMillis = time.Since(started).Milliseconds()
 	if err != nil {
+		result.Error = err.Error()
 		fmt.Printf("GCS Sync Error for %s: %v\n", filename, err)
 		if len(output) > 0 {
 			fmt.Printf("GCS Sync Output:\n%s\n", output)
 		}
-		return
+		return result
 	}
 	if len(output) > 0 {
 		fmt.Printf("GCS Sync Output:\n%s\n", output)
 	}
 	fmt.Printf("GCS Sync Done for %s.\n", filename)
+	return result
+}
+
+func writeStatus(status *statusTracker, bucket string) {
+	if status == nil || status.filename == "" {
+		return
+	}
+	if err := status.Write(); err != nil {
+		status.SetError(err)
+		fmt.Printf("Status write error: %v\n", err)
+		return
+	}
+	if bucket != "" {
+		status.RecordSync(syncToGCS(bucket, status.filename))
+	}
 }
