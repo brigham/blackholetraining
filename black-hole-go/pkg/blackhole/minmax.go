@@ -31,9 +31,10 @@ type TTEntry struct {
 	Hash  uint64
 	Score int8
 	Type  NodeType
+	Depth int8
 }
 
-const TTSize = 1 << 24 // 16M entries
+const TTSize = 1 << 28 // 256M entries (~4.3GB RAM)
 const LockCount = 1024 // Power of 2
 var TT = make([]TTEntry, TTSize)
 var TTLocks [LockCount]sync.RWMutex
@@ -74,17 +75,18 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 		}
 		if entry.Type == Alpha && int(entry.Score) <= alpha {
 			lock.RUnlock()
-			return alpha
+			return int(entry.Score)
 		}
 		if entry.Type == Beta && int(entry.Score) >= beta {
 			lock.RUnlock()
-			return beta
+			return int(entry.Score)
 		}
 	}
 	lock.RUnlock()
 
 	resScore := 0
 	origAlpha := alpha
+	origBeta := beta
 	mask := b.Mask()
 
 	moves := make([]int8, 0, 21-b.Filled())
@@ -137,19 +139,25 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 		resScore = bestScore
 	}
 
-	// Thread-safe TT Write
+	// Thread-safe TT Write with Depth-Preferred replacement
 	lock.Lock()
-	TT[idx] = TTEntry{
-		Hash:  hash,
-		Score: int8(resScore),
-		Type: func() NodeType {
-			if resScore <= origAlpha {
-				return Alpha
-			} else if resScore >= beta {
-				return Beta
-			}
-			return Exact
-		}(),
+	existing := TT[idx]
+	// b.Filled() represents depth: 0 is root (deepest), 20 is near end.
+	// We want to keep entries with lower b.Filled().
+	if existing.Hash == 0 || b.Filled() <= existing.Depth {
+		TT[idx] = TTEntry{
+			Hash:  hash,
+			Score: int8(resScore),
+			Depth: b.Filled(),
+			Type: func() NodeType {
+				if resScore <= origAlpha {
+					return Alpha
+				} else if resScore >= origBeta {
+					return Beta
+				}
+				return Exact
+			}(),
+		}
 	}
 	lock.Unlock()
 
@@ -259,8 +267,6 @@ func ParallelSolve(b *MutableBoard, useWinLoss bool) (int8, int) {
 			for j := range jobsChan {
 				workerBoard.Play(j.m1)
 				workerBoard.Play(j.m2)
-				// P1 played, P2 played. Next is P1turn (maximizing depends on board state)
-				// From empty root: P1 played +1, P2 played -1. Next is +2 (maximizing=true)
 				score := Minimax(workerBoard, -ImpossibleScore-1, ImpossibleScore+1, workerBoard.NextMove() > 0, useWinLoss)
 				resultsChan <- hashResult{j.hash, score}
 				workerBoard.Undo()
@@ -309,7 +315,6 @@ func ParallelSolve(b *MutableBoard, useWinLoss bool) (int8, int) {
 			}
 		}
 	} else {
-		// If the root is minimizing (should not be for Solve, but for completeness)
 		bestScore = ImpossibleScore + 1
 		for _, m1 := range allM1 {
 			b.Play(m1)
@@ -347,6 +352,15 @@ func ClearTT() {
 }
 
 func SaveTT(filename string) error {
+	for i := range TTLocks {
+		TTLocks[i].RLock()
+	}
+	defer func() {
+		for i := len(TTLocks) - 1; i >= 0; i-- {
+			TTLocks[i].RUnlock()
+		}
+	}()
+
 	tmpName := filename + ".tmp"
 	f, err := os.Create(tmpName)
 	if err != nil {
@@ -356,7 +370,6 @@ func SaveTT(filename string) error {
 	bw := bufio.NewWriterSize(f, 1<<20) // 1MB buffer
 
 	for i := range TT {
-		// No need to lock for save, stale/torn entries will be caught by hash mismatch on load
 		if TT[i].Hash != 0 {
 			if err := binary.Write(bw, binary.LittleEndian, uint32(i)); err != nil {
 				f.Close()
@@ -374,6 +387,10 @@ func SaveTT(filename string) error {
 				f.Close()
 				return err
 			}
+			if err := binary.Write(bw, binary.LittleEndian, TT[i].Depth); err != nil {
+				f.Close()
+				return err
+			}
 		}
 	}
 	if err := bw.Flush(); err != nil {
@@ -385,6 +402,15 @@ func SaveTT(filename string) error {
 }
 
 func LoadTT(filename string) error {
+	for i := range TTLocks {
+		TTLocks[i].Lock()
+	}
+	defer func() {
+		for i := len(TTLocks) - 1; i >= 0; i-- {
+			TTLocks[i].Unlock()
+		}
+	}()
+
 	f, err := os.Open(filename)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -408,6 +434,7 @@ func LoadTT(filename string) error {
 		var hash uint64
 		var score int8
 		var nodeType NodeType
+		var depth int8
 
 		if err := binary.Read(br, binary.LittleEndian, &hash); err != nil {
 			return fmt.Errorf("failed to read hash for index %d: %w", i, err)
@@ -418,11 +445,15 @@ func LoadTT(filename string) error {
 		if err := binary.Read(br, binary.LittleEndian, &nodeType); err != nil {
 			return fmt.Errorf("failed to read type for index %d: %w", i, err)
 		}
+		if err := binary.Read(br, binary.LittleEndian, &depth); err != nil {
+			return fmt.Errorf("failed to read depth for index %d: %w", i, err)
+		}
 
 		TT[i] = TTEntry{
 			Hash:  hash,
 			Score: score,
 			Type:  nodeType,
+			Depth: depth,
 		}
 	}
 	return nil
