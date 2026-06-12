@@ -20,6 +20,7 @@ TT_BITS="${TT_BITS:-}"
 STATUS_FILE="${STATUS_FILE:-status_v3.json}"
 STATUS_INTERVAL="${STATUS_INTERVAL:-30s}"
 REMOTE_LOG="${REMOTE_LOG:-solve_v3.log}"
+TERMINATED_INSTANCE_ACTION="${TERMINATED_INSTANCE_ACTION:-recreate}"
 
 echo "--- 1. Ensuring GCS Bucket Exists ($BUCKET_NAME) ---"
 if gsutil ls -b "gs://$BUCKET_NAME" >/dev/null 2>&1; then
@@ -33,9 +34,37 @@ echo "--- 2. Building Linux Binary ---"
 GOOS=linux GOARCH=amd64 go build -o solve_linux ./cmd/solve_v3
 
 echo "--- 3. Creating GCP Spot Instance ($MACHINE_TYPE) ---"
-# Check if instance already exists
 if gcloud compute instances describe "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" >/dev/null 2>&1; then
-    echo "Instance $INSTANCE_NAME already exists. Skipping creation."
+    INSTANCE_STATUS="$(gcloud compute instances describe "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --format='value(status)')"
+    case "$INSTANCE_STATUS" in
+        RUNNING|PROVISIONING|STAGING)
+            echo "Instance $INSTANCE_NAME already exists with status $INSTANCE_STATUS. Reusing it."
+            ;;
+        TERMINATED)
+            if [ "$TERMINATED_INSTANCE_ACTION" = "start" ]; then
+                echo "Instance $INSTANCE_NAME is TERMINATED. Starting it..."
+                gcloud compute instances start "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE"
+            else
+                echo "Instance $INSTANCE_NAME is TERMINATED. Deleting and recreating it..."
+                gcloud compute instances delete "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --quiet
+                gcloud compute instances create "$INSTANCE_NAME" \
+                    --project="$PROJECT_ID" \
+                    --zone="$ZONE" \
+                    --machine-type="$MACHINE_TYPE" \
+                    --provisioning-model=SPOT \
+                    --preemptible \
+                    --image-family="$IMAGE_FAMILY" \
+                    --image-project="$IMAGE_PROJECT" \
+                    --boot-disk-size="$BOOT_DISK_SIZE" \
+                    --boot-disk-type="$BOOT_DISK_TYPE" \
+                    --scopes=https://www.googleapis.com/auth/cloud-platform
+            fi
+            ;;
+        *)
+            echo "Instance $INSTANCE_NAME exists with unsupported status $INSTANCE_STATUS. Delete it or set a different GCP_INSTANCE_NAME."
+            exit 1
+            ;;
+    esac
 else
     gcloud compute instances create "$INSTANCE_NAME" \
         --project="$PROJECT_ID" \
@@ -53,6 +82,10 @@ fi
 echo "Waiting for SSH to become ready..."
 for attempt in $(seq 1 60); do
     STATUS="$(gcloud compute instances describe "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --format='value(status)')"
+    if [ "$STATUS" = "TERMINATED" ]; then
+        echo "Instance became TERMINATED while waiting for SSH. Spot capacity may have been reclaimed; rerun the deploy script."
+        exit 1
+    fi
     if [ "$STATUS" != "RUNNING" ]; then
         echo "Instance status is $STATUS; waiting..."
         sleep 5
