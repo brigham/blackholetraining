@@ -144,8 +144,9 @@ REMOTE_ENV="GCS_BUCKET=$BUCKET_NAME"
 if [ -n "$TT_BITS" ]; then
     REMOTE_ENV="$REMOTE_ENV TT_BITS=$TT_BITS"
 fi
-REMOTE_START_CMD="cd ~ && export $REMOTE_ENV && nohup ./solve_linux -tt $TT_FILE -tt-shards $TT_SHARDS_DIR -book $BOOK_FILE -book-depth $BOOK_DEPTH -checkpoint-interval $CHECKPOINT_INTERVAL -status $STATUS_FILE -status-interval $STATUS_INTERVAL </dev/null >$REMOTE_LOG 2>&1 & echo \$! > solve_linux.pid"
-gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "bash -lc '$REMOTE_START_CMD'"
+REMOTE_SOLVE_ARGS="-tt $TT_FILE -tt-shards $TT_SHARDS_DIR -book $BOOK_FILE -book-depth $BOOK_DEPTH -checkpoint-interval $CHECKPOINT_INTERVAL -status $STATUS_FILE -status-interval $STATUS_INTERVAL"
+REMOTE_START_CMD="cd ~ && if pgrep -x solve_linux >/dev/null; then echo 'solve_linux is already running.'; pgrep -x solve_linux | head -n 1 > solve_linux.pid; exit 0; fi; setsid -f sh -c \"echo \\\$\\\$ > solve_linux.pid; exec env $REMOTE_ENV ./solve_linux $REMOTE_SOLVE_ARGS\" </dev/null >$REMOTE_LOG 2>&1; sleep 1; echo \"Started solve_linux with pid \$(cat solve_linux.pid)\""
+gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "$REMOTE_START_CMD"
 
 echo ""
 echo "--- Deployment Complete ---"
