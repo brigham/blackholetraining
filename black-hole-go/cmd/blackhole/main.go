@@ -7,8 +7,8 @@ import (
 
 func main() {
 	b := blackhole.NewMutableBoard()
-	// Indices are 0..20. Neighbors of 2 are 0, 1, 4, 5.
-	for i := int8(0); i < 21; i++ {
+	// Fill every cell except one chosen hole.
+	for i := int8(0); i < blackhole.CellCount; i++ {
 		if i == 2 {
 			continue
 		}

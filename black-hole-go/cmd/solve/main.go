@@ -46,15 +46,15 @@ func main() {
 
 			fmt.Printf("\n--- Progress Report (%s elapsed) ---\n", elapsed.Round(time.Second))
 			fmt.Printf("Total Nodes: %d (%.2fM n/s)\n", nodes, nps)
-			
+
 			deepest := 0
-			for i := 21; i >= 0; i-- {
+			for i := len(nodesAtDepth) - 1; i >= 0; i-- {
 				if nodesAtDepth[i] > 0 {
 					deepest = i
 					break
 				}
 			}
-			
+
 			fmt.Print("Depth Profile: ")
 			for i := 0; i <= deepest; i++ {
 				if nodesAtDepth[i] > 0 {

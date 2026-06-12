@@ -2,16 +2,21 @@
 set -euo pipefail
 
 # Configuration
-PROJECT_ID="${GCP_PROJECT_ID:-blackhole}"
+PROJECT_ID="${GCP_PROJECT_ID:-your-gcp-project}"
 ZONE="${GCP_ZONE:-us-central1-a}"
 INSTANCE_NAME="${GCP_INSTANCE_NAME:-black-hole-solver}"
 MACHINE_TYPE="${GCP_MACHINE_TYPE:-c3-highcpu-88}" # 88 vCPU
 IMAGE_FAMILY="${GCP_IMAGE_FAMILY:-ubuntu-2204-lts}"
 IMAGE_PROJECT="${GCP_IMAGE_PROJECT:-ubuntu-os-cloud}"
+BOOT_DISK_SIZE="${GCP_BOOT_DISK_SIZE:-200GB}"
+BOOT_DISK_TYPE="${GCP_BOOT_DISK_TYPE:-pd-balanced}"
 BUCKET_NAME="${GCS_BUCKET:-black-hole-checkpoints-$PROJECT_ID}"
 TT_FILE="${TT_FILE:-tt_v3.bin}"
+TT_SHARDS_DIR="${TT_SHARDS_DIR:-tt_v3_shards}"
 BOOK_FILE="${BOOK_FILE:-book_v3.jsonl}"
 BOOK_DEPTH="${BOOK_DEPTH:-4}"
+CHECKPOINT_INTERVAL="${CHECKPOINT_INTERVAL:-5m}"
+TT_BITS="${TT_BITS:-}"
 REMOTE_LOG="${REMOTE_LOG:-solve_v3.log}"
 
 echo "--- 1. Ensuring GCS Bucket Exists ($BUCKET_NAME) ---"
@@ -38,42 +43,88 @@ else
         --preemptible \
         --image-family="$IMAGE_FAMILY" \
         --image-project="$IMAGE_PROJECT" \
+        --boot-disk-size="$BOOT_DISK_SIZE" \
+        --boot-disk-type="$BOOT_DISK_TYPE" \
         --scopes=https://www.googleapis.com/auth/cloud-platform
 fi
 
-# Wait a few seconds for SSH to be ready
-echo "Waiting for instance to initialize..."
-sleep 15
+echo "Waiting for SSH to become ready..."
+for attempt in $(seq 1 60); do
+    STATUS="$(gcloud compute instances describe "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --format='value(status)')"
+    if [ "$STATUS" != "RUNNING" ]; then
+        echo "Instance status is $STATUS; waiting..."
+        sleep 5
+        continue
+    fi
+
+    if gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "true" >/dev/null 2>&1; then
+        echo "SSH is ready."
+        break
+    fi
+
+    if [ "$attempt" -eq 60 ]; then
+        echo "Timed out waiting for SSH. Check the instance serial log and firewall/OS Login settings."
+        exit 1
+    fi
+
+    echo "SSH not ready yet ($attempt/60); retrying..."
+    sleep 5
+done
 
 echo "--- 4. Initializing Files and Resuming from GCS ---"
 # Upload the binary
 gcloud compute scp solve_linux "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
 
 # Try to pull latest checkpoint/book from GCS onto the VM.
-gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "gsutil cp gs://$BUCKET_NAME/$TT_FILE ~/$TT_FILE || echo 'No remote TT checkpoint found, starting fresh.'"
+gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "mkdir -p ~/$TT_SHARDS_DIR && gsutil -m rsync -r gs://$BUCKET_NAME/$TT_SHARDS_DIR ~/$TT_SHARDS_DIR || echo 'No remote TT shard checkpoint found, starting fresh.'"
+gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "gsutil cp gs://$BUCKET_NAME/$TT_FILE ~/$TT_FILE || echo 'No remote flat TT checkpoint found.'"
 gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "gsutil cp gs://$BUCKET_NAME/$BOOK_FILE ~/$BOOK_FILE || echo 'No remote opening book found, starting fresh.'"
+gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "gsutil cp gs://$BUCKET_NAME/$BOOK_FILE.progress.jsonl ~/$BOOK_FILE.progress.jsonl || echo 'No remote opening book progress found.'"
+
+echo "Checking VM GCS write access..."
+gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "echo ok > /tmp/black-hole-gcs-check && gsutil cp /tmp/black-hole-gcs-check gs://$BUCKET_NAME/black-hole-gcs-check && rm /tmp/black-hole-gcs-check"
 
 # Also upload local artifacts if present to seed the VM.
 if [ -f "$TT_FILE" ]; then
     echo "Uploading local $TT_FILE to seed search..."
     gcloud compute scp "$TT_FILE" "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
 fi
+if [ -d "$TT_SHARDS_DIR" ]; then
+    echo "Uploading local $TT_SHARDS_DIR to seed search..."
+    gcloud compute scp --recurse "$TT_SHARDS_DIR" "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
+fi
 if [ -f "$BOOK_FILE" ]; then
     echo "Uploading local $BOOK_FILE to seed opening book..."
     gcloud compute scp "$BOOK_FILE" "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
 fi
+if [ -f "$BOOK_FILE.progress.jsonl" ]; then
+    echo "Uploading local $BOOK_FILE.progress.jsonl to seed opening book progress..."
+    gcloud compute scp "$BOOK_FILE.progress.jsonl" "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
+fi
 
 echo "--- 5. Starting Search in Background ---"
 # GCS_BUCKET tells solve_v3 where to sync checkpoints and the opening book.
-gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "export GCS_BUCKET=$BUCKET_NAME && nohup ./solve_linux -tt $TT_FILE -book $BOOK_FILE -book-depth $BOOK_DEPTH > $REMOTE_LOG 2>&1 &"
+REMOTE_ENV="GCS_BUCKET=$BUCKET_NAME"
+if [ -n "$TT_BITS" ]; then
+    REMOTE_ENV="$REMOTE_ENV TT_BITS=$TT_BITS"
+fi
+REMOTE_START_CMD="cd ~ && export $REMOTE_ENV && nohup ./solve_linux -tt $TT_FILE -tt-shards $TT_SHARDS_DIR -book $BOOK_FILE -book-depth $BOOK_DEPTH -checkpoint-interval $CHECKPOINT_INTERVAL </dev/null >$REMOTE_LOG 2>&1 & echo \$! > solve_linux.pid"
+gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "bash -lc '$REMOTE_START_CMD'"
 
 echo ""
 echo "--- Deployment Complete ---"
 echo "Project: $PROJECT_ID"
 echo "Instance: $INSTANCE_NAME ($MACHINE_TYPE, $ZONE)"
+echo "Boot disk: $BOOT_DISK_SIZE $BOOT_DISK_TYPE"
 echo "Bucket: gs://$BUCKET_NAME"
+echo "TT shards: $TT_SHARDS_DIR"
+if [ -n "$TT_BITS" ]; then
+    echo "TT bits: $TT_BITS"
+fi
 echo "Book depth: $BOOK_DEPTH"
+echo "Checkpoint interval: $CHECKPOINT_INTERVAL"
 echo "To monitor progress: gcloud compute ssh $INSTANCE_NAME --project=$PROJECT_ID --zone=$ZONE --command 'tail -f $REMOTE_LOG'"
-echo "To download TT: gcloud compute scp $INSTANCE_NAME:~/$TT_FILE . --project=$PROJECT_ID --zone=$ZONE"
+echo "To download TT shards: gcloud compute scp --recurse $INSTANCE_NAME:~/$TT_SHARDS_DIR . --project=$PROJECT_ID --zone=$ZONE"
 echo "To download book: gcloud compute scp $INSTANCE_NAME:~/$BOOK_FILE . --project=$PROJECT_ID --zone=$ZONE"
+echo "To download book progress: gcloud compute scp $INSTANCE_NAME:~/$BOOK_FILE.progress.jsonl . --project=$PROJECT_ID --zone=$ZONE"
 echo "To delete instance: gcloud compute instances delete $INSTANCE_NAME --project=$PROJECT_ID --zone=$ZONE"

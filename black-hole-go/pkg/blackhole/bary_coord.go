@@ -22,26 +22,25 @@ func (coord BaryCoord) rotate240() BaryCoord {
 	return BaryCoord{coord.j, coord.k, coord.i}
 }
 
-var indexToBary [21]BaryCoord
+var indexToBary [CellCount]BaryCoord
 var baryToIndex map[BaryCoord]int8
 
 // Symmetry maps: [SymmetryIndex][BoardIndex] -> Symmetrically Equivalent BoardIndex
-var symMaps [6][21]int8
+var symMaps [SymmetryCount][CellCount]int8
 
 // Zobrist Tables
-// 21 positions, 21 values (0..19 are pieces -10..10, index 20 is the SAFE_SENTINEL)
-var zobristTable [21][21]uint64
-// 201 possible scores (-100 to 100)
-var zobristScoreTable [201]uint64
+// ZobristValueCount stores piece values plus the SAFE_SENTINEL.
+var zobristTable [CellCount][ZobristValueCount]uint64
 
-const SAFE_SENTINEL_IDX = 20
+// 201 possible scores (-100 to 100)
+var zobristScoreTable [ScoreTableSize]uint64
 
 func init() {
 	baryToIndex = make(map[BaryCoord]int8)
 	idx := 0
-	for row := 0; row < 6; row++ {
+	for row := 0; row < BoardRows; row++ {
 		for col := 0; col <= row; col++ {
-			i := 5 - row
+			i := BoardRows - 1 - row
 			k := col
 			j := row - col
 			coord := BaryCoord{i: i, j: j, k: k}
@@ -51,7 +50,7 @@ func init() {
 		}
 	}
 
-	for i := 0; i < 21; i++ {
+	for i := 0; i < CellCount; i++ {
 		b := indexToBary[i]
 		symMaps[0][i] = int8(i)
 		symMaps[1][i] = baryToIndex[b.rotate120()]
@@ -63,23 +62,23 @@ func init() {
 	}
 
 	r := rand.New(rand.NewSource(42))
-	for i := 0; i < 21; i++ {
-		for j := 0; j < 21; j++ {
+	for i := 0; i < CellCount; i++ {
+		for j := 0; j < ZobristValueCount; j++ {
 			zobristTable[i][j] = r.Uint64()
 		}
 	}
-	for i := 0; i < 201; i++ {
+	for i := 0; i < ScoreTableSize; i++ {
 		zobristScoreTable[i] = r.Uint64()
 	}
 }
 
 func valToZobristIdx(val int8) int {
 	if val < 0 {
-		return int(val + 10)
+		return int(val + MaxPieceValue)
 	}
-	return int(val + 9)
+	return int(val + MaxPieceValue - 1)
 }
 
 func scoreToZobristIdx(score int) int {
-	return score + 100
+	return score + ScoreLimit
 }

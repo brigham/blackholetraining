@@ -5,18 +5,18 @@ import (
 )
 
 func TestBaryCoordInvariant(t *testing.T) {
-	for i := 0; i < 21; i++ {
+	for i := 0; i < CellCount; i++ {
 		b := indexToBary[i]
 		sum := b.i + b.j + b.k
-		if sum != 5 {
-			t.Errorf("Index %d: BaryCoord %+v sum is %d, expected 5", i, b, sum)
+		if sum != BoardRows-1 {
+			t.Errorf("Index %d: BaryCoord %+v sum is %d, expected %d", i, b, sum, BoardRows-1)
 		}
 	}
 }
 
 func TestSymmetryConsistency(t *testing.T) {
 	// Test that rotating 120 degrees 3 times returns to identity
-	for i := 0; i < 21; i++ {
+	for i := 0; i < CellCount; i++ {
 		idx := int8(i)
 		r1 := symMaps[1][idx]
 		r2 := symMaps[1][r1]
@@ -27,7 +27,7 @@ func TestSymmetryConsistency(t *testing.T) {
 	}
 
 	// Test that Flip JK is its own inverse
-	for i := 0; i < 21; i++ {
+	for i := 0; i < CellCount; i++ {
 		idx := int8(i)
 		f1 := symMaps[3][idx]
 		f2 := symMaps[3][f1]
@@ -39,11 +39,11 @@ func TestSymmetryConsistency(t *testing.T) {
 
 func TestIncrementalHashing(t *testing.T) {
 	b := NewMutableBoard()
-	
+
 	// Helper to calculate hash from scratch
 	fullHash := func(board *MutableBoard) uint64 {
 		h := zobristScoreTable[scoreToZobristIdx(int(board.score))]
-		for i := 0; i < 21; i++ {
+		for i := 0; i < CellCount; i++ {
 			val := board.cells[i]
 			if val != 0 {
 				h ^= zobristTable[i][valToZobristIdx(val)]
@@ -53,7 +53,7 @@ func TestIncrementalHashing(t *testing.T) {
 	}
 
 	// Play several moves and check hash consistency
-	moves := []int8{0, 5, 10, 2, 19, 15}
+	moves := []int8{0, 4, 9, 2, 14, 10}
 	for _, m := range moves {
 		b.Play(m)
 		if b.hashes[0] != fullHash(b) {
@@ -77,11 +77,11 @@ func TestSymmetricBoardHashing(t *testing.T) {
 
 	// Board 2: piece 1 at index 15 (Bottom Left Corner)
 	b2 := NewMutableBoard()
-	b2.Play(15)
+	b2.Play(int8(CellCount - BoardRows))
 
 	// Board 3: piece 1 at index 20 (Bottom Right Corner)
 	b3 := NewMutableBoard()
-	b3.Play(20)
+	b3.Play(CellCount - 1)
 
 	h1 := b1.CanonicalHash()
 	h2 := b2.CanonicalHash()
@@ -94,27 +94,22 @@ func TestSymmetricBoardHashing(t *testing.T) {
 
 func TestScoringLogic(t *testing.T) {
 	b := NewMutableBoard()
-	
-	// Play 20 moves, leaving index 20 (Bottom Right Corner) empty.
-	// Index 20's neighbors are 14 and 19.
-	// We'll play values 10 at index 14 and -5 at index 19.
-	// Expected score: -(10 + -5) = -5.
-	
-	for i := int8(0); i < 20; i++ {
-		// Just play moves sequentially to fill the board except index 20
+
+	hole := CellCount - 1
+	for i := int8(0); i < GameOverPly; i++ {
+		// Just play moves sequentially to fill the board except the last index.
 		// Note: Play(i) uses b.nextMove which cycles 1, -1, 2, -2...
 		b.Play(i)
 	}
 
-	// Identify neighbors of 20
-	ns := b.GetNeighbors(20)
-	
+	ns := b.GetNeighbors(hole)
+
 	// Check if b.Score() correctly identifies the adjacent sum
 	adjSum := 0
 	for _, nIdx := range ns {
 		adjSum += int(b.cells[nIdx])
 	}
-	
+
 	expectedScore := -adjSum
 	if b.Score() != expectedScore {
 		t.Errorf("Score mismatch: got %d, expected %d (adjSum was %d)", b.Score(), expectedScore, adjSum)

@@ -11,7 +11,7 @@ import (
 func main() {
 	rand.Seed(time.Now().UnixNano())
 
-	for x := 19; x >= 0; x-- {
+	for x := blackhole.GameOverPly - 1; x >= 0; x-- {
 		b := blackhole.NewMutableBoard()
 
 		for i := 0; i < x; i++ {
@@ -23,7 +23,7 @@ func main() {
 			b.Play(move)
 		}
 
-		fmt.Printf("Testing Depth: x=%d (Remaining: %d)\n", x, 21-x)
+		fmt.Printf("Testing Depth: x=%d (Remaining: %d)\n", x, blackhole.CellCount-x)
 
 		blackhole.ClearTT()
 		blackhole.Nodes = 0

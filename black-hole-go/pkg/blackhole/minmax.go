@@ -3,21 +3,24 @@ package blackhole
 import (
 	"bufio"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math/bits"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"sync"
 	"sync/atomic"
 )
 
-const ImpossibleScore = 100
+const ImpossibleScore = ScoreLimit
 
 // Use atomic for global counters to be thread-safe
 var Nodes uint64
-var NodesAtDepth [22]uint64
+var NodesAtDepth [CellCount + 1]uint64
 
 type NodeType int8
 
@@ -34,13 +37,70 @@ type TTEntry struct {
 	Depth int8
 }
 
-const TTSize = 1 << 28 // 256M entries (~4.3GB RAM)
 const LockCount = 1024 // Power of 2
+const TTShardCount = 256
+
+var TTSize = configuredTTSize()
 var TT = make([]TTEntry, TTSize)
 var TTLocks [LockCount]sync.RWMutex
+var TTShardGeneration [TTShardCount]atomic.Uint64
+var TTShardSavedGeneration [TTShardCount]atomic.Uint64
+
+type TTShardSaveStats struct {
+	ShardsChecked int
+	ShardsSaved   int
+	EntriesSaved  int
+}
+
+type ttShardMeta struct {
+	Version    int `json:"version"`
+	TTSize     int `json:"tt_size"`
+	ShardCount int `json:"shard_count"`
+	BoardRows  int `json:"board_rows"`
+	CellCount  int `json:"cell_count"`
+}
+
+func configuredTTSize() int {
+	bits := DefaultTTBits
+	if raw := os.Getenv("TT_BITS"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err == nil && parsed >= 10 && parsed <= 32 {
+			bits = parsed
+		}
+	}
+	return 1 << bits
+}
 
 func getLock(hash uint64) *sync.RWMutex {
 	return &TTLocks[hash&(LockCount-1)]
+}
+
+func ttIndex(hash uint64) int {
+	return int(hash % uint64(TTSize))
+}
+
+func ttShardForIndex(idx int) int {
+	return idx * TTShardCount / TTSize
+}
+
+func ttShardRange(shard int) (int, int) {
+	start := shard * TTSize / TTShardCount
+	end := (shard + 1) * TTSize / TTShardCount
+	return start, end
+}
+
+func ttShardFilename(dir string, shard int) string {
+	return filepath.Join(dir, fmt.Sprintf("shard_%04d.bin", shard))
+}
+
+func ttShardMetaForCurrentBuild() ttShardMeta {
+	return ttShardMeta{
+		Version:    1,
+		TTSize:     TTSize,
+		ShardCount: TTShardCount,
+		BoardRows:  BoardRows,
+		CellCount:  CellCount,
+	}
 }
 
 func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool) int {
@@ -62,7 +122,7 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 	}
 
 	hash := b.CanonicalHash()
-	idx := hash % TTSize
+	idx := ttIndex(hash)
 
 	// Thread-safe TT Read
 	lock := getLock(hash)
@@ -89,7 +149,7 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 	origBeta := beta
 	mask := b.Mask()
 
-	moves := make([]int8, 0, 21-b.Filled())
+	moves := make([]int8, 0, CellCount-int(b.Filled()))
 	tempMask := mask
 	for tempMask != 0 {
 		i := int8(bits.TrailingZeros32(tempMask))
@@ -142,7 +202,7 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 	// Thread-safe TT Write with Depth-Preferred replacement
 	lock.Lock()
 	existing := TT[idx]
-	// b.Filled() represents depth: 0 is root (deepest), 20 is near end.
+	// b.Filled() represents depth: 0 is root (deepest), GameOverPly is near end.
 	// We want to keep entries with lower b.Filled().
 	if existing.Hash == 0 || b.Filled() <= existing.Depth {
 		TT[idx] = TTEntry{
@@ -158,6 +218,7 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 				return Exact
 			}(),
 		}
+		TTShardGeneration[ttShardForIndex(idx)].Add(1)
 	}
 	lock.Unlock()
 
@@ -170,7 +231,7 @@ func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
 	maximizing := b.NextMove() > 0
 
 	mask := b.Mask()
-	moves := make([]int8, 0, 21-b.Filled())
+	moves := make([]int8, 0, CellCount-int(b.Filled()))
 	tempMask := mask
 	for tempMask != 0 {
 		i := int8(bits.TrailingZeros32(tempMask))
@@ -346,9 +407,205 @@ func ClearTT() {
 	for i := range TT {
 		TT[i] = TTEntry{}
 	}
+	for i := range TTShardGeneration {
+		TTShardGeneration[i].Store(0)
+		TTShardSavedGeneration[i].Store(0)
+	}
 	for i := range TTLocks {
 		TTLocks[i].Unlock()
 	}
+}
+
+func SaveDirtyTTShards(dir string) (TTShardSaveStats, error) {
+	if err := writeTTShardMeta(dir); err != nil {
+		return TTShardSaveStats{}, err
+	}
+
+	stats := TTShardSaveStats{ShardsChecked: TTShardCount}
+	for shard := 0; shard < TTShardCount; shard++ {
+		generation := TTShardGeneration[shard].Load()
+		if generation == TTShardSavedGeneration[shard].Load() {
+			continue
+		}
+
+		entries, clean, err := saveTTShardAtGeneration(dir, shard, generation)
+		if err != nil {
+			return stats, err
+		}
+		stats.ShardsSaved++
+		stats.EntriesSaved += entries
+		if clean {
+			TTShardSavedGeneration[shard].Store(generation)
+		}
+	}
+	return stats, nil
+}
+
+func SaveAllTTShards(dir string) (TTShardSaveStats, error) {
+	if err := writeTTShardMeta(dir); err != nil {
+		return TTShardSaveStats{}, err
+	}
+
+	stats := TTShardSaveStats{ShardsChecked: TTShardCount}
+	for shard := 0; shard < TTShardCount; shard++ {
+		generation := TTShardGeneration[shard].Load()
+		entries, clean, err := saveTTShardAtGeneration(dir, shard, generation)
+		if err != nil {
+			return stats, err
+		}
+		stats.ShardsSaved++
+		stats.EntriesSaved += entries
+		if clean {
+			TTShardSavedGeneration[shard].Store(generation)
+		}
+	}
+	return stats, nil
+}
+
+func saveTTShardAtGeneration(dir string, shard int, generation uint64) (int, bool, error) {
+	if shard < 0 || shard >= TTShardCount {
+		return 0, false, fmt.Errorf("invalid TT shard %d", shard)
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return 0, false, err
+	}
+
+	for i := range TTLocks {
+		TTLocks[i].RLock()
+	}
+	defer func() {
+		for i := len(TTLocks) - 1; i >= 0; i-- {
+			TTLocks[i].RUnlock()
+		}
+	}()
+
+	filename := ttShardFilename(dir, shard)
+	tmpName := filename + ".tmp"
+	f, err := os.Create(tmpName)
+	if err != nil {
+		return 0, false, err
+	}
+	bw := bufio.NewWriterSize(f, 1<<20)
+
+	start, end := ttShardRange(shard)
+	entries := 0
+	for i := start; i < end; i++ {
+		if TT[i].Hash == 0 {
+			continue
+		}
+		entries++
+		if err := writeTTEntry(bw, i, TT[i]); err != nil {
+			f.Close()
+			return entries, false, err
+		}
+	}
+	if err := bw.Flush(); err != nil {
+		f.Close()
+		return entries, false, err
+	}
+	if err := f.Close(); err != nil {
+		return entries, false, err
+	}
+	if err := os.Rename(tmpName, filename); err != nil {
+		return entries, false, err
+	}
+	return entries, TTShardGeneration[shard].Load() == generation, nil
+}
+
+func LoadTTShards(dir string) error {
+	if _, err := os.Stat(dir); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if err := validateTTShardMeta(dir); err != nil {
+		return err
+	}
+
+	for i := range TTLocks {
+		TTLocks[i].Lock()
+	}
+	defer func() {
+		for i := len(TTLocks) - 1; i >= 0; i-- {
+			TTLocks[i].Unlock()
+		}
+	}()
+
+	for shard := 0; shard < TTShardCount; shard++ {
+		loaded, err := loadTTShardLocked(dir, shard)
+		if err != nil {
+			return err
+		}
+		if loaded > 0 {
+			TTShardGeneration[shard].Store(1)
+			TTShardSavedGeneration[shard].Store(1)
+		}
+	}
+	return nil
+}
+
+func loadTTShardLocked(dir string, shard int) (int, error) {
+	filename := ttShardFilename(dir, shard)
+	f, err := os.Open(filename)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	defer f.Close()
+
+	br := bufio.NewReaderSize(f, 1<<20)
+	loaded := 0
+	for {
+		i, entry, err := readTTEntry(br)
+		if err != nil {
+			if err == io.EOF {
+				break
+			}
+			return loaded, fmt.Errorf("failed reading %s: %w", filename, err)
+		}
+		if i >= TTSize {
+			return loaded, fmt.Errorf("TT shard entry index %d exceeds TT size %d", i, TTSize)
+		}
+		if ttShardForIndex(i) != shard {
+			return loaded, fmt.Errorf("TT shard %d contains out-of-range entry index %d", shard, i)
+		}
+		TT[i] = entry
+		loaded++
+	}
+	return loaded, nil
+}
+
+func writeTTShardMeta(dir string) error {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(ttShardMetaForCurrentBuild(), "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "meta.json"), append(data, '\n'), 0644)
+}
+
+func validateTTShardMeta(dir string) error {
+	data, err := os.ReadFile(filepath.Join(dir, "meta.json"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var meta ttShardMeta
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return err
+	}
+	expected := ttShardMetaForCurrentBuild()
+	if meta.TTSize != expected.TTSize || meta.ShardCount != expected.ShardCount || meta.BoardRows != expected.BoardRows || meta.CellCount != expected.CellCount {
+		return fmt.Errorf("TT shard metadata mismatch: got %+v, want %+v", meta, expected)
+	}
+	return nil
 }
 
 func SaveTT(filename string) error {
@@ -371,23 +628,7 @@ func SaveTT(filename string) error {
 
 	for i := range TT {
 		if TT[i].Hash != 0 {
-			if err := binary.Write(bw, binary.LittleEndian, uint32(i)); err != nil {
-				f.Close()
-				return err
-			}
-			if err := binary.Write(bw, binary.LittleEndian, TT[i].Hash); err != nil {
-				f.Close()
-				return err
-			}
-			if err := binary.Write(bw, binary.LittleEndian, TT[i].Score); err != nil {
-				f.Close()
-				return err
-			}
-			if err := binary.Write(bw, binary.LittleEndian, TT[i].Type); err != nil {
-				f.Close()
-				return err
-			}
-			if err := binary.Write(bw, binary.LittleEndian, TT[i].Depth); err != nil {
+			if err := writeTTEntry(bw, i, TT[i]); err != nil {
 				f.Close()
 				return err
 			}
@@ -423,40 +664,62 @@ func LoadTT(filename string) error {
 	br := bufio.NewReaderSize(f, 1<<20) // 1MB buffer
 
 	for {
-		var i uint32
-		if err := binary.Read(br, binary.LittleEndian, &i); err != nil {
+		i, entry, err := readTTEntry(br)
+		if err != nil {
 			if err == io.EOF {
 				break
 			}
 			return err
 		}
-
-		var hash uint64
-		var score int8
-		var nodeType NodeType
-		var depth int8
-
-		if err := binary.Read(br, binary.LittleEndian, &hash); err != nil {
-			return fmt.Errorf("failed to read hash for index %d: %w", i, err)
+		if i >= TTSize {
+			return fmt.Errorf("TT entry index %d exceeds TT size %d", i, TTSize)
 		}
-		if err := binary.Read(br, binary.LittleEndian, &score); err != nil {
-			return fmt.Errorf("failed to read score for index %d: %w", i, err)
-		}
-		if err := binary.Read(br, binary.LittleEndian, &nodeType); err != nil {
-			return fmt.Errorf("failed to read type for index %d: %w", i, err)
-		}
-		if err := binary.Read(br, binary.LittleEndian, &depth); err != nil {
-			return fmt.Errorf("failed to read depth for index %d: %w", i, err)
-		}
-
-		TT[i] = TTEntry{
-			Hash:  hash,
-			Score: score,
-			Type:  nodeType,
-			Depth: depth,
-		}
+		TT[i] = entry
+		TTShardGeneration[ttShardForIndex(i)].Store(1)
+		TTShardSavedGeneration[ttShardForIndex(i)].Store(1)
 	}
 	return nil
+}
+
+func writeTTEntry(w io.Writer, idx int, entry TTEntry) error {
+	if idx < 0 || idx > int(^uint32(0)) {
+		return fmt.Errorf("TT index %d does not fit on disk", idx)
+	}
+	if err := binary.Write(w, binary.LittleEndian, uint32(idx)); err != nil {
+		return err
+	}
+	if err := binary.Write(w, binary.LittleEndian, entry.Hash); err != nil {
+		return err
+	}
+	if err := binary.Write(w, binary.LittleEndian, entry.Score); err != nil {
+		return err
+	}
+	if err := binary.Write(w, binary.LittleEndian, entry.Type); err != nil {
+		return err
+	}
+	return binary.Write(w, binary.LittleEndian, entry.Depth)
+}
+
+func readTTEntry(r io.Reader) (int, TTEntry, error) {
+	var i uint32
+	if err := binary.Read(r, binary.LittleEndian, &i); err != nil {
+		return 0, TTEntry{}, err
+	}
+
+	var entry TTEntry
+	if err := binary.Read(r, binary.LittleEndian, &entry.Hash); err != nil {
+		return int(i), TTEntry{}, fmt.Errorf("failed to read hash for index %d: %w", i, err)
+	}
+	if err := binary.Read(r, binary.LittleEndian, &entry.Score); err != nil {
+		return int(i), TTEntry{}, fmt.Errorf("failed to read score for index %d: %w", i, err)
+	}
+	if err := binary.Read(r, binary.LittleEndian, &entry.Type); err != nil {
+		return int(i), TTEntry{}, fmt.Errorf("failed to read type for index %d: %w", i, err)
+	}
+	if err := binary.Read(r, binary.LittleEndian, &entry.Depth); err != nil {
+		return int(i), TTEntry{}, fmt.Errorf("failed to read depth for index %d: %w", i, err)
+	}
+	return int(i), entry, nil
 }
 
 func ResetStats() {
@@ -466,8 +729,8 @@ func ResetStats() {
 	}
 }
 
-func GetStats() (uint64, [22]uint64) {
-	var nAtD [22]uint64
+func GetStats() (uint64, [CellCount + 1]uint64) {
+	var nAtD [CellCount + 1]uint64
 	for i := range nAtD {
 		nAtD[i] = atomic.LoadUint64(&NodesAtDepth[i])
 	}

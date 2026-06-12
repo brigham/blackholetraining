@@ -6,25 +6,25 @@ import (
 )
 
 type MutableBoard struct {
-	cells     [21]int8
-	openCount [21]int8
-	history   [21]int8
+	cells     [CellCount]int8
+	openCount [CellCount]int8
+	history   [CellCount]int8
 	nextMove  int8
 	filled    int8
 	score     int16
 	mask      uint32
-	hashes    [6]uint64
+	hashes    [SymmetryCount]uint64
 }
 
-var neighbors [21][6]int8
-var neighborCounts [21]int8
+var neighbors [CellCount][MaxNeighbors]int8
+var neighborCounts [CellCount]int8
 
 func init() {
 	rowColToIndex := func(row, col int) int8 {
 		return int8(row*(row+1)/2 + col)
 	}
 
-	for row := 0; row < 6; row++ {
+	for row := 0; row < BoardRows; row++ {
 		for col := 0; col <= row; col++ {
 			idx := rowColToIndex(row, col)
 			count := 0
@@ -46,7 +46,7 @@ func init() {
 				neighbors[idx][count] = rowColToIndex(row, col+1)
 				count++
 			}
-			if row+1 < 6 {
+			if row+1 < BoardRows {
 				neighbors[idx][count] = rowColToIndex(row+1, col)
 				count++
 				if col+1 <= row+1 {
@@ -62,14 +62,14 @@ func init() {
 func NewMutableBoard() *MutableBoard {
 	b := &MutableBoard{
 		nextMove: 1,
-		mask:     (1 << 21) - 1,
+		mask:     (1 << CellCount) - 1,
 	}
-	for i := 0; i < 21; i++ {
+	for i := 0; i < CellCount; i++ {
 		b.openCount[i] = neighborCounts[i]
 	}
 	// Initial score hash (score is 0)
 	hScore := zobristScoreTable[scoreToZobristIdx(0)]
-	for s := 0; s < 6; s++ {
+	for s := 0; s < SymmetryCount; s++ {
 		b.hashes[s] = hScore
 	}
 	return b
@@ -78,7 +78,7 @@ func NewMutableBoard() *MutableBoard {
 func (b *MutableBoard) Play(idx int8) {
 	// 1. XOR out old score
 	hScoreOld := zobristScoreTable[scoreToZobristIdx(int(b.score))]
-	for s := 0; s < 6; s++ {
+	for s := 0; s < SymmetryCount; s++ {
 		b.hashes[s] ^= hScoreOld
 	}
 
@@ -92,12 +92,12 @@ func (b *MutableBoard) Play(idx int8) {
 	if b.openCount[idx] == 0 {
 		// Piece is safe immediately
 		b.score += int16(b.cells[idx])
-		for s := 0; s < 6; s++ {
+		for s := 0; s < SymmetryCount; s++ {
 			b.hashes[s] ^= zobristTable[symMaps[s][idx]][SAFE_SENTINEL_IDX]
 		}
 	} else {
 		// Piece is still open
-		for s := 0; s < 6; s++ {
+		for s := 0; s < SymmetryCount; s++ {
 			b.hashes[s] ^= zobristTable[symMaps[s][idx]][valIdx]
 		}
 	}
@@ -106,14 +106,14 @@ func (b *MutableBoard) Play(idx int8) {
 	for i := int8(0); i < neighborCounts[idx]; i++ {
 		nIdx := neighbors[idx][i]
 		b.openCount[nIdx]--
-		
+
 		if b.openCount[nIdx] == 0 {
 			// Neighbor just became safe!
 			nVal := b.cells[nIdx]
 			if nVal != 0 {
 				b.score += int16(nVal)
 				nValIdx := valToZobristIdx(nVal)
-				for s := 0; s < 6; s++ {
+				for s := 0; s < SymmetryCount; s++ {
 					// Swap specific value for safe sentinel
 					b.hashes[s] ^= zobristTable[symMaps[s][nIdx]][nValIdx]
 					b.hashes[s] ^= zobristTable[symMaps[s][nIdx]][SAFE_SENTINEL_IDX]
@@ -131,7 +131,7 @@ func (b *MutableBoard) Play(idx int8) {
 
 	// 5. XOR in new score
 	hScoreNew := zobristScoreTable[scoreToZobristIdx(int(b.score))]
-	for s := 0; s < 6; s++ {
+	for s := 0; s < SymmetryCount; s++ {
 		b.hashes[s] ^= hScoreNew
 	}
 }
@@ -139,7 +139,7 @@ func (b *MutableBoard) Play(idx int8) {
 func (b *MutableBoard) Undo() {
 	// 1. XOR out old score
 	hScoreOld := zobristScoreTable[scoreToZobristIdx(int(b.score))]
-	for s := 0; s < 6; s++ {
+	for s := 0; s < SymmetryCount; s++ {
 		b.hashes[s] ^= hScoreOld
 	}
 
@@ -163,7 +163,7 @@ func (b *MutableBoard) Undo() {
 			if nVal != 0 {
 				b.score -= int16(nVal)
 				nValIdx := valToZobristIdx(nVal)
-				for s := 0; s < 6; s++ {
+				for s := 0; s < SymmetryCount; s++ {
 					// Swap safe sentinel back to specific value
 					b.hashes[s] ^= zobristTable[symMaps[s][nIdx]][SAFE_SENTINEL_IDX]
 					b.hashes[s] ^= zobristTable[symMaps[s][nIdx]][nValIdx]
@@ -178,12 +178,12 @@ func (b *MutableBoard) Undo() {
 	if b.openCount[idx] == 0 {
 		// Piece was safe
 		b.score -= int16(b.cells[idx])
-		for s := 0; s < 6; s++ {
+		for s := 0; s < SymmetryCount; s++ {
 			b.hashes[s] ^= zobristTable[symMaps[s][idx]][SAFE_SENTINEL_IDX]
 		}
 	} else {
 		// Piece was open
-		for s := 0; s < 6; s++ {
+		for s := 0; s < SymmetryCount; s++ {
 			b.hashes[s] ^= zobristTable[symMaps[s][idx]][valIdx]
 		}
 	}
@@ -192,13 +192,13 @@ func (b *MutableBoard) Undo() {
 
 	// 5. XOR in new score
 	hScoreNew := zobristScoreTable[scoreToZobristIdx(int(b.score))]
-	for s := 0; s < 6; s++ {
+	for s := 0; s < SymmetryCount; s++ {
 		b.hashes[s] ^= hScoreNew
 	}
 }
 
 func (b *MutableBoard) IsGameOver() bool {
-	return b.filled >= 20
+	return b.filled >= GameOverPly
 }
 
 func (b *MutableBoard) Score() int {
@@ -206,7 +206,7 @@ func (b *MutableBoard) Score() int {
 }
 
 func (b *MutableBoard) EmptyIndices() []int8 {
-	indices := make([]int8, 0, 21-b.filled)
+	indices := make([]int8, 0, CellCount-int(b.filled))
 	m := b.mask
 	for m != 0 {
 		idx := bits.TrailingZeros32(m)
@@ -217,7 +217,7 @@ func (b *MutableBoard) EmptyIndices() []int8 {
 }
 
 func (b *MutableBoard) At(row, col int) (int, error) {
-	if row < 0 || row >= 6 || col < 0 || col > row {
+	if row < 0 || row >= BoardRows || col < 0 || col > row {
 		return 0, fmt.Errorf("out of bounds")
 	}
 	idx := row*(row+1)/2 + col
@@ -225,7 +225,7 @@ func (b *MutableBoard) At(row, col int) (int, error) {
 }
 
 func (b *MutableBoard) AtIjk(coord BaryCoord) (int, error) {
-	row := 5 - coord.i
+	row := BoardRows - 1 - coord.i
 	col := coord.k
 
 	return b.At(row, col)
@@ -253,7 +253,7 @@ func (b *MutableBoard) GetNeighbors(idx int) []int8 {
 
 func (b *MutableBoard) CanonicalHash() uint64 {
 	minHash := b.hashes[0]
-	for s := 1; s < 6; s++ {
+	for s := 1; s < SymmetryCount; s++ {
 		if b.hashes[s] < minHash {
 			minHash = b.hashes[s]
 		}

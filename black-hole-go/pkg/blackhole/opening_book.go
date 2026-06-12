@@ -28,26 +28,75 @@ type BookEntry struct {
 	BestMove   int8            `json:"best_move"`
 	Moves      []BookMoveScore `json:"moves"`
 	Line       []int8          `json:"line,omitempty"`
-	Cells      [21]int8        `json:"cells"`
+	Cells      [CellCount]int8 `json:"cells"`
 	UseWinLoss bool            `json:"use_win_loss"`
 }
 
 type OpeningBookStats struct {
-	Filename string
-	Existing int
-	Written  int
+	Filename         string
+	ProgressFilename string
+	Existing         int
+	ExistingProgress int
+	Written          int
+	ProgressWritten  int
+}
+
+type OpeningBook struct {
+	entries map[uint64]BookEntry
 }
 
 type openingBookBuilder struct {
-	filename   string
-	useWinLoss bool
-	maxPly     int
-	entries    map[uint64]BookEntry
-	file       *os.File
-	writer     *bufio.Writer
-	encoder    *json.Encoder
-	stats      OpeningBookStats
-	mu         sync.Mutex
+	filename        string
+	progressName    string
+	useWinLoss      bool
+	maxPly          int
+	entries         map[uint64]BookEntry
+	progress        map[uint64][]BookProgressEntry
+	file            *os.File
+	writer          *bufio.Writer
+	encoder         *json.Encoder
+	progressFile    *os.File
+	progressWriter  *bufio.Writer
+	progressEncoder *json.Encoder
+	stats           OpeningBookStats
+	mu              sync.Mutex
+}
+
+type BookProgressEntry struct {
+	Version    int             `json:"version"`
+	ParentHash string          `json:"parent_hash"`
+	Ply        int8            `json:"ply"`
+	Move       int8            `json:"move"`
+	Score      int             `json:"score"`
+	Cells      [CellCount]int8 `json:"cells"`
+	UseWinLoss bool            `json:"use_win_loss"`
+}
+
+func LoadOpeningBook(filename string, useWinLoss bool) (*OpeningBook, error) {
+	entries, _, err := loadOpeningBook(filename, useWinLoss)
+	if err != nil {
+		return nil, err
+	}
+	return &OpeningBook{entries: entries}, nil
+}
+
+func (b *OpeningBook) Lookup(board *MutableBoard) (BookEntry, bool) {
+	if b == nil {
+		return BookEntry{}, false
+	}
+	entry, ok := b.entries[board.CanonicalHash()]
+	if !ok {
+		return BookEntry{}, false
+	}
+	transformed, ok := transformBookEntryForBoard(entry, board)
+	return transformed, ok
+}
+
+func (b *OpeningBook) Len() int {
+	if b == nil {
+		return 0
+	}
+	return len(b.entries)
 }
 
 func BuildOpeningBook(b *MutableBoard, maxPly int, filename string, useWinLoss bool) (BookEntry, OpeningBookStats, error) {
@@ -59,36 +108,64 @@ func BuildOpeningBook(b *MutableBoard, maxPly int, filename string, useWinLoss b
 	if err != nil {
 		return BookEntry{}, OpeningBookStats{}, err
 	}
+	progressName := filename + ".progress.jsonl"
+	progress, existingProgress, err := loadBookProgress(progressName, useWinLoss)
+	if err != nil {
+		return BookEntry{}, OpeningBookStats{}, err
+	}
 
 	f, err := os.OpenFile(filename, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {
 		return BookEntry{}, OpeningBookStats{}, err
 	}
+	progressFile, err := os.OpenFile(progressName, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		f.Close()
+		return BookEntry{}, OpeningBookStats{}, err
+	}
 
 	builder := &openingBookBuilder{
-		filename:   filename,
-		useWinLoss: useWinLoss,
-		maxPly:     maxPly,
-		entries:    entries,
-		file:       f,
-		writer:     bufio.NewWriterSize(f, 1<<20),
+		filename:       filename,
+		progressName:   progressName,
+		useWinLoss:     useWinLoss,
+		maxPly:         maxPly,
+		entries:        entries,
+		progress:       progress,
+		file:           f,
+		writer:         bufio.NewWriterSize(f, 1<<20),
+		progressFile:   progressFile,
+		progressWriter: bufio.NewWriterSize(progressFile, 1<<20),
 		stats: OpeningBookStats{
-			Filename: filename,
-			Existing: existing,
+			Filename:         filename,
+			ProgressFilename: progressName,
+			Existing:         existing,
+			ExistingProgress: existingProgress,
 		},
 	}
 	builder.encoder = json.NewEncoder(builder.writer)
+	builder.progressEncoder = json.NewEncoder(builder.progressWriter)
 
 	score, err := builder.solveBookPosition(b, nil)
 	if err != nil {
 		f.Close()
+		progressFile.Close()
 		return BookEntry{}, builder.stats, err
 	}
 	if err := builder.writer.Flush(); err != nil {
 		f.Close()
+		progressFile.Close()
+		return BookEntry{}, builder.stats, err
+	}
+	if err := builder.progressWriter.Flush(); err != nil {
+		f.Close()
+		progressFile.Close()
 		return BookEntry{}, builder.stats, err
 	}
 	if err := f.Close(); err != nil {
+		progressFile.Close()
+		return BookEntry{}, builder.stats, err
+	}
+	if err := progressFile.Close(); err != nil {
 		return BookEntry{}, builder.stats, err
 	}
 
@@ -96,6 +173,41 @@ func BuildOpeningBook(b *MutableBoard, maxPly int, filename string, useWinLoss b
 	root, _ := builder.getEntry(rootHash)
 	root.Score = score
 	return root, builder.stats, nil
+}
+
+func loadBookProgress(filename string, useWinLoss bool) (map[uint64][]BookProgressEntry, int, error) {
+	progress := make(map[uint64][]BookProgressEntry)
+	f, err := os.Open(filename)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return progress, 0, nil
+		}
+		return nil, 0, err
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 1024), 1<<20)
+	count := 0
+	for scanner.Scan() {
+		var entry BookProgressEntry
+		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
+			return nil, count, err
+		}
+		if entry.Version != OpeningBookVersion || entry.UseWinLoss != useWinLoss {
+			continue
+		}
+		hash, err := strconv.ParseUint(entry.ParentHash, 16, 64)
+		if err != nil {
+			return nil, count, fmt.Errorf("invalid book progress hash %q: %w", entry.ParentHash, err)
+		}
+		progress[hash] = append(progress[hash], entry)
+		count++
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, count, err
+	}
+	return progress, count, nil
 }
 
 func loadOpeningBook(filename string, useWinLoss bool) (map[uint64]BookEntry, int, error) {
@@ -173,17 +285,28 @@ func (b *openingBookBuilder) solveBookPosition(board *MutableBoard, line []int8)
 
 	moveScores := make([]BookMoveScore, 0, len(moves))
 	for _, move := range moves {
-		board.Play(move)
 		var score int
 		var err error
-		if int(board.Filled()) <= b.maxPly {
-			score, err = b.solveBookPosition(board, appendLine(line, move))
+		fromProgress := false
+		if progressScore, ok := b.lookupProgressScore(board, move); ok {
+			score = progressScore
+			fromProgress = true
 		} else {
-			score = Minimax(board, -ImpossibleScore-1, ImpossibleScore+1, board.NextMove() > 0, b.useWinLoss)
+			board.Play(move)
+			if int(board.Filled()) <= b.maxPly {
+				score, err = b.solveBookPosition(board, appendLine(line, move))
+			} else {
+				score = Minimax(board, -ImpossibleScore-1, ImpossibleScore+1, board.NextMove() > 0, b.useWinLoss)
+			}
+			board.Undo()
+			if err != nil {
+				return 0, err
+			}
 		}
-		board.Undo()
-		if err != nil {
-			return 0, err
+		if !fromProgress {
+			if err := b.writeProgress(board, move, score); err != nil {
+				return 0, err
+			}
 		}
 
 		moveScores = append(moveScores, BookMoveScore{Move: move, Score: score})
@@ -242,15 +365,24 @@ func (b *openingBookBuilder) solveBookPositionParallel(board *MutableBoard, line
 			defer wg.Done()
 			workerBoard := board.Clone()
 			for j := range jobs {
-				workerBoard.Play(j.move)
 				var score int
 				var err error
-				if int(workerBoard.Filled()) <= b.maxPly {
-					score, err = b.solveBookPosition(workerBoard, appendLine(line, j.move))
+				fromProgress := false
+				if progressScore, ok := b.lookupProgressScore(workerBoard, j.move); ok {
+					score = progressScore
+					fromProgress = true
 				} else {
-					score = Minimax(workerBoard, -ImpossibleScore-1, ImpossibleScore+1, workerBoard.NextMove() > 0, b.useWinLoss)
+					workerBoard.Play(j.move)
+					if int(workerBoard.Filled()) <= b.maxPly {
+						score, err = b.solveBookPosition(workerBoard, appendLine(line, j.move))
+					} else {
+						score = Minimax(workerBoard, -ImpossibleScore-1, ImpossibleScore+1, workerBoard.NextMove() > 0, b.useWinLoss)
+					}
+					workerBoard.Undo()
 				}
-				workerBoard.Undo()
+				if err == nil && !fromProgress {
+					err = b.writeProgress(workerBoard, j.move, score)
+				}
 				results <- result{index: j.index, move: j.move, score: score, err: err}
 			}
 		}()
@@ -379,8 +511,50 @@ func (b *openingBookBuilder) writeEntry(hash uint64, entry BookEntry) error {
 	return nil
 }
 
+func (b *openingBookBuilder) lookupProgressScore(board *MutableBoard, move int8) (int, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, entry := range b.progress[board.CanonicalHash()] {
+		transformedMove, ok := transformMoveForCells(entry.Cells, entry.Move, board)
+		if !ok || transformedMove != move {
+			continue
+		}
+		return entry.Score, true
+	}
+	return 0, false
+}
+
+func (b *openingBookBuilder) writeProgress(board *MutableBoard, move int8, score int) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	hash := board.CanonicalHash()
+	for _, existing := range b.progress[hash] {
+		if transformedMove, ok := transformMoveForCells(existing.Cells, existing.Move, board); ok && transformedMove == move {
+			return nil
+		}
+	}
+	entry := BookProgressEntry{
+		Version:    OpeningBookVersion,
+		ParentHash: fmt.Sprintf("%016x", hash),
+		Ply:        board.Filled(),
+		Move:       move,
+		Score:      score,
+		Cells:      board.cells,
+		UseWinLoss: b.useWinLoss,
+	}
+	if err := b.progressEncoder.Encode(entry); err != nil {
+		return err
+	}
+	if err := b.progressWriter.Flush(); err != nil {
+		return err
+	}
+	b.progress[hash] = append(b.progress[hash], entry)
+	b.stats.ProgressWritten++
+	return nil
+}
+
 func orderedMoves(b *MutableBoard) []int8 {
-	moves := make([]int8, 0, 21-b.Filled())
+	moves := make([]int8, 0, CellCount-int(b.Filled()))
 	tempMask := b.Mask()
 	for tempMask != 0 {
 		i := int8(bits.TrailingZeros32(tempMask))
@@ -412,4 +586,55 @@ func appendLine(line []int8, moves ...int8) []int8 {
 	next = append(next, line...)
 	next = append(next, moves...)
 	return next
+}
+
+func transformBookEntryForBoard(entry BookEntry, board *MutableBoard) (BookEntry, bool) {
+	for s := 0; s < SymmetryCount; s++ {
+		if !cellsMatchBoardSymmetry(entry.Cells, board, s) {
+			continue
+		}
+
+		transformed := entry
+		transformed.BestMove = inverseSymmetryMove(s, entry.BestMove)
+		transformed.Moves = make([]BookMoveScore, len(entry.Moves))
+		for i, moveScore := range entry.Moves {
+			transformed.Moves[i] = BookMoveScore{
+				Move:  inverseSymmetryMove(s, moveScore.Move),
+				Score: moveScore.Score,
+			}
+		}
+		return transformed, true
+	}
+	return BookEntry{}, false
+}
+
+func entryMatchesBoardSymmetry(entry BookEntry, board *MutableBoard, symmetry int) bool {
+	return cellsMatchBoardSymmetry(entry.Cells, board, symmetry)
+}
+
+func cellsMatchBoardSymmetry(cells [CellCount]int8, board *MutableBoard, symmetry int) bool {
+	for i := int8(0); i < CellCount; i++ {
+		if cells[symMaps[symmetry][i]] != board.cells[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func transformMoveForCells(cells [CellCount]int8, move int8, board *MutableBoard) (int8, bool) {
+	for s := 0; s < SymmetryCount; s++ {
+		if cellsMatchBoardSymmetry(cells, board, s) {
+			return inverseSymmetryMove(s, move), true
+		}
+	}
+	return 0, false
+}
+
+func inverseSymmetryMove(symmetry int, move int8) int8 {
+	for i := int8(0); i < CellCount; i++ {
+		if symMaps[symmetry][i] == move {
+			return i
+		}
+	}
+	return move
 }

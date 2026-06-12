@@ -41,33 +41,74 @@ func TestTTPersistence(t *testing.T) {
 	}
 }
 
+func TestTTShardPersistence(t *testing.T) {
+	dir := t.TempDir()
+
+	ClearTT()
+
+	entries := map[int]TTEntry{
+		100:  {Hash: 12345, Score: 10, Type: Exact, Depth: 3},
+		500:  {Hash: 67890, Score: -5, Type: Alpha, Depth: 4},
+		1000: {Hash: 11111, Score: 0, Type: Beta, Depth: 5},
+	}
+	for idx, entry := range entries {
+		TT[idx] = entry
+		TTShardGeneration[ttShardForIndex(idx)].Add(1)
+	}
+
+	stats, err := SaveDirtyTTShards(dir)
+	if err != nil {
+		t.Fatalf("SaveDirtyTTShards failed: %v", err)
+	}
+	if stats.ShardsSaved == 0 {
+		t.Fatal("expected at least one saved shard")
+	}
+	if stats.EntriesSaved != len(entries) {
+		t.Fatalf("saved entries = %d, want %d", stats.EntriesSaved, len(entries))
+	}
+
+	stats, err = SaveDirtyTTShards(dir)
+	if err != nil {
+		t.Fatalf("second SaveDirtyTTShards failed: %v", err)
+	}
+	if stats.ShardsSaved != 0 {
+		t.Fatalf("second save wrote %d shards, want 0 dirty shards", stats.ShardsSaved)
+	}
+
+	ClearTT()
+	if err := LoadTTShards(dir); err != nil {
+		t.Fatalf("LoadTTShards failed: %v", err)
+	}
+
+	for idx, want := range entries {
+		if got := TT[idx]; got != want {
+			t.Fatalf("TT[%d] = %+v, want %+v", idx, got, want)
+		}
+	}
+}
+
 func TestMinimaxCorrectness(t *testing.T) {
 	ClearTT()
 	b := NewMutableBoard()
 
-	// Set up a game state with 19 pieces played (2 spots left)
-	// Remaining pieces: 10, -10
+	// Set up a game state with 2 spots left.
 	// Hole will be one of the last two.
 
-	// Fill 19 spots
-	for i := int8(0); i < 19; i++ {
+	for i := int8(0); i < CellCount-2; i++ {
 		b.Play(i)
 	}
 
-	// Remaining: 19, 20.
-	// We are Player 2's turn (nextMove is -10)
-
 	move, score := GetBestMove(b, false)
 
-	if move != 19 && move != 20 {
-		t.Errorf("Unexpected best move: %d, expected 19 or 20", move)
+	if move != CellCount-2 && move != CellCount-1 {
+		t.Errorf("Unexpected best move: %d, expected %d or %d", move, CellCount-2, CellCount-1)
 	}
 
 	// Verify that playing this move and then finishing results in 'score'
-	b.Play(move) // 20th piece. Game is now over.
+	b.Play(move)
 
 	if !b.IsGameOver() {
-		t.Error("Game should be over after 20 pieces")
+		t.Errorf("Game should be over after %d pieces", GameOverPly)
 	}
 
 	finalScore := b.Score()
@@ -80,13 +121,13 @@ func TestMinimaxFullWindowStoresExact(t *testing.T) {
 	ClearTT()
 	b := NewMutableBoard()
 
-	for i := int8(0); i < 19; i++ {
+	for i := int8(0); i < CellCount-2; i++ {
 		b.Play(i)
 	}
 
 	score := Minimax(b, -ImpossibleScore-1, ImpossibleScore+1, b.NextMove() > 0, false)
 	hash := b.CanonicalHash()
-	entry := TT[hash%TTSize]
+	entry := TT[ttIndex(hash)]
 
 	if entry.Hash != hash {
 		t.Fatalf("missing TT entry for searched board: got hash %x, want %x", entry.Hash, hash)
@@ -102,7 +143,7 @@ func TestMinimaxFullWindowStoresExact(t *testing.T) {
 func TestBuildOpeningBookNearTerminal(t *testing.T) {
 	ClearTT()
 	b := NewMutableBoard()
-	for i := int8(0); i < 19; i++ {
+	for i := int8(0); i < CellCount-2; i++ {
 		b.Play(i)
 	}
 
@@ -115,14 +156,112 @@ func TestBuildOpeningBookNearTerminal(t *testing.T) {
 	if stats.Written != 1 {
 		t.Fatalf("written entries = %d, want 1", stats.Written)
 	}
+	if stats.ProgressWritten != 2 {
+		t.Fatalf("progress entries = %d, want 2", stats.ProgressWritten)
+	}
 	if entry.Ply != b.Filled() {
 		t.Fatalf("entry ply = %d, want %d", entry.Ply, b.Filled())
 	}
 	if len(entry.Moves) != 2 {
 		t.Fatalf("entry moves = %d, want 2", len(entry.Moves))
 	}
-	if entry.BestMove != 19 && entry.BestMove != 20 {
-		t.Fatalf("best move = %d, want 19 or 20", entry.BestMove)
+	if entry.BestMove != CellCount-2 && entry.BestMove != CellCount-1 {
+		t.Fatalf("best move = %d, want %d or %d", entry.BestMove, CellCount-2, CellCount-1)
+	}
+}
+
+func TestBuildOpeningBookResumesFromProgress(t *testing.T) {
+	ClearTT()
+	b := NewMutableBoard()
+	for i := int8(0); i < CellCount-2; i++ {
+		b.Play(i)
+	}
+
+	filename := t.TempDir() + "/book.jsonl"
+	first, firstStats, err := BuildOpeningBook(b, int(b.Filled()), filename, false)
+	if err != nil {
+		t.Fatalf("initial BuildOpeningBook failed: %v", err)
+	}
+	if firstStats.ProgressWritten != 2 {
+		t.Fatalf("initial progress entries = %d, want 2", firstStats.ProgressWritten)
+	}
+
+	if err := os.Remove(filename); err != nil {
+		t.Fatalf("failed to remove book file before resume: %v", err)
+	}
+
+	resumed, resumedStats, err := BuildOpeningBook(b, int(b.Filled()), filename, false)
+	if err != nil {
+		t.Fatalf("resumed BuildOpeningBook failed: %v", err)
+	}
+	if resumedStats.Existing != 0 {
+		t.Fatalf("resumed existing entries = %d, want 0", resumedStats.Existing)
+	}
+	if resumedStats.ExistingProgress != 2 {
+		t.Fatalf("resumed existing progress = %d, want 2", resumedStats.ExistingProgress)
+	}
+	if resumedStats.Written != 1 {
+		t.Fatalf("resumed written entries = %d, want 1", resumedStats.Written)
+	}
+	if resumedStats.ProgressWritten != 0 {
+		t.Fatalf("resumed progress entries = %d, want 0", resumedStats.ProgressWritten)
+	}
+	if resumed.Score != first.Score || resumed.BestMove != first.BestMove {
+		t.Fatalf("resumed entry = score %d move %d, want score %d move %d", resumed.Score, resumed.BestMove, first.Score, first.BestMove)
+	}
+}
+
+func TestOpeningBookLookupTransformsSymmetricMove(t *testing.T) {
+	entryBoard := NewMutableBoard()
+	entryBoard.Play(0)
+
+	currentBoard := NewMutableBoard()
+	currentBoard.Play(int8(CellCount - BoardRows))
+
+	if entryBoard.CanonicalHash() != currentBoard.CanonicalHash() {
+		t.Fatal("test setup expected symmetric boards with matching canonical hashes")
+	}
+
+	entry := BookEntry{
+		Version:    OpeningBookVersion,
+		Hash:       "test",
+		Ply:        entryBoard.Filled(),
+		NextMove:   entryBoard.NextMove(),
+		Score:      0,
+		BestMove:   1,
+		Moves:      []BookMoveScore{{Move: 1, Score: 0}},
+		Cells:      entryBoard.cells,
+		UseWinLoss: false,
+	}
+	book := &OpeningBook{
+		entries: map[uint64]BookEntry{
+			entryBoard.CanonicalHash(): entry,
+		},
+	}
+
+	got, ok := book.Lookup(currentBoard)
+	if !ok {
+		t.Fatal("book lookup missed symmetric board")
+	}
+
+	expected := int8(-1)
+	for s := 0; s < SymmetryCount; s++ {
+		if entryMatchesBoardSymmetry(entry, currentBoard, s) {
+			expected = inverseSymmetryMove(s, entry.BestMove)
+			break
+		}
+	}
+	if expected < 0 {
+		t.Fatal("test setup could not find matching symmetry")
+	}
+	if got.BestMove != expected {
+		t.Fatalf("transformed best move = %d, want %d", got.BestMove, expected)
+	}
+	if currentBoard.cells[got.BestMove] != 0 {
+		t.Fatalf("transformed best move %d is not legal on current board", got.BestMove)
+	}
+	if len(got.Moves) != 1 || got.Moves[0].Move != expected {
+		t.Fatalf("transformed moves = %+v, want move %d", got.Moves, expected)
 	}
 }
 
@@ -139,11 +278,11 @@ func TestTTLockingStress(t *testing.T) {
 				l := getLock(h)
 				if i%2 == 0 {
 					l.Lock()
-					TT[h%TTSize].Hash = h
+					TT[ttIndex(h)].Hash = h
 					l.Unlock()
 				} else {
 					l.RLock()
-					_ = TT[h%TTSize].Hash
+					_ = TT[ttIndex(h)].Hash
 					l.RUnlock()
 				}
 			}

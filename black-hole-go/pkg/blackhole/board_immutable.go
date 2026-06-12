@@ -54,7 +54,7 @@ func (b Board) Play(row int, col int) (Board, error) {
 		return b, FilledCellError{}
 	}
 
-	if b.filled >= 20 {
+	if b.filled >= GameOverPly {
 		return b, GameOverError{}
 	}
 
@@ -84,7 +84,7 @@ func (b Board) At(row int, col int) (int, error) {
 }
 
 func (b Board) IsGameOver() bool {
-	return b.filled >= 20
+	return b.filled >= GameOverPly
 }
 
 func (b Board) Score() (int, error) {
@@ -147,7 +147,7 @@ func around(row int, col int) iter.Seq[Cell] {
 				return
 			}
 		}
-		if row+1 < 6 {
+		if row+1 < BoardRows {
 			if !yield(Cell{row: row + 1, col: col}) {
 				return
 			}
@@ -159,7 +159,7 @@ func around(row int, col int) iter.Seq[Cell] {
 }
 
 func NewBoard() Board {
-	cells := make([][]int, 6)
+	cells := make([][]int, BoardRows)
 	for i := range cells {
 		cells[i] = make([]int, i+1)
 	}

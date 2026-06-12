@@ -11,6 +11,8 @@
 /*.log
 /tt*.bin
 /tt*.bin.tmp
+/tt*_shards/
 /book_*.jsonl
+/book_*.jsonl.progress.jsonl
 /test_tt.bin
 /test_tt.bin.tmp

@@ -10,10 +10,10 @@ func RenderBoard(b interface {
 	At(row, col int) (int, error)
 }) string {
 	var sb strings.Builder
-	width := 6 * 9
+	width := BoardRows * 9
 	asc := 65
-	
-	for i := 0; i < 7; i++ {
+
+	for i := 0; i <= BoardRows; i++ {
 		if i == 0 {
 			sb.WriteString(strings.Repeat(" ", (width-5)/2))
 			sb.WriteString("┌───┐\n")
@@ -39,18 +39,18 @@ func RenderBoard(b interface {
 			sb.WriteString(fmt.Sprintf("│%s", text))
 		}
 		sb.WriteString("│\n")
-		
-		if i < 6 {
+
+		if i < BoardRows {
 			sb.WriteString(strings.Repeat(" ", (width-((i+1)*4+1))/2))
 		} else {
 			sb.WriteString(strings.Repeat(" ", (width-(i*4+1))/2))
 		}
-		
-		for j := 0; j < i+1 && i < 6; j++ {
+
+		for j := 0; j < i+1 && i < BoardRows; j++ {
 			sb.WriteString("┌─┴─")
 		}
-		if i == 6 {
-			for j := 0; j < 6; j++ {
+		if i == BoardRows {
+			for j := 0; j < BoardRows; j++ {
 				if j == 0 {
 					sb.WriteString("└───")
 				} else {
@@ -59,7 +59,7 @@ func RenderBoard(b interface {
 			}
 		}
 
-		if i < 6 {
+		if i < BoardRows {
 			sb.WriteString("┐\n")
 		} else {
 			sb.WriteString("┘\n")
