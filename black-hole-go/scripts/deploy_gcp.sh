@@ -23,6 +23,9 @@ STATUS_FILE="${STATUS_FILE:-status_v3.json}"
 STATUS_INTERVAL="${STATUS_INTERVAL:-30s}"
 REMOTE_LOG="${REMOTE_LOG:-solve_v3.log}"
 TERMINATED_INSTANCE_ACTION="${TERMINATED_INSTANCE_ACTION:-recreate}"
+RUNNING_JOB_ACTION="${RUNNING_JOB_ACTION:-prompt}" # prompt, restart, or keep
+SAFE_STOP_POLL_INTERVAL="${SAFE_STOP_POLL_INTERVAL:-15}"
+SAFE_STOP_TIMEOUT="${SAFE_STOP_TIMEOUT:-3600}"
 
 echo "--- 1. Ensuring GCS Bucket Exists ($BUCKET_NAME) ---"
 if gsutil ls -b "gs://$BUCKET_NAME" >/dev/null 2>&1; then
@@ -107,6 +110,65 @@ for attempt in $(seq 1 60); do
     echo "SSH not ready yet ($attempt/60); retrying..."
     sleep 5
 done
+
+RUNNING_PIDS="$(gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "pgrep -x solve_linux || true" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+if [ -n "$RUNNING_PIDS" ]; then
+    echo "A solver job is already running on $INSTANCE_NAME: $RUNNING_PIDS"
+    case "$RUNNING_JOB_ACTION" in
+        prompt)
+            if [ -t 0 ]; then
+                read -r -p "Stop it safely, wait for its interrupt checkpoint to finish, then deploy/restart? [y/N] " answer
+                case "$answer" in
+                    y|Y|yes|YES)
+                        RUNNING_JOB_ACTION="restart"
+                        ;;
+                    *)
+                        RUNNING_JOB_ACTION="keep"
+                        ;;
+                esac
+            else
+                echo "RUNNING_JOB_ACTION=prompt but stdin is not interactive. Leaving the running job untouched."
+                exit 0
+            fi
+            ;;
+        restart|keep)
+            ;;
+        *)
+            echo "Unsupported RUNNING_JOB_ACTION=$RUNNING_JOB_ACTION; use prompt, restart, or keep."
+            exit 1
+            ;;
+    esac
+
+    if [ "$RUNNING_JOB_ACTION" = "keep" ]; then
+        echo "Leaving the running solver untouched. No files were uploaded or restored."
+        exit 0
+    fi
+
+    echo "Sending SIGTERM to solve_linux so it can checkpoint before exiting..."
+    gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "pkill -TERM -x solve_linux || true"
+    echo "Waiting for solve_linux to exit after checkpointing..."
+    elapsed=0
+    while true; do
+        RUNNING_PIDS="$(gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "pgrep -x solve_linux || true" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+        if [ -z "$RUNNING_PIDS" ]; then
+            echo "Previous solver exited; interrupt checkpoint is complete."
+            break
+        fi
+
+        if [ "$SAFE_STOP_TIMEOUT" -gt 0 ] && [ "$elapsed" -ge "$SAFE_STOP_TIMEOUT" ]; then
+            echo "Timed out after ${SAFE_STOP_TIMEOUT}s waiting for solve_linux to stop. It may still be checkpointing."
+            echo "Check with: gcloud compute ssh $INSTANCE_NAME --project=$PROJECT_ID --zone=$ZONE --command 'tail -f $REMOTE_LOG'"
+            exit 1
+        fi
+
+        echo "Still checkpointing/running after ${elapsed}s (pids: $RUNNING_PIDS); waiting..."
+        sleep "$SAFE_STOP_POLL_INTERVAL"
+        elapsed=$((elapsed + SAFE_STOP_POLL_INTERVAL))
+    done
+
+    echo "Uploading local book/progress/status from the stopped VM before restoring from GCS..."
+    gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "if [ -f ~/$BOOK_FILE ]; then gsutil cp ~/$BOOK_FILE gs://$BUCKET_NAME/$BOOK_FILE; fi; if [ -f ~/$BOOK_FILE.progress.jsonl ]; then gsutil cp ~/$BOOK_FILE.progress.jsonl gs://$BUCKET_NAME/$BOOK_FILE.progress.jsonl; fi; if [ -f ~/$STATUS_FILE ]; then gsutil cp ~/$STATUS_FILE gs://$BUCKET_NAME/$STATUS_FILE; fi"
+fi
 
 echo "--- 4. Initializing Files and Resuming from GCS ---"
 # Upload the binary

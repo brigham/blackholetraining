@@ -55,6 +55,10 @@ func main() {
 		status.SetPhase("interrupted_checkpointing")
 		result := checkpointTT("Interrupt", *ttFile, *ttShardsDir, gcsBucket, status)
 		status.RecordCheckpoint(result)
+		if gcsBucket != "" && *bookDepth >= 0 {
+			status.RecordSync(syncToGCS(gcsBucket, *bookFile))
+			status.RecordSync(syncToGCS(gcsBucket, *bookFile+".progress.jsonl"))
+		}
 		writeStatus(status, gcsBucket)
 		os.Exit(0)
 	}()
