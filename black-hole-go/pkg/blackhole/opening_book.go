@@ -4,10 +4,8 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"math/bits"
 	"os"
 	"runtime"
-	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -195,6 +193,7 @@ func BuildOpeningBookWithOptions(b *MutableBoard, maxPly int, filename string, u
 	}
 
 	score, err := builder.solveBookPositionWithFrontier(b, nil)
+	b.flushNodes()
 	if err != nil {
 		f.Close()
 		progressFile.Close()
@@ -421,6 +420,7 @@ func (b *openingBookBuilder) solveFrontierParallel(board *MutableBoard, line []i
 				if _, err := b.solveBookPosition(job.board, job.line); err != nil {
 					errCh <- err
 				}
+				job.board.flushNodes()
 			}
 		}()
 	}
@@ -493,6 +493,7 @@ func (b *openingBookBuilder) ensureChildrenParallel(board *MutableBoard, line []
 		go func() {
 			defer wg.Done()
 			workerBoard := board.Clone()
+			defer workerBoard.flushNodes()
 			for move := range jobs {
 				workerBoard.Play(move)
 				if int(workerBoard.Filled()) <= b.maxPly {
@@ -642,16 +643,13 @@ func (b *openingBookBuilder) notifyChildFinished(hash uint64, ply int8, line []i
 }
 
 func orderedMoves(b *MutableBoard) []int8 {
+	mask := b.Mask()
 	moves := make([]int8, 0, CellCount-int(b.Filled()))
-	tempMask := b.Mask()
-	for tempMask != 0 {
-		i := int8(bits.TrailingZeros32(tempMask))
-		moves = append(moves, i)
-		tempMask &= ^(1 << i)
+	for _, i := range staticMoveOrder {
+		if mask&(uint32(1)<<uint(i)) != 0 {
+			moves = append(moves, i)
+		}
 	}
-	sort.Slice(moves, func(i, j int) bool {
-		return neighborCounts[moves[i]] > neighborCounts[moves[j]]
-	})
 	return moves
 }
 

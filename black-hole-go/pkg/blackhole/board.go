@@ -3,6 +3,7 @@ package blackhole
 import (
 	"fmt"
 	"math/bits"
+	"sort"
 )
 
 type MutableBoard struct {
@@ -14,10 +15,24 @@ type MutableBoard struct {
 	score     int16
 	mask      uint32
 	hashes    [SymmetryCount]uint64
+
+	// Node counters are accumulated locally (a board is owned by a single
+	// goroutine during a search) and flushed to the global atomic counters in
+	// bulk. This avoids per-node atomic increments on shared cache lines, which
+	// otherwise dominate runtime under parallel search (all workers hammer the
+	// same NodesAtDepth slots). See flushNodes / nodeFlushInterval in minmax.go.
+	localNodes        uint64
+	localNodesAtDepth [CellCount + 1]uint64
 }
 
 var neighbors [CellCount][MaxNeighbors]int8
 var neighborCounts [CellCount]int8
+
+// staticMoveOrder lists every cell index ordered by descending neighbor count.
+// Move ordering in the search depends only on neighborCounts, which never
+// changes, so we compute this ordering once and reuse it on every node instead
+// of allocating and sorting a slice per call.
+var staticMoveOrder [CellCount]int8
 
 func init() {
 	rowColToIndex := func(row, col int) int8 {
@@ -57,6 +72,21 @@ func init() {
 			neighborCounts[idx] = int8(count)
 		}
 	}
+
+	for i := range staticMoveOrder {
+		staticMoveOrder[i] = int8(i)
+	}
+	// Order by descending neighbor count, breaking ties by ascending cell index.
+	// The ascending-index tie order matters: it preserves the board's spatial
+	// locality and measurably improves alpha-beta pruning over an arbitrary tie
+	// order. Use a total comparator so the result is independent of sort stability.
+	sort.Slice(staticMoveOrder[:], func(a, b int) bool {
+		ca, cb := neighborCounts[staticMoveOrder[a]], neighborCounts[staticMoveOrder[b]]
+		if ca != cb {
+			return ca > cb
+		}
+		return staticMoveOrder[a] < staticMoveOrder[b]
+	})
 }
 
 func NewMutableBoard() *MutableBoard {

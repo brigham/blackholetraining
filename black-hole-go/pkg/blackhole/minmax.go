@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/bits"
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -35,6 +33,12 @@ type TTEntry struct {
 	Score int8
 	Type  NodeType
 	Depth int8
+	// BestMove is the move that produced this entry's score, used purely as a
+	// search-ordering hint. It is intentionally not serialized (see
+	// writeTTEntry/readTTEntry): on load it is left as the zero value, which the
+	// search treats as "no hint" because cell 0's bit may or may not be set.
+	// Keeping it out of the on-disk format preserves checkpoint compatibility.
+	BestMove int8
 }
 
 const LockCount = 1024 // Power of 2
@@ -109,9 +113,35 @@ func ttShardMetaForCurrentBuild() ttShardMeta {
 	}
 }
 
+// nodeFlushInterval controls how often a board's locally accumulated node
+// counts are flushed to the global atomic counters. Larger values reduce atomic
+// traffic (and cache-line contention between workers) at the cost of the live
+// progress report lagging by at most this many nodes per worker.
+const nodeFlushInterval = 4096
+
+// flushNodes adds this board's locally accumulated node counts to the global
+// counters and resets the locals. Safe to call from the goroutine that owns the
+// board; the global adds are atomic.
+func (b *MutableBoard) flushNodes() {
+	if b.localNodes == 0 {
+		return
+	}
+	atomic.AddUint64(&Nodes, b.localNodes)
+	b.localNodes = 0
+	for i := range b.localNodesAtDepth {
+		if b.localNodesAtDepth[i] != 0 {
+			atomic.AddUint64(&NodesAtDepth[i], b.localNodesAtDepth[i])
+			b.localNodesAtDepth[i] = 0
+		}
+	}
+}
+
 func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool) int {
-	atomic.AddUint64(&Nodes, 1)
-	atomic.AddUint64(&NodesAtDepth[b.Filled()], 1)
+	b.localNodes++
+	b.localNodesAtDepth[b.filled]++
+	if b.localNodes >= nodeFlushInterval {
+		b.flushNodes()
+	}
 
 	if b.IsGameOver() {
 		score := b.Score()
@@ -131,10 +161,18 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 	idx := ttIndex(hash)
 
 	// Thread-safe TT Read
+	ttMove := int8(-1)
 	lock := getLock(hash)
 	lock.RLock()
 	entry := TT[idx]
 	if entry.Hash == hash {
+		// Only trust the stored move from fail-high (Beta) entries, where it
+		// genuinely caused a cutoff. Exact entries return early below, and a
+		// fail-low (Alpha) entry's "best" move is just the least-bad of moves
+		// that all failed low, so using it as a hint hurts ordering.
+		if entry.Type == Beta {
+			ttMove = entry.BestMove
+		}
 		if entry.Type == Exact {
 			lock.RUnlock()
 			return int(entry.Score)
@@ -151,55 +189,78 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 	lock.RUnlock()
 
 	resScore := 0
+	bestMove := int8(-1)
 	origAlpha := alpha
 	origBeta := beta
 	mask := b.Mask()
 
-	moves := make([]int8, 0, CellCount-int(b.Filled()))
-	tempMask := mask
-	for tempMask != 0 {
-		i := int8(bits.TrailingZeros32(tempMask))
-		moves = append(moves, i)
-		tempMask &= ^(1 << i)
-	}
-
-	sort.Slice(moves, func(i, j int) bool {
-		return neighborCounts[moves[i]] > neighborCounts[moves[j]]
-	})
-
+	// Try the TT's best move before the static order: a verified cutoff here
+	// avoids ever building or walking the rest of the move list.
 	if maximizing {
 		bestScore := -ImpossibleScore - 1
-		for _, i := range moves {
-			b.Play(i)
+		if ttMove >= 0 && mask&(uint32(1)<<uint(ttMove)) != 0 {
+			b.Play(ttMove)
 			score := Minimax(b, alpha, beta, false, useWinLoss)
 			b.Undo()
-
-			if score > bestScore {
-				bestScore = score
-			}
+			bestScore = score
+			bestMove = ttMove
 			if bestScore > alpha {
 				alpha = bestScore
 			}
-			if beta <= alpha {
-				break
+		}
+		if beta > alpha {
+			for _, i := range staticMoveOrder {
+				if i == ttMove || mask&(uint32(1)<<uint(i)) == 0 {
+					continue
+				}
+				b.Play(i)
+				score := Minimax(b, alpha, beta, false, useWinLoss)
+				b.Undo()
+
+				if score > bestScore {
+					bestScore = score
+					bestMove = i
+				}
+				if bestScore > alpha {
+					alpha = bestScore
+				}
+				if beta <= alpha {
+					break
+				}
 			}
 		}
 		resScore = bestScore
 	} else {
 		bestScore := ImpossibleScore + 1
-		for _, i := range moves {
-			b.Play(i)
+		if ttMove >= 0 && mask&(uint32(1)<<uint(ttMove)) != 0 {
+			b.Play(ttMove)
 			score := Minimax(b, alpha, beta, true, useWinLoss)
 			b.Undo()
-
-			if score < bestScore {
-				bestScore = score
-			}
+			bestScore = score
+			bestMove = ttMove
 			if bestScore < beta {
 				beta = bestScore
 			}
-			if beta <= alpha {
-				break
+		}
+		if beta > alpha {
+			for _, i := range staticMoveOrder {
+				if i == ttMove || mask&(uint32(1)<<uint(i)) == 0 {
+					continue
+				}
+				b.Play(i)
+				score := Minimax(b, alpha, beta, true, useWinLoss)
+				b.Undo()
+
+				if score < bestScore {
+					bestScore = score
+					bestMove = i
+				}
+				if bestScore < beta {
+					beta = bestScore
+				}
+				if beta <= alpha {
+					break
+				}
 			}
 		}
 		resScore = bestScore
@@ -212,9 +273,10 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 	// We want to keep entries with lower b.Filled().
 	if existing.Hash == 0 || b.Filled() <= existing.Depth {
 		TT[idx] = TTEntry{
-			Hash:  hash,
-			Score: int8(resScore),
-			Depth: b.Filled(),
+			Hash:     hash,
+			Score:    int8(resScore),
+			Depth:    b.Filled(),
+			BestMove: bestMove,
 			Type: func() NodeType {
 				if resScore <= origAlpha {
 					return Alpha
@@ -232,26 +294,20 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 }
 
 func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
+	defer b.flushNodes()
+
 	alpha := -ImpossibleScore - 1
 	beta := ImpossibleScore + 1
 	maximizing := b.NextMove() > 0
-
 	mask := b.Mask()
-	moves := make([]int8, 0, CellCount-int(b.Filled()))
-	tempMask := mask
-	for tempMask != 0 {
-		i := int8(bits.TrailingZeros32(tempMask))
-		moves = append(moves, i)
-		tempMask &= ^(1 << i)
-	}
-	sort.Slice(moves, func(i, j int) bool {
-		return neighborCounts[moves[i]] > neighborCounts[moves[j]]
-	})
 
 	bestMove := int8(-1)
 	if maximizing {
 		bestScore := -ImpossibleScore - 1
-		for _, i := range moves {
+		for _, i := range staticMoveOrder {
+			if mask&(uint32(1)<<uint(i)) == 0 {
+				continue
+			}
 			b.Play(i)
 			score := Minimax(b, alpha, beta, false, useWinLoss)
 			b.Undo()
@@ -267,7 +323,10 @@ func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
 		return bestMove, bestScore
 	} else {
 		bestScore := ImpossibleScore + 1
-		for _, i := range moves {
+		for _, i := range staticMoveOrder {
+			if mask&(uint32(1)<<uint(i)) == 0 {
+				continue
+			}
 			b.Play(i)
 			score := Minimax(b, alpha, beta, true, useWinLoss)
 			b.Undo()
@@ -331,6 +390,7 @@ func ParallelSolve(b *MutableBoard, useWinLoss bool) (int8, int) {
 		go func() {
 			defer wg.Done()
 			workerBoard := b.Clone()
+			defer workerBoard.flushNodes()
 			for j := range jobsChan {
 				workerBoard.Play(j.m1)
 				workerBoard.Play(j.m2)
@@ -738,6 +798,8 @@ func readTTEntry(r io.Reader) (int, TTEntry, error) {
 	if err := binary.Read(r, binary.LittleEndian, &entry.Depth); err != nil {
 		return int(i), TTEntry{}, fmt.Errorf("failed to read depth for index %d: %w", i, err)
 	}
+	// BestMove is not persisted; mark loaded entries as having no ordering hint.
+	entry.BestMove = -1
 	return int(i), entry, nil
 }
 

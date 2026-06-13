@@ -46,10 +46,11 @@ func TestTTShardPersistence(t *testing.T) {
 
 	ClearTT()
 
+	// BestMove is intentionally not persisted; loaded entries round-trip to -1.
 	entries := map[int]TTEntry{
-		100:  {Hash: 12345, Score: 10, Type: Exact, Depth: 3},
-		500:  {Hash: 67890, Score: -5, Type: Alpha, Depth: 4},
-		1000: {Hash: 11111, Score: 0, Type: Beta, Depth: 5},
+		100:  {Hash: 12345, Score: 10, Type: Exact, Depth: 3, BestMove: -1},
+		500:  {Hash: 67890, Score: -5, Type: Alpha, Depth: 4, BestMove: -1},
+		1000: {Hash: 11111, Score: 0, Type: Beta, Depth: 5, BestMove: -1},
 	}
 	for idx, entry := range entries {
 		TT[idx] = entry
