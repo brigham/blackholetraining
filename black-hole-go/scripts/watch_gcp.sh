@@ -11,6 +11,44 @@ INTERVAL="${WATCH_INTERVAL:-30}"
 WATCH_LOGS="${WATCH_LOGS:-0}"
 WATCH_FORMAT="${WATCH_FORMAT:-human}"
 
+# frontier_total d = number of distinct canonical positions at ply d for the
+# 6-row board. A book of depth d is solved by exhaustively solving these ply-d
+# frontier positions (the expensive entries); the shallower plies are written
+# cheaply at the end. This is the denominator for the book-completion ETA.
+# Regenerate by counting distinct CanonicalHash() values per ply if the board
+# geometry changes. (Uses a case rather than an associative array so it runs on
+# the bash 3.2 that ships with macOS.)
+frontier_total() {
+    case "$1" in
+        0) echo 1 ;;
+        1) echo 5 ;;
+        2) echo 73 ;;
+        3) echo 1333 ;;
+        4) echo 23940 ;;
+        5) echo 406920 ;;
+        6) echo 6505800 ;;
+        *) echo "" ;;
+    esac
+}
+
+# Previous (written_entries, elapsed_sec) sample, for a recent-window rate.
+PREV_WRITTEN=""
+PREV_ELAPSED=""
+
+# fmt_eta SECONDS -> "Nd Hh Mm" / "Hh Mm" / "Nm"; "n/a" for empty or <= 0.
+fmt_eta() {
+    awk -v s="${1:-}" 'BEGIN{
+        if (s == "" || s+0 <= 0) { print "n/a"; exit }
+        s = int(s + 0.5);
+        d = int(s/86400); s -= d*86400;
+        h = int(s/3600);  s -= h*3600;
+        m = int(s/60);
+        if (d > 0)      printf "%dd %dh %dm", d, h, m;
+        else if (h > 0) printf "%dh %dm", h, m;
+        else            printf "%dm", m;
+    }'
+}
+
 TMP_STATUS="$(mktemp "${TMPDIR:-/tmp}/black-hole-status.XXXXXX")"
 TAIL_PID=""
 cleanup() {
@@ -35,8 +73,46 @@ while true; do
             if [ "$WATCH_FORMAT" = "json" ]; then
                 jq '.' "$TMP_STATUS"
             else
+                # --- Book-completion ETA (frontier-based) ---
+                DEPTH="$(jq -r '.book.depth // empty' "$TMP_STATUS")"
+                EXISTING="$(jq -r '.book.existing_entries // 0' "$TMP_STATUS")"
+                WRITTEN="$(jq -r '.book.written_entries // 0' "$TMP_STATUS")"
+                ELAPSED="$(jq -r '.elapsed_sec // 0' "$TMP_STATUS")"
+                TOTAL="$(frontier_total "${DEPTH:-none}")"
+                if [ -z "$TOTAL" ]; then
+                    PROGRESS_TEXT="n/a (book depth '${DEPTH:-?}' not tabulated)"
+                    ETA_TEXT="n/a"
+                else
+                    read -r DONE TOT PCT AVG_ETA REC_ETA <<<"$(awk \
+                        -v total="$TOTAL" -v existing="$EXISTING" -v written="$WRITTEN" \
+                        -v elapsed="$ELAPSED" -v pw="${PREV_WRITTEN:-}" -v pe="${PREV_ELAPSED:-}" 'BEGIN{
+                        done = existing + written;
+                        remaining = total - done; if (remaining < 0) remaining = 0;
+                        pct = (total > 0) ? done / total * 100 : 0;
+                        avg = -1;
+                        if (written > 0 && elapsed > 0 && remaining > 0) avg = remaining / (written / elapsed);
+                        rec = -1;
+                        if (pw != "" && pe != "" && (written - pw) > 0 && (elapsed - pe) > 0 && remaining > 0)
+                            rec = remaining / ((written - pw) / (elapsed - pe));
+                        printf "%d %d %.1f %.0f %.0f", done, total, pct, avg, rec;
+                    }')"
+                    : "${DONE:=0}" "${TOT:=1}"
+                    if [ "$DONE" -ge "$TOT" ]; then
+                        PROGRESS_TEXT="$DONE/$TOT frontier (ply ${DEPTH}) — complete"
+                        ETA_TEXT="complete"
+                    else
+                        PROGRESS_TEXT="$DONE/$TOT frontier (ply ${DEPTH}) = ${PCT}%"
+                        ETA_TEXT="$(fmt_eta "$AVG_ETA") avg this run  |  $(fmt_eta "$REC_ETA") recent"
+                    fi
+                fi
+                PREV_WRITTEN="$WRITTEN"
+                PREV_ELAPSED="$ELAPSED"
+
                 clear
-                jq -r '
+                jq -r \
+                  --arg progress "$PROGRESS_TEXT" \
+                  --arg eta "$ETA_TEXT" \
+                  '
                   def gb(bytes): (((bytes / 1073741824) * 10 | round / 10 | tostring) + " GiB");
                   def secs(s):
                     if s == null then "n/a"
@@ -70,6 +146,8 @@ while true; do
                   "",
                   "Book",
                   "  Depth: \(.book.depth // "n/a")    Entries: existing \(.book.existing_entries // 0), written \(.book.written_entries // 0)",
+                  "  Frontier: \($progress)",
+                  "  ETA: \($eta)",
                   "  Progress: existing \(.book.existing_progress // 0), written \(.book.written_progress // 0), reused \(compact_map(.book.progress_reused_by_ply))",
                   "  Progress by ply: \(compact_map(.book.progress_written_by_ply))",
                   "  Children done by ply: \(compact_map(.book.children_finished_by_ply))",
