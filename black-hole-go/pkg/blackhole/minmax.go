@@ -295,26 +295,26 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 		resScore = bestScore
 	}
 
-	// Lockless TT write with depth-preferred replacement. b.Filled() is the depth
-	// (0 at the root, near GameOverPly at the leaves); we keep entries with lower
-	// Filled. The read-decide-write is not atomic, but a lost race only costs
-	// cache efficiency, never correctness — every read validates the hash.
-	if existing, ok := ttLoad(idx); !ok || b.Filled() <= existing.Depth {
-		entryType := Exact
-		if resScore <= origAlpha {
-			entryType = Alpha
-		} else if resScore >= origBeta {
-			entryType = Beta
-		}
-		ttStore(idx, TTEntry{
-			Hash:     hash,
-			Score:    int8(resScore),
-			Depth:    b.Filled(),
-			BestMove: bestMove,
-			Type:     entryType,
-		})
-		TTShardGeneration[ttShardForIndex(idx)].Add(1)
+	// Lockless TT write with always-replace. With a table this small relative to
+	// the game tree, eviction is constant and recency dominates: always-replace
+	// roughly halves node count versus depth-preferred replacement, which let a
+	// few sticky near-root entries starve the many near-leaf nodes that actually
+	// get re-probed. Replacement policy never affects correctness, only which
+	// results are cached.
+	entryType := Exact
+	if resScore <= origAlpha {
+		entryType = Alpha
+	} else if resScore >= origBeta {
+		entryType = Beta
 	}
+	ttStore(idx, TTEntry{
+		Hash:     hash,
+		Score:    int8(resScore),
+		Depth:    b.Filled(),
+		BestMove: bestMove,
+		Type:     entryType,
+	})
+	TTShardGeneration[ttShardForIndex(idx)].Add(1)
 
 	return resScore
 }
