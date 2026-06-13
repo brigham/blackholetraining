@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,6 +33,10 @@ type TTEntry struct {
 	Hash  uint64
 	Score int8
 	Type  NodeType
+	// Depth (b.Filled()) is retained only in the on-disk format for backward
+	// compatibility; it is no longer kept in memory or used by the search since
+	// replacement became always-replace, so it round-trips through the packed
+	// table as 0.
 	Depth int8
 	// BestMove is the move that produced this entry's score, used purely as a
 	// search-ordering hint. It is intentionally not serialized (see
@@ -43,19 +48,33 @@ type TTEntry struct {
 
 const TTShardCount = 256
 
-// ttSlot stores a TT entry losslessly across two atomically-accessed words using
-// the lockless XOR-validation scheme (Hyatt): key = hash ^ data. Readers load
-// both words and recompute hash = key ^ data; a torn read (one word from a
-// concurrent writer) yields a hash that won't match the probe and is discarded
-// as a miss. This removes all per-node lock traffic, which profiling showed was
-// the dominant cost of the parallel search.
-type ttSlot struct {
-	key  uint64
-	data uint64
-}
+// Each TT entry is packed into a single 64-bit slot (0 = empty), halving memory
+// versus a two-word struct. Every access is one naturally-aligned atomic
+// load/store, which cannot tear, so the table stays lockless with no need for
+// the XOR-validation dance a two-word entry would require.
+//
+// Layout:
+//
+//	bits  0..7   Score (int8)
+//	bits  8..9   Type
+//	bits 10..14  BestMove+1 (0 encodes "no hint", i.e. -1)
+//	bits 15..63  tag = hash >> ttIndexBits
+//
+// The slot index supplies the low ttIndexBits of the hash and the tag supplies
+// the rest, so the full 64-bit hash is reconstructed exactly whenever the tag is
+// not truncated (ttIndexBits >= 15, i.e. TT_BITS >= 15 — every real config).
+// Verification therefore stays exact and the on-disk format is unchanged: save
+// rebuilds each entry's hash from its slot, so existing checkpoints remain
+// compatible and a run can simply continue with half the TT memory.
+const (
+	ttTypeShift = 8
+	ttMoveShift = 10
+	ttTagShift  = 15
+)
 
 var TTSize = configuredTTSize()
-var TT = make([]ttSlot, TTSize)
+var ttIndexBits = bits.TrailingZeros64(uint64(TTSize))
+var TT = make([]uint64, TTSize)
 var TTShardGeneration [TTShardCount]atomic.Uint64
 var TTShardSavedGeneration [TTShardCount]atomic.Uint64
 
@@ -90,35 +109,28 @@ func configuredTTSize() int {
 	return 1 << bits
 }
 
-func packTTData(score int8, typ NodeType, depth, bestMove int8) uint64 {
-	return uint64(uint8(score)) |
-		uint64(uint8(typ))<<8 |
-		uint64(uint8(depth))<<16 |
-		uint64(uint8(bestMove))<<24
-}
-
 // ttLoad atomically reads slot idx and reconstructs its entry. ok is false for
-// an empty slot (hash 0) or a torn read from a concurrent writer.
+// an empty slot. The hash is rebuilt from the stored tag plus the slot index;
+// Depth is not retained in memory (the search no longer uses it) and is left 0.
 func ttLoad(idx int) (TTEntry, bool) {
-	key := atomic.LoadUint64(&TT[idx].key)
-	data := atomic.LoadUint64(&TT[idx].data)
-	hash := key ^ data
-	if hash == 0 {
+	w := atomic.LoadUint64(&TT[idx])
+	if w == 0 {
 		return TTEntry{}, false
 	}
 	return TTEntry{
-		Hash:     hash,
-		Score:    int8(uint8(data)),
-		Type:     NodeType(int8(uint8(data >> 8))),
-		Depth:    int8(uint8(data >> 16)),
-		BestMove: int8(uint8(data >> 24)),
+		Hash:     ((w >> ttTagShift) << ttIndexBits) | uint64(idx),
+		Score:    int8(uint8(w)),
+		Type:     NodeType(uint8(w>>ttTypeShift) & 0x3),
+		BestMove: int8(uint8(w>>ttMoveShift)&0x1f) - 1,
 	}, true
 }
 
 func ttStore(idx int, e TTEntry) {
-	data := packTTData(e.Score, e.Type, e.Depth, e.BestMove)
-	atomic.StoreUint64(&TT[idx].key, e.Hash^data)
-	atomic.StoreUint64(&TT[idx].data, data)
+	w := uint64(uint8(e.Score)) |
+		uint64(uint8(e.Type)&0x3)<<ttTypeShift |
+		uint64(uint8(e.BestMove+1)&0x1f)<<ttMoveShift |
+		((e.Hash >> ttIndexBits) << ttTagShift)
+	atomic.StoreUint64(&TT[idx], w)
 }
 
 func ttIndex(hash uint64) int {
@@ -494,7 +506,7 @@ func ParallelSolve(b *MutableBoard, useWinLoss bool) (int8, int) {
 
 func ClearTT() {
 	for i := range TT {
-		TT[i] = ttSlot{}
+		TT[i] = 0
 	}
 	for i := range TTShardGeneration {
 		TTShardGeneration[i].Store(0)

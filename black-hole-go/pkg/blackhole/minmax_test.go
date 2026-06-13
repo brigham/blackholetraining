@@ -12,17 +12,23 @@ func TestTTPersistence(t *testing.T) {
 
 	ClearTT()
 
-	// Add some dummy entries
-	ttStore(100, TTEntry{Hash: 12345, Score: 10, Type: Exact})
-	ttStore(500, TTEntry{Hash: 67890, Score: -5, Type: Alpha})
-	ttStore(1000, TTEntry{Hash: 11111, Score: 0, Type: Beta})
+	// Add some dummy entries at their natural slots (the packed slot reconstructs
+	// the hash from the slot index, so entries must live at ttIndex(hash)).
+	dummies := []TTEntry{
+		{Hash: 12345, Score: 10, Type: Exact},
+		{Hash: 67890, Score: -5, Type: Alpha},
+		{Hash: 11111, Score: 0, Type: Beta},
+	}
+	for _, e := range dummies {
+		ttStore(ttIndex(e.Hash), e)
+	}
 
 	if err := SaveTT(filename); err != nil {
 		t.Fatalf("Failed to save TT: %v", err)
 	}
 
 	ClearTT()
-	if _, ok := ttLoad(100); ok {
+	if _, ok := ttLoad(ttIndex(dummies[0].Hash)); ok {
 		t.Fatal("TT not cleared correctly")
 	}
 
@@ -30,14 +36,11 @@ func TestTTPersistence(t *testing.T) {
 		t.Fatalf("Failed to load TT: %v", err)
 	}
 
-	if e, _ := ttLoad(100); e.Hash != 12345 || e.Score != 10 || e.Type != Exact {
-		t.Errorf("TT[100] mismatch: %+v", e)
-	}
-	if e, _ := ttLoad(500); e.Hash != 67890 || e.Score != -5 || e.Type != Alpha {
-		t.Errorf("TT[500] mismatch: %+v", e)
-	}
-	if e, _ := ttLoad(1000); e.Hash != 11111 || e.Score != 0 || e.Type != Beta {
-		t.Errorf("TT[1000] mismatch: %+v", e)
+	for _, want := range dummies {
+		got, ok := ttLoad(ttIndex(want.Hash))
+		if !ok || got.Hash != want.Hash || got.Score != want.Score || got.Type != want.Type {
+			t.Errorf("entry for hash %d = %+v (ok=%v), want %+v", want.Hash, got, ok, want)
+		}
 	}
 }
 
@@ -47,12 +50,17 @@ func TestTTShardPersistence(t *testing.T) {
 	ClearTT()
 
 	// BestMove is intentionally not persisted; loaded entries round-trip to -1.
-	entries := map[int]TTEntry{
-		100:  {Hash: 12345, Score: 10, Type: Exact, Depth: 3, BestMove: -1},
-		500:  {Hash: 67890, Score: -5, Type: Alpha, Depth: 4, BestMove: -1},
-		1000: {Hash: 11111, Score: 0, Type: Beta, Depth: 5, BestMove: -1},
-	}
-	for idx, entry := range entries {
+	// Depth is no longer retained in memory (the packed slot drops it), so it
+	// round-trips to 0. Entries are stored at their natural slot ttIndex(hash),
+	// as the search always does, so the packed slot reconstructs the hash exactly.
+	entries := make(map[int]TTEntry)
+	for _, entry := range []TTEntry{
+		{Hash: 12345, Score: 10, Type: Exact, BestMove: -1},
+		{Hash: 67890, Score: -5, Type: Alpha, BestMove: -1},
+		{Hash: 11111, Score: 0, Type: Beta, BestMove: -1},
+	} {
+		idx := ttIndex(entry.Hash)
+		entries[idx] = entry
 		ttStore(idx, entry)
 		TTShardGeneration[ttShardForIndex(idx)].Add(1)
 	}
