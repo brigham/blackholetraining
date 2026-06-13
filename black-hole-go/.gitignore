@@ -6,6 +6,7 @@
 /solve_v2
 /solve_v3
 /solve_linux
+/perf
 
 # Solver output and checkpoints.
 /*.log
