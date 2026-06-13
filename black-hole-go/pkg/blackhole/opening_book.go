@@ -51,6 +51,12 @@ type OpeningBookObserver interface {
 	OpeningBookEntryWritten(entry BookEntry, stats OpeningBookStats)
 }
 
+type OpeningBookOptions struct {
+	Observer    OpeningBookObserver
+	ParallelPly int
+	Workers     int
+}
+
 type BookSearchEvent struct {
 	Hash         string
 	Ply          int8
@@ -81,6 +87,8 @@ type openingBookBuilder struct {
 	progressEncoder *json.Encoder
 	stats           OpeningBookStats
 	observer        OpeningBookObserver
+	parallelPly     int
+	workers         int
 	mu              sync.Mutex
 }
 
@@ -92,6 +100,11 @@ type BookProgressEntry struct {
 	Score      int             `json:"score"`
 	Cells      [CellCount]int8 `json:"cells"`
 	UseWinLoss bool            `json:"use_win_loss"`
+}
+
+type bookFrontierJob struct {
+	board *MutableBoard
+	line  []int8
 }
 
 func LoadOpeningBook(filename string, useWinLoss bool) (*OpeningBook, error) {
@@ -126,6 +139,10 @@ func BuildOpeningBook(b *MutableBoard, maxPly int, filename string, useWinLoss b
 }
 
 func BuildOpeningBookWithObserver(b *MutableBoard, maxPly int, filename string, useWinLoss bool, observer OpeningBookObserver) (BookEntry, OpeningBookStats, error) {
+	return BuildOpeningBookWithOptions(b, maxPly, filename, useWinLoss, OpeningBookOptions{Observer: observer})
+}
+
+func BuildOpeningBookWithOptions(b *MutableBoard, maxPly int, filename string, useWinLoss bool, options OpeningBookOptions) (BookEntry, OpeningBookStats, error) {
 	if maxPly < int(b.Filled()) {
 		return BookEntry{}, OpeningBookStats{}, fmt.Errorf("book depth %d is shallower than board ply %d", maxPly, b.Filled())
 	}
@@ -161,7 +178,9 @@ func BuildOpeningBookWithObserver(b *MutableBoard, maxPly int, filename string, 
 		writer:         bufio.NewWriterSize(f, 1<<20),
 		progressFile:   progressFile,
 		progressWriter: bufio.NewWriterSize(progressFile, 1<<20),
-		observer:       observer,
+		observer:       options.Observer,
+		parallelPly:    options.ParallelPly,
+		workers:        options.Workers,
 		stats: OpeningBookStats{
 			Filename:         filename,
 			ProgressFilename: progressName,
@@ -171,11 +190,11 @@ func BuildOpeningBookWithObserver(b *MutableBoard, maxPly int, filename string, 
 	}
 	builder.encoder = json.NewEncoder(builder.writer)
 	builder.progressEncoder = json.NewEncoder(builder.progressWriter)
-	if observer != nil {
-		observer.OpeningBookLoaded(builder.stats)
+	if builder.observer != nil {
+		builder.observer.OpeningBookLoaded(builder.stats)
 	}
 
-	score, err := builder.solveBookPosition(b, nil)
+	score, err := builder.solveBookPositionWithFrontier(b, nil)
 	if err != nil {
 		f.Close()
 		progressFile.Close()
@@ -273,6 +292,13 @@ func loadOpeningBook(filename string, useWinLoss bool) (map[uint64]BookEntry, in
 	return entries, len(entries), nil
 }
 
+func (b *openingBookBuilder) solveBookPositionWithFrontier(board *MutableBoard, line []int8) (int, error) {
+	if err := b.solveFrontierParallel(board, line); err != nil {
+		return 0, err
+	}
+	return b.solveBookPosition(board, line)
+}
+
 func (b *openingBookBuilder) solveBookPosition(board *MutableBoard, line []int8) (int, error) {
 	if board.IsGameOver() {
 		return terminalScore(board, b.useWinLoss), nil
@@ -304,10 +330,6 @@ func (b *openingBookBuilder) solveBookPosition(board *MutableBoard, line []int8)
 	}
 
 	maximizing := board.NextMove() > 0
-	if len(line) == 0 && int(board.Filled()) < b.maxPly {
-		return b.solveBookPositionParallel(board, line, hash, moves, maximizing)
-	}
-
 	bestMove := int8(-1)
 	bestScore := -ImpossibleScore - 1
 	if !maximizing {
@@ -373,116 +395,87 @@ func (b *openingBookBuilder) solveBookPosition(board *MutableBoard, line []int8)
 	return bestScore, nil
 }
 
-func (b *openingBookBuilder) solveBookPositionParallel(board *MutableBoard, line []int8, hash uint64, moves []int8, maximizing bool) (int, error) {
-	type job struct {
-		index int
-		move  int8
-	}
-	type result struct {
-		index int
-		move  int8
-		score int
-		err   error
+func (b *openingBookBuilder) solveFrontierParallel(board *MutableBoard, line []int8) error {
+	targetPly := b.parallelPly
+	if targetPly <= int(board.Filled()) || targetPly > b.maxPly {
+		return nil
 	}
 
-	workers := runtime.NumCPU()
-	if workers > len(moves) {
-		workers = len(moves)
+	seen := make(map[uint64]struct{})
+	jobs := make([]bookFrontierJob, 0)
+	b.collectFrontierJobs(board, line, targetPly, seen, &jobs)
+	if len(jobs) == 0 {
+		return nil
 	}
-	jobs := make(chan job, len(moves))
-	results := make(chan result, len(moves))
+
+	workers := b.workerCount(len(jobs))
+	jobCh := make(chan bookFrontierJob)
+	errCh := make(chan error, len(jobs))
 
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			workerBoard := board.Clone()
-			for j := range jobs {
-				var score int
-				var err error
-				fromProgress := false
-				start := time.Now()
-				b.notifyChildStarted(hash, board.Filled(), line, j.move, len(moves))
-				if progressScore, ok := b.lookupProgressScore(workerBoard, j.move); ok {
-					score = progressScore
-					fromProgress = true
-				} else {
-					workerBoard.Play(j.move)
-					if int(workerBoard.Filled()) <= b.maxPly {
-						score, err = b.solveBookPosition(workerBoard, appendLine(line, j.move))
-					} else {
-						score = Minimax(workerBoard, -ImpossibleScore-1, ImpossibleScore+1, workerBoard.NextMove() > 0, b.useWinLoss)
-					}
-					workerBoard.Undo()
+			for job := range jobCh {
+				if _, err := b.solveBookPosition(job.board, job.line); err != nil {
+					errCh <- err
 				}
-				if err == nil && !fromProgress {
-					err = b.writeProgress(workerBoard, j.move, score)
-				}
-				if err == nil {
-					b.notifyChildFinished(hash, board.Filled(), line, j.move, len(moves), score, fromProgress, time.Since(start))
-				}
-				results <- result{index: j.index, move: j.move, score: score, err: err}
 			}
 		}()
 	}
 
-	for i, move := range moves {
-		jobs <- job{index: i, move: move}
+	for _, job := range jobs {
+		jobCh <- job
 	}
-	close(jobs)
+	close(jobCh)
+	wg.Wait()
+	close(errCh)
 
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
-	moveScores := make([]BookMoveScore, len(moves))
-	bestMove := int8(-1)
-	bestScore := -ImpossibleScore - 1
-	if !maximizing {
-		bestScore = ImpossibleScore + 1
-	}
-
-	var firstErr error
-	for res := range results {
-		if res.err != nil {
-			if firstErr == nil {
-				firstErr = res.err
-			}
-			continue
-		}
-		moveScores[res.index] = BookMoveScore{Move: res.move, Score: res.score}
-		if maximizing {
-			if res.score > bestScore {
-				bestScore = res.score
-				bestMove = res.move
-			}
-		} else if res.score < bestScore {
-			bestScore = res.score
-			bestMove = res.move
+	for err := range errCh {
+		if err != nil {
+			return err
 		}
 	}
-	if firstErr != nil {
-		return 0, firstErr
+	return nil
+}
+
+func (b *openingBookBuilder) collectFrontierJobs(board *MutableBoard, line []int8, targetPly int, seen map[uint64]struct{}, jobs *[]bookFrontierJob) {
+	if int(board.Filled()) == targetPly {
+		hash := board.CanonicalHash()
+		if _, exists := seen[hash]; exists {
+			return
+		}
+		seen[hash] = struct{}{}
+		if _, exists := b.getEntry(hash); exists {
+			return
+		}
+		*jobs = append(*jobs, bookFrontierJob{
+			board: board.Clone(),
+			line:  appendLine(nil, line...),
+		})
+		return
 	}
 
-	entry := BookEntry{
-		Version:    OpeningBookVersion,
-		Hash:       fmt.Sprintf("%016x", hash),
-		Ply:        board.Filled(),
-		NextMove:   board.NextMove(),
-		Score:      bestScore,
-		BestMove:   bestMove,
-		Moves:      moveScores,
-		Line:       appendLine(nil, line...),
-		Cells:      board.cells,
-		UseWinLoss: b.useWinLoss,
+	for _, move := range orderedMoves(board) {
+		board.Play(move)
+		b.collectFrontierJobs(board, appendLine(line, move), targetPly, seen, jobs)
+		board.Undo()
 	}
-	if err := b.writeEntry(hash, entry); err != nil {
-		return 0, err
+}
+
+func (b *openingBookBuilder) workerCount(jobCount int) int {
+	if jobCount <= 0 {
+		return 0
 	}
-	return bestScore, nil
+	workers := b.workers
+	if workers <= 0 {
+		workers = runtime.NumCPU()
+	}
+	if workers > jobCount {
+		workers = jobCount
+	}
+	return workers
 }
 
 func (b *openingBookBuilder) ensureChildrenParallel(board *MutableBoard, line []int8) error {

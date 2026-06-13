@@ -211,6 +211,37 @@ func TestBuildOpeningBookResumesFromProgress(t *testing.T) {
 	}
 }
 
+func TestBuildOpeningBookFrontierParallelMatchesSerial(t *testing.T) {
+	b := NewMutableBoard()
+	for i := int8(0); i < CellCount-3; i++ {
+		b.Play(i)
+	}
+	maxPly := int(b.Filled()) + 1
+
+	ClearTT()
+	serialFile := t.TempDir() + "/serial.jsonl"
+	serial, _, err := BuildOpeningBookWithOptions(b, maxPly, serialFile, false, OpeningBookOptions{})
+	if err != nil {
+		t.Fatalf("serial BuildOpeningBook failed: %v", err)
+	}
+
+	ClearTT()
+	parallelFile := t.TempDir() + "/parallel.jsonl"
+	parallel, stats, err := BuildOpeningBookWithOptions(b, maxPly, parallelFile, false, OpeningBookOptions{
+		ParallelPly: maxPly,
+		Workers:     2,
+	})
+	if err != nil {
+		t.Fatalf("parallel BuildOpeningBook failed: %v", err)
+	}
+	if stats.Written <= 1 {
+		t.Fatalf("parallel written entries = %d, want frontier entries plus root", stats.Written)
+	}
+	if parallel.Score != serial.Score || parallel.BestMove != serial.BestMove {
+		t.Fatalf("parallel entry = score %d move %d, want score %d move %d", parallel.Score, parallel.BestMove, serial.Score, serial.BestMove)
+	}
+}
+
 func TestOpeningBookLookupTransformsSymmetricMove(t *testing.T) {
 	entryBoard := NewMutableBoard()
 	entryBoard.Play(0)

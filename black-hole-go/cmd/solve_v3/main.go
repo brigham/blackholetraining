@@ -18,6 +18,8 @@ func main() {
 	ttShardsDir := flag.String("tt-shards", "tt_v3_shards", "sharded transposition table checkpoint directory; empty uses -tt flat file")
 	bookFile := flag.String("book", "book_v3.jsonl", "opening book JSONL path")
 	bookDepth := flag.Int("book-depth", 4, "opening book depth in plies; use -1 to disable")
+	bookParallelPly := flag.Int("book-parallel-ply", 4, "opening book ply to pre-solve in parallel; 0 disables frontier pre-solve")
+	bookWorkers := flag.Int("book-workers", 0, "opening book worker count; 0 uses runtime.NumCPU")
 	checkpointInterval := flag.Duration("checkpoint-interval", 5*time.Minute, "checkpoint interval")
 	statusFile := flag.String("status", "status_v3.json", "run status JSON path; empty disables status output")
 	statusInterval := flag.Duration("status-interval", 30*time.Second, "status write/sync interval")
@@ -116,8 +118,12 @@ func main() {
 	var score int
 	if *bookDepth >= 0 {
 		status.SetPhase("building_opening_book")
-		fmt.Printf("Building exact opening book to ply %d at %s...\n", *bookDepth, *bookFile)
-		rootEntry, stats, err := blackhole.BuildOpeningBookWithObserver(b, *bookDepth, *bookFile, false, status)
+		fmt.Printf("Building exact opening book to ply %d at %s (parallel ply %d, workers %d)...\n", *bookDepth, *bookFile, *bookParallelPly, *bookWorkers)
+		rootEntry, stats, err := blackhole.BuildOpeningBookWithOptions(b, *bookDepth, *bookFile, false, blackhole.OpeningBookOptions{
+			Observer:    status,
+			ParallelPly: *bookParallelPly,
+			Workers:     *bookWorkers,
+		})
 		if err != nil {
 			status.SetError(err)
 			status.SetPhase("error")
