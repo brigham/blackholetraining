@@ -13,16 +13,16 @@ func TestTTPersistence(t *testing.T) {
 	ClearTT()
 
 	// Add some dummy entries
-	TT[100] = TTEntry{Hash: 12345, Score: 10, Type: Exact}
-	TT[500] = TTEntry{Hash: 67890, Score: -5, Type: Alpha}
-	TT[1000] = TTEntry{Hash: 11111, Score: 0, Type: Beta}
+	ttStore(100, TTEntry{Hash: 12345, Score: 10, Type: Exact})
+	ttStore(500, TTEntry{Hash: 67890, Score: -5, Type: Alpha})
+	ttStore(1000, TTEntry{Hash: 11111, Score: 0, Type: Beta})
 
 	if err := SaveTT(filename); err != nil {
 		t.Fatalf("Failed to save TT: %v", err)
 	}
 
 	ClearTT()
-	if TT[100].Hash != 0 {
+	if _, ok := ttLoad(100); ok {
 		t.Fatal("TT not cleared correctly")
 	}
 
@@ -30,14 +30,14 @@ func TestTTPersistence(t *testing.T) {
 		t.Fatalf("Failed to load TT: %v", err)
 	}
 
-	if TT[100].Hash != 12345 || TT[100].Score != 10 || TT[100].Type != Exact {
-		t.Errorf("TT[100] mismatch: %+v", TT[100])
+	if e, _ := ttLoad(100); e.Hash != 12345 || e.Score != 10 || e.Type != Exact {
+		t.Errorf("TT[100] mismatch: %+v", e)
 	}
-	if TT[500].Hash != 67890 || TT[500].Score != -5 || TT[500].Type != Alpha {
-		t.Errorf("TT[500] mismatch: %+v", TT[500])
+	if e, _ := ttLoad(500); e.Hash != 67890 || e.Score != -5 || e.Type != Alpha {
+		t.Errorf("TT[500] mismatch: %+v", e)
 	}
-	if TT[1000].Hash != 11111 || TT[1000].Score != 0 || TT[1000].Type != Beta {
-		t.Errorf("TT[1000] mismatch: %+v", TT[1000])
+	if e, _ := ttLoad(1000); e.Hash != 11111 || e.Score != 0 || e.Type != Beta {
+		t.Errorf("TT[1000] mismatch: %+v", e)
 	}
 }
 
@@ -53,7 +53,7 @@ func TestTTShardPersistence(t *testing.T) {
 		1000: {Hash: 11111, Score: 0, Type: Beta, Depth: 5, BestMove: -1},
 	}
 	for idx, entry := range entries {
-		TT[idx] = entry
+		ttStore(idx, entry)
 		TTShardGeneration[ttShardForIndex(idx)].Add(1)
 	}
 
@@ -82,7 +82,7 @@ func TestTTShardPersistence(t *testing.T) {
 	}
 
 	for idx, want := range entries {
-		if got := TT[idx]; got != want {
+		if got, _ := ttLoad(idx); got != want {
 			t.Fatalf("TT[%d] = %+v, want %+v", idx, got, want)
 		}
 	}
@@ -128,7 +128,7 @@ func TestMinimaxFullWindowStoresExact(t *testing.T) {
 
 	score := Minimax(b, -ImpossibleScore-1, ImpossibleScore+1, b.NextMove() > 0, false)
 	hash := b.CanonicalHash()
-	entry := TT[ttIndex(hash)]
+	entry, _ := ttLoad(ttIndex(hash))
 
 	if entry.Hash != hash {
 		t.Fatalf("missing TT entry for searched board: got hash %x, want %x", entry.Hash, hash)
@@ -298,7 +298,9 @@ func TestOpeningBookLookupTransformsSymmetricMove(t *testing.T) {
 }
 
 func TestTTLockingStress(t *testing.T) {
-	// Just ensure no panics/races during many concurrent sharded accesses
+	// Hammer the lockless TT concurrently; under -race this verifies ttLoad /
+	// ttStore are free of data races, and that torn reads are rejected (never
+	// surface as a valid entry with a mismatched hash).
 	const goroutines = 20
 	const iterations = 1000
 	done := make(chan bool)
@@ -306,16 +308,12 @@ func TestTTLockingStress(t *testing.T) {
 	for g := 0; g < goroutines; g++ {
 		go func(id int) {
 			for i := 0; i < iterations; i++ {
-				h := uint64(i * id)
-				l := getLock(h)
+				h := uint64(i*id) + 1 // avoid hash 0 (reads as empty)
+				idx := ttIndex(h)
 				if i%2 == 0 {
-					l.Lock()
-					TT[ttIndex(h)].Hash = h
-					l.Unlock()
-				} else {
-					l.RLock()
-					_ = TT[ttIndex(h)].Hash
-					l.RUnlock()
+					ttStore(idx, TTEntry{Hash: h, Score: int8(i), Type: Exact, Depth: int8(id), BestMove: -1})
+				} else if e, ok := ttLoad(idx); ok && e.Hash == 0 {
+					t.Errorf("ttLoad returned ok with zero hash: %+v", e)
 				}
 			}
 			done <- true

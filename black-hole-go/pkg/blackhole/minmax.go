@@ -41,12 +41,21 @@ type TTEntry struct {
 	BestMove int8
 }
 
-const LockCount = 1024 // Power of 2
 const TTShardCount = 256
 
+// ttSlot stores a TT entry losslessly across two atomically-accessed words using
+// the lockless XOR-validation scheme (Hyatt): key = hash ^ data. Readers load
+// both words and recompute hash = key ^ data; a torn read (one word from a
+// concurrent writer) yields a hash that won't match the probe and is discarded
+// as a miss. This removes all per-node lock traffic, which profiling showed was
+// the dominant cost of the parallel search.
+type ttSlot struct {
+	key  uint64
+	data uint64
+}
+
 var TTSize = configuredTTSize()
-var TT = make([]TTEntry, TTSize)
-var TTLocks [LockCount]sync.RWMutex
+var TT = make([]ttSlot, TTSize)
 var TTShardGeneration [TTShardCount]atomic.Uint64
 var TTShardSavedGeneration [TTShardCount]atomic.Uint64
 
@@ -81,8 +90,35 @@ func configuredTTSize() int {
 	return 1 << bits
 }
 
-func getLock(hash uint64) *sync.RWMutex {
-	return &TTLocks[hash&(LockCount-1)]
+func packTTData(score int8, typ NodeType, depth, bestMove int8) uint64 {
+	return uint64(uint8(score)) |
+		uint64(uint8(typ))<<8 |
+		uint64(uint8(depth))<<16 |
+		uint64(uint8(bestMove))<<24
+}
+
+// ttLoad atomically reads slot idx and reconstructs its entry. ok is false for
+// an empty slot (hash 0) or a torn read from a concurrent writer.
+func ttLoad(idx int) (TTEntry, bool) {
+	key := atomic.LoadUint64(&TT[idx].key)
+	data := atomic.LoadUint64(&TT[idx].data)
+	hash := key ^ data
+	if hash == 0 {
+		return TTEntry{}, false
+	}
+	return TTEntry{
+		Hash:     hash,
+		Score:    int8(uint8(data)),
+		Type:     NodeType(int8(uint8(data >> 8))),
+		Depth:    int8(uint8(data >> 16)),
+		BestMove: int8(uint8(data >> 24)),
+	}, true
+}
+
+func ttStore(idx int, e TTEntry) {
+	data := packTTData(e.Score, e.Type, e.Depth, e.BestMove)
+	atomic.StoreUint64(&TT[idx].key, e.Hash^data)
+	atomic.StoreUint64(&TT[idx].data, data)
 }
 
 func ttIndex(hash uint64) int {
@@ -160,12 +196,9 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 	hash := b.CanonicalHash()
 	idx := ttIndex(hash)
 
-	// Thread-safe TT Read
+	// Lockless TT read.
 	ttMove := int8(-1)
-	lock := getLock(hash)
-	lock.RLock()
-	entry := TT[idx]
-	if entry.Hash == hash {
+	if entry, ok := ttLoad(idx); ok && entry.Hash == hash {
 		// Only trust the stored move from fail-high (Beta) entries, where it
 		// genuinely caused a cutoff. Exact entries return early below, and a
 		// fail-low (Alpha) entry's "best" move is just the least-bad of moves
@@ -174,19 +207,15 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 			ttMove = entry.BestMove
 		}
 		if entry.Type == Exact {
-			lock.RUnlock()
 			return int(entry.Score)
 		}
 		if entry.Type == Alpha && int(entry.Score) <= alpha {
-			lock.RUnlock()
 			return int(entry.Score)
 		}
 		if entry.Type == Beta && int(entry.Score) >= beta {
-			lock.RUnlock()
 			return int(entry.Score)
 		}
 	}
-	lock.RUnlock()
 
 	resScore := 0
 	bestMove := int8(-1)
@@ -266,29 +295,26 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 		resScore = bestScore
 	}
 
-	// Thread-safe TT Write with Depth-Preferred replacement
-	lock.Lock()
-	existing := TT[idx]
-	// b.Filled() represents depth: 0 is root (deepest), GameOverPly is near end.
-	// We want to keep entries with lower b.Filled().
-	if existing.Hash == 0 || b.Filled() <= existing.Depth {
-		TT[idx] = TTEntry{
+	// Lockless TT write with depth-preferred replacement. b.Filled() is the depth
+	// (0 at the root, near GameOverPly at the leaves); we keep entries with lower
+	// Filled. The read-decide-write is not atomic, but a lost race only costs
+	// cache efficiency, never correctness — every read validates the hash.
+	if existing, ok := ttLoad(idx); !ok || b.Filled() <= existing.Depth {
+		entryType := Exact
+		if resScore <= origAlpha {
+			entryType = Alpha
+		} else if resScore >= origBeta {
+			entryType = Beta
+		}
+		ttStore(idx, TTEntry{
 			Hash:     hash,
 			Score:    int8(resScore),
 			Depth:    b.Filled(),
 			BestMove: bestMove,
-			Type: func() NodeType {
-				if resScore <= origAlpha {
-					return Alpha
-				} else if resScore >= origBeta {
-					return Beta
-				}
-				return Exact
-			}(),
-		}
+			Type:     entryType,
+		})
 		TTShardGeneration[ttShardForIndex(idx)].Add(1)
 	}
-	lock.Unlock()
 
 	return resScore
 }
@@ -467,18 +493,12 @@ func ParallelSolve(b *MutableBoard, useWinLoss bool) (int8, int) {
 }
 
 func ClearTT() {
-	for i := range TTLocks {
-		TTLocks[i].Lock()
-	}
 	for i := range TT {
-		TT[i] = TTEntry{}
+		TT[i] = ttSlot{}
 	}
 	for i := range TTShardGeneration {
 		TTShardGeneration[i].Store(0)
 		TTShardSavedGeneration[i].Store(0)
-	}
-	for i := range TTLocks {
-		TTLocks[i].Unlock()
 	}
 }
 
@@ -549,15 +569,9 @@ func saveTTShardAtGeneration(dir string, shard int, generation uint64) (int, boo
 		return 0, false, err
 	}
 
-	for i := range TTLocks {
-		TTLocks[i].RLock()
-	}
-	defer func() {
-		for i := len(TTLocks) - 1; i >= 0; i-- {
-			TTLocks[i].RUnlock()
-		}
-	}()
-
+	// No locks: ttLoad reads each slot atomically. A concurrent search write may
+	// land in or out of this snapshot, which is fine for a resumable checkpoint,
+	// and crucially the save no longer stalls every worker.
 	filename := ttShardFilename(dir, shard)
 	tmpName := filename + ".tmp"
 	f, err := os.Create(tmpName)
@@ -569,11 +583,12 @@ func saveTTShardAtGeneration(dir string, shard int, generation uint64) (int, boo
 	start, end := ttShardRange(shard)
 	entries := 0
 	for i := start; i < end; i++ {
-		if TT[i].Hash == 0 {
+		entry, ok := ttLoad(i)
+		if !ok {
 			continue
 		}
 		entries++
-		if err := writeTTEntry(bw, i, TT[i]); err != nil {
+		if err := writeTTEntry(bw, i, entry); err != nil {
 			f.Close()
 			return entries, false, err
 		}
@@ -602,17 +617,9 @@ func LoadTTShards(dir string) error {
 		return err
 	}
 
-	for i := range TTLocks {
-		TTLocks[i].Lock()
-	}
-	defer func() {
-		for i := len(TTLocks) - 1; i >= 0; i-- {
-			TTLocks[i].Unlock()
-		}
-	}()
-
+	// Loading happens before any search starts, so no synchronization is needed.
 	for shard := 0; shard < TTShardCount; shard++ {
-		loaded, err := loadTTShardLocked(dir, shard)
+		loaded, err := loadTTShard(dir, shard)
 		if err != nil {
 			return err
 		}
@@ -624,7 +631,7 @@ func LoadTTShards(dir string) error {
 	return nil
 }
 
-func loadTTShardLocked(dir string, shard int) (int, error) {
+func loadTTShard(dir string, shard int) (int, error) {
 	filename := ttShardFilename(dir, shard)
 	f, err := os.Open(filename)
 	if err != nil {
@@ -651,7 +658,7 @@ func loadTTShardLocked(dir string, shard int) (int, error) {
 		if ttShardForIndex(i) != shard {
 			return loaded, fmt.Errorf("TT shard %d contains out-of-range entry index %d", shard, i)
 		}
-		TT[i] = entry
+		ttStore(i, entry)
 		loaded++
 	}
 	return loaded, nil
@@ -688,15 +695,6 @@ func validateTTShardMeta(dir string) error {
 }
 
 func SaveTT(filename string) error {
-	for i := range TTLocks {
-		TTLocks[i].RLock()
-	}
-	defer func() {
-		for i := len(TTLocks) - 1; i >= 0; i-- {
-			TTLocks[i].RUnlock()
-		}
-	}()
-
 	tmpName := filename + ".tmp"
 	f, err := os.Create(tmpName)
 	if err != nil {
@@ -706,8 +704,8 @@ func SaveTT(filename string) error {
 	bw := bufio.NewWriterSize(f, 1<<20) // 1MB buffer
 
 	for i := range TT {
-		if TT[i].Hash != 0 {
-			if err := writeTTEntry(bw, i, TT[i]); err != nil {
+		if entry, ok := ttLoad(i); ok {
+			if err := writeTTEntry(bw, i, entry); err != nil {
 				f.Close()
 				return err
 			}
@@ -722,15 +720,6 @@ func SaveTT(filename string) error {
 }
 
 func LoadTT(filename string) error {
-	for i := range TTLocks {
-		TTLocks[i].Lock()
-	}
-	defer func() {
-		for i := len(TTLocks) - 1; i >= 0; i-- {
-			TTLocks[i].Unlock()
-		}
-	}()
-
 	f, err := os.Open(filename)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -753,7 +742,7 @@ func LoadTT(filename string) error {
 		if i >= TTSize {
 			return fmt.Errorf("TT entry index %d exceeds TT size %d", i, TTSize)
 		}
-		TT[i] = entry
+		ttStore(i, entry)
 		TTShardGeneration[ttShardForIndex(i)].Store(1)
 		TTShardSavedGeneration[ttShardForIndex(i)].Store(1)
 	}
