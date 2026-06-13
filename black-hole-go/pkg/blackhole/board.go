@@ -144,9 +144,8 @@ func (b *MutableBoard) Play(idx int8) {
 				b.score += int16(nVal)
 				nValIdx := valToZobristIdx(nVal)
 				for s := 0; s < SymmetryCount; s++ {
-					// Swap specific value for safe sentinel
-					b.hashes[s] ^= zobristTable[symMaps[s][nIdx]][nValIdx]
-					b.hashes[s] ^= zobristTable[symMaps[s][nIdx]][SAFE_SENTINEL_IDX]
+					// Swap specific value for safe sentinel (precombined XOR)
+					b.hashes[s] ^= safeSwapTable[symMaps[s][nIdx]][nValIdx]
 				}
 			}
 		}
@@ -194,9 +193,8 @@ func (b *MutableBoard) Undo() {
 				b.score -= int16(nVal)
 				nValIdx := valToZobristIdx(nVal)
 				for s := 0; s < SymmetryCount; s++ {
-					// Swap safe sentinel back to specific value
-					b.hashes[s] ^= zobristTable[symMaps[s][nIdx]][SAFE_SENTINEL_IDX]
-					b.hashes[s] ^= zobristTable[symMaps[s][nIdx]][nValIdx]
+					// Swap safe sentinel back to specific value (precombined XOR)
+					b.hashes[s] ^= safeSwapTable[symMaps[s][nIdx]][nValIdx]
 				}
 			}
 		}

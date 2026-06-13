@@ -32,6 +32,13 @@ var symMaps [SymmetryCount][CellCount]int8
 // ZobristValueCount stores piece values plus the SAFE_SENTINEL.
 var zobristTable [CellCount][ZobristValueCount]uint64
 
+// safeSwapTable[cell][valIdx] is the combined XOR delta applied when a piece of
+// value valIdx on cell becomes safe: it swaps the piece's value term for the
+// SAFE_SENTINEL term in one operation. Precomputing the XOR collapses the two
+// table lookups + two XORs in the hottest hash-maintenance loop into one, with
+// identical results (XOR is associative).
+var safeSwapTable [CellCount][ZobristValueCount]uint64
+
 // 201 possible scores (-100 to 100)
 var zobristScoreTable [ScoreTableSize]uint64
 
@@ -69,6 +76,12 @@ func init() {
 	}
 	for i := 0; i < ScoreTableSize; i++ {
 		zobristScoreTable[i] = r.Uint64()
+	}
+
+	for i := 0; i < CellCount; i++ {
+		for j := 0; j < ZobristValueCount; j++ {
+			safeSwapTable[i][j] = zobristTable[i][j] ^ zobristTable[i][SAFE_SENTINEL_IDX]
+		}
 	}
 }
 
