@@ -1,4 +1,4 @@
-//go:build !smallgame
+//go:build !smallgame && !wasm
 
 package blackhole
 

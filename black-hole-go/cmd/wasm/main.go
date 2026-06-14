@@ -31,6 +31,7 @@ var book *blackhole.OpeningBook
 func main() {
 	js.Global().Set("blackHoleLoadBook", js.FuncOf(loadBook))
 	js.Global().Set("blackHoleSolve", js.FuncOf(solve))
+	js.Global().Set("blackHoleEvaluateMoves", js.FuncOf(evaluateMoves))
 	// Keep the Go runtime alive so the exported functions stay callable.
 	select {}
 }
@@ -74,6 +75,38 @@ func solve(_ js.Value, args []js.Value) any {
 
 	move, score := blackhole.GetBestMove(board, false)
 	return map[string]any{"move": int(move), "score": score}
+}
+
+// evaluateMoves returns the exact perfect-play score of every legal move from
+// the given position, for the per-cell W/D/L hint overlay. It always solves
+// live (no opening-book shortcut): the UI only requests hints late enough in
+// the game that the book wouldn't apply.
+//
+//	blackHoleEvaluateMoves(cells number[]) -> {moves: [{move, score}]}
+func evaluateMoves(_ js.Value, args []js.Value) any {
+	if len(args) < 1 {
+		return errResult("blackHoleEvaluateMoves requires a cells array")
+	}
+	cells := args[0]
+	n := cells.Length()
+	if n != blackhole.CellCount {
+		return errResult("expected " + itoa(blackhole.CellCount) + " cells, got " + itoa(n))
+	}
+
+	board, err := boardFromCells(cells)
+	if err != nil {
+		return errResult(err.Error())
+	}
+	if board.IsGameOver() {
+		return map[string]any{"moves": []any{}}
+	}
+
+	scored := blackhole.EvaluateMoves(board, false)
+	moves := make([]any, len(scored))
+	for i, ms := range scored {
+		moves[i] = map[string]any{"move": int(ms.Move), "score": ms.Score}
+	}
+	return map[string]any{"moves": moves}
 }
 
 // boardFromCells reconstructs a MutableBoard by replaying moves in play order,

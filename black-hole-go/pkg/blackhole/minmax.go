@@ -381,6 +381,41 @@ func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
 	}
 }
 
+// MoveScore pairs a legal move (cell index) with its exact perfect-play score.
+type MoveScore struct {
+	Move  int8
+	Score int
+}
+
+// EvaluateMoves returns the exact perfect-play score of every legal move from b.
+// Scores follow the same convention as GetBestMove/Minimax: absolute and
+// P1-positive (positive favors player 1, negative favors player 2, 0 is a draw).
+//
+// Unlike GetBestMove, it searches each root child with a FULL alpha/beta window
+// (no narrowing across siblings), so every move's value is exact rather than a
+// bound from a cutoff. The shared global transposition table is left intact
+// between siblings, which warms it across the (heavily overlapping) subtrees and
+// amortizes the cost of evaluating all moves.
+func EvaluateMoves(b *MutableBoard, useWinLoss bool) []MoveScore {
+	defer b.flushNodes()
+
+	// The child position is moved by the opponent of the side to move here.
+	childMaximizing := !(b.NextMove() > 0)
+	mask := b.Mask()
+
+	out := make([]MoveScore, 0, CellCount)
+	for _, i := range staticMoveOrder {
+		if mask&(uint32(1)<<uint(i)) == 0 {
+			continue
+		}
+		b.Play(i)
+		score := Minimax(b, -ImpossibleScore-1, ImpossibleScore+1, childMaximizing, useWinLoss)
+		b.Undo()
+		out = append(out, MoveScore{Move: i, Score: score})
+	}
+	return out
+}
+
 // ParallelSolve solves the game from the current board state using all available CPUs
 func ParallelSolve(b *MutableBoard, useWinLoss bool) (int8, int) {
 	numCPUs := runtime.NumCPU()
