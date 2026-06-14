@@ -3,10 +3,24 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { viteStaticCopy } from 'vite-plugin-static-copy'
 import path from 'node:path'
+import { execSync } from 'node:child_process'
+
+// Git short SHA so each telemetry record ties to the exact deployed build
+// (and thus the exact model files). Falls back to 'dev' outside a git checkout.
+function gitVersion(): string {
+  try {
+    return execSync('git rev-parse --short HEAD').toString().trim()
+  } catch {
+    return 'dev'
+  }
+}
 
 // https://vite.dev/config/
 export default defineConfig({
   base: '/blackhole/',
+  define: {
+    __APP_VERSION__: JSON.stringify(gitVersion()),
+  },
   plugins: [
     react(),
     viteStaticCopy({
@@ -19,7 +33,7 @@ export default defineConfig({
     }),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'icons.svg', 'maskable_ppo_*.ort', 'solver.wasm', 'wasm_exec.js', 'smallgame_book.jsonl'],
+      includeAssets: ['favicon.svg', 'icons.svg', 'solver.wasm', 'wasm_exec.js', 'smallgame_book.jsonl'],
       manifest: {
         name: 'Black Hole AI',
         short_name: 'Black Hole',

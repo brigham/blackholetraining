@@ -67,6 +67,11 @@ export class Board {
         return this._filled;
     }
 
+    /** Whether this board uses sparse ("black hole") scoring. */
+    public get sparseScoring(): boolean {
+        return this._sparse_scoring;
+    }
+
     public nextMove(): number {
         if (this._filled % 2 === 0) {
             return Math.floor(this._filled / 2) + 1;

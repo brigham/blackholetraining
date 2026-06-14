@@ -1,6 +1,13 @@
 import ort from "onnxruntime-web";
 import {Board, around} from "./black_hole_game";
 
+// Models are imported as URL assets so that only the models referenced here are
+// emitted into the build output (files in public/ would all be copied verbatim).
+import modelV0Url from "./models/maskable_ppo_black_hole_model_v0.ort?url";
+import modelV12Url from "./models/maskable_ppo_black_hole_model_v12.ort?url";
+import modelV30Url from "./models/maskable_ppo_black_hole_model_v30.ort?url";
+import modelGen2Url from "./models/test_long_training_steps.ort?url";
+
 // Use local WASM files for PWA offline support. 
 // Vite will serve these from the /onnx/ folder.
 // Note: vite-plugin-static-copy preserves the directory structure when pulling from node_modules.
@@ -35,25 +42,25 @@ export type Opponent =
 
 export const MODELS: ModelDetails[] = [
     {
-        "path": "./maskable_ppo_black_hole_model_v0.ort",
+        "path": modelV0Url,
         "name": "v0",
         "difficulty": "easy",
         "arch": "ARCH_128_x_128"
     },
     {
-        "path": "./maskable_ppo_black_hole_model_v12.ort",
+        "path": modelV12Url,
         "name": "v12",
         "difficulty": "medium",
         "arch": "ARCH_128_x_128"
     },
     {
-        "path": "./maskable_ppo_black_hole_model_v30.ort",
+        "path": modelV30Url,
         "name": "v30",
         "difficulty": "hard",
         "arch": "ARCH_128_x_128"
     },
     {
-        "path": "./test_long_training_steps.ort",
+        "path": modelGen2Url,
         "name": "gen2_26_v2aa",
         "difficulty": "experimental",
         "arch": "ARCH_CNN_26_6_6"

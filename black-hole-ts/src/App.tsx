@@ -1,10 +1,11 @@
-import {useMemo, useState} from 'react'
+import {useEffect, useMemo, useRef, useState} from 'react'
 import './App.css'
 import BlackHoleGame from "./BlackHole.tsx";
 import {Board, DEFAULT_BOARD_ROWS} from './black_hole_game';
 import {ModelLoader} from "./ModelLoader";
 import Tutorial from "./Tutorial";
 import {type ModelDetails, type Opponent, MODELS} from "./modelService";
+import {buildGameRecord, submitLoss} from "./telemetry";
 
 type Page = 'SETUP' | 'TUTORIAL' | 'GAME';
 
@@ -43,6 +44,26 @@ function App() {
         setBoard(new Board(boardSize));
     }
 
+    // Record games where a human beats the model, to help find model weaknesses.
+    // Guarded by board identity so each finished game is submitted at most once.
+    const submittedBoard = useRef<Board | null>(null);
+    useEffect(() => {
+        if (page !== 'GAME' || opponent.kind !== 'model' || aiPlayers.length !== 1) {
+            return;
+        }
+        if (!board.isGameOver() || submittedBoard.current === board) {
+            return;
+        }
+        const modelPlayer = aiPlayers[0];
+        const {player1, player2} = board.scores();
+        const modelScore = modelPlayer === 1 ? player1 : player2;
+        const humanScore = modelPlayer === 1 ? player2 : player1;
+        if (humanScore > modelScore) {
+            submittedBoard.current = board;
+            submitLoss(buildGameRecord(board, opponent.model.name, modelPlayer));
+        }
+    }, [board, page, opponent, aiPlayers]);
+
     const derivedPlayerNames = useMemo((): [string, string] => {
         if (aiPlayers.length === 0) {
             return [playerName, `${playerName}'s Friend`];
@@ -76,6 +97,9 @@ function App() {
             (
                 <section id="center">
                     <h2>Set Up</h2>
+                    <p className="data-notice">
+                        When you beat the AI, we save the game's moves (no personal info) to help improve it.
+                    </p>
                     <div className="setup-option">
                         <label htmlFor="playerName">What should I call you?</label>
                         <input id="playerName" type="text" value={playerName}

@@ -70,6 +70,17 @@
   }
 }
 
+.data-notice {
+  width: 100%;
+  max-width: 400px;
+  margin: 0;
+  box-sizing: border-box;
+  font-size: 13px;
+  line-height: 1.4;
+  opacity: 0.7;
+  text-align: center;
+}
+
 .setup-option {
   display: flex;
   flex-direction: column;
