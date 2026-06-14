@@ -61,7 +61,7 @@ export const MODELS: ModelDetails[] = [
     },
     {
         "path": modelGen2Url,
-        "name": "gen2_26_v2aa",
+        "name": "rulemod",
         "difficulty": "experimental",
         "arch": "ARCH_CNN_26_6_6"
     }
