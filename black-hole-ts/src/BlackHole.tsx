@@ -1,5 +1,6 @@
 import React, {useState} from 'react';
 import {Board} from './black_hole_game';
+import type {Hint} from './useSolverHints';
 import './BlackHole.css';
 import BoardView from './BoardView';
 
@@ -8,9 +9,10 @@ interface BlackHoleGameProps {
     setBoard: (board: Board) => void;
     playerNames: [string, string];
     showUndoButton?: boolean;
+    hints?: Map<string, Hint>;
 }
 
-const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNames, showUndoButton}) => {
+const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNames, showUndoButton, hints}) => {
     const [history, setHistory] = useState<Board[]>([]);
     const getPlayer1Name = () => `${playerNames[0]} (Red)`;
     const getPlayer2Name = () => `${playerNames[1]} (Blue)`;
@@ -98,7 +100,7 @@ const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNam
             </div>
             {showUndoButton &&
                 <><button onClick={handleUndo}>Undo</button></>}
-            <BoardView board={board} onCellClick={handleCellClick}/>
+            <BoardView board={board} onCellClick={handleCellClick} hints={hints}/>
         </>
     );
 };

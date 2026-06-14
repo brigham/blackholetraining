@@ -6,6 +6,7 @@ import {ModelLoader} from "./ModelLoader";
 import Tutorial from "./Tutorial";
 import {type ModelDetails, type Opponent, MODELS} from "./modelService";
 import {buildGameRecord, submitLoss} from "./telemetry";
+import {useSolverHints} from "./useSolverHints";
 
 type Page = 'SETUP' | 'TUTORIAL' | 'GAME';
 
@@ -20,10 +21,17 @@ function App() {
     const [aiPlayers, setAiPlayers] = useState<(1 | 2)[]>([2]);
     const [playerName, setPlayerName] = useState('Player');
     const [sawTutorial, setSawTutorial] = useState(false);
-    const [selectedModel, setSelectedModel] = useState<ModelDetails>(MODELS.find(m => m.difficulty === 'medium') || MODELS[0]);
+    const [selectedModel, setSelectedModel] = useState<ModelDetails>(MODELS.find(m => m.difficulty === 'experimental') || MODELS[0]);
     const [allowUndo, setAllowUndo] = useState(false);
+    const [showHints, setShowHints] = useState(false);
 
     const isSmallBoard = boardSize === SMALL_BOARD_ROWS;
+
+    // Solver hints are a cheat for the human: only compute them on a human's
+    // turn (never while the AI is thinking or when watching the AI play itself).
+    const sideToMove = board.nextMove() > 0 ? 1 : 2;
+    const humanToMove = page === 'GAME' && !aiPlayers.includes(sideToMove);
+    const hints = useSolverHints(board, showHints && humanToMove);
 
     // On the small board the trained models don't apply; use the perfect solver.
     const opponent = useMemo<Opponent>(() => (
@@ -84,6 +92,7 @@ function App() {
                 <section id="center">
                     <BlackHoleGame board={board} setBoard={setBoard} playerNames={derivedPlayerNames}
                                    showUndoButton={allowUndo && aiPlayers.length < 2}
+                                   hints={hints}
                     />
                 </section>
                 <section id="center">
@@ -158,6 +167,19 @@ function App() {
                                     onClick={() => setAllowUndo(false)}
                             >Undo Off</button>
                         </div>
+                        <div className="button-group">
+                            <button className={showHints ? "selected" : ""}
+                                    onClick={() => setShowHints(true)}
+                            >Hints On</button>
+                            <button className={!showHints ? "selected" : ""}
+                                    onClick={() => setShowHints(false)}
+                            >Hints Off</button>
+                        </div>
+                        <p className="data-notice">
+                            Hints mark each cell <strong>W</strong>/<strong>D</strong>/<strong>L</strong> for
+                            win/draw/loss under perfect play. They appear in the late game (the endgame on the
+                            standard board), where the solver is fast enough.
+                        </p>
                     </div>
                 </section>
             ) : (

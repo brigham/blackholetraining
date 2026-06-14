@@ -35,7 +35,7 @@ export function ModelLoader({board, setBoard, players, opponent}: ModelLoaderPro
         setError(null);
 
         const load = opponent.kind === "solver"
-            ? getSolverReady()
+            ? getSolverReady(board)
             : getModelSession(opponent.model.path).then(() => undefined);
 
         load

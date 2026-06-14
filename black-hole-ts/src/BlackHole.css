@@ -68,6 +68,17 @@
     transform: scale(1.05);
 }
 
+/* Solver hint badges: W/D/L for win/draw/loss under perfect play. */
+.cell .hint {
+    font-size: 1.5rem;
+    font-weight: bold;
+    line-height: 1;
+}
+
+.hint-w { color: #27ae60; } /* green: can win */
+.hint-d { color: #b7950b; } /* amber: draw at best */
+.hint-l { color: #c0392b; } /* red: guaranteed loss */
+
 .cell.player1 {
     background-color: #e74c3c; /* Red for player 1 (positive values) */
 }

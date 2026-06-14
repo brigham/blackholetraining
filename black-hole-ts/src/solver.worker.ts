@@ -1,18 +1,28 @@
 /// <reference lib="webworker" />
 
-// Web Worker that hosts the Go (WASM) Black Hole solver for the small board.
-// It loads wasm_exec.js + solver.wasm from the app's public assets, feeds the
-// solver the opening book, and answers solve requests off the main thread.
+// Web Worker that hosts the Go (WASM) Black Hole solver. It loads wasm_exec.js
+// plus a board-size-specific solver binary from the app's public assets, feeds
+// the solver the opening book when available, and answers solve / evaluate
+// requests off the main thread. One worker is spawned per board size (5-row vs
+// 6-row), each initialized with its own `rows`.
 
 type SolveResult = { move: number; score?: number; error?: string; fromBook?: boolean };
+type MoveScore = { move: number; score: number };
+type EvaluateResult = { moves?: MoveScore[]; error?: string };
 
-interface InitMessage { type: "init"; baseUrl: string }
+interface InitMessage { type: "init"; baseUrl: string; rows: number }
 interface SolveMessage { type: "solve"; id: number; cells: number[] }
-type InMessage = InitMessage | SolveMessage;
+interface EvaluateMessage { type: "evaluate"; id: number; cells: number[] }
+type InMessage = InitMessage | SolveMessage | EvaluateMessage;
 
 // The Go runtime registers these on the global scope once main() starts.
 declare const blackHoleSolve: (cells: number[]) => SolveResult;
+declare const blackHoleEvaluateMoves: (cells: number[]) => EvaluateResult;
 declare const blackHoleLoadBook: (jsonl: string) => unknown;
+
+// 5-row uses the smallgame build + opening book; 6-row uses solver6.wasm and
+// solves live (no book — hints are only requested in the late game).
+const SMALL_BOARD_ROWS = 5;
 
 let ready: Promise<void> | null = null;
 
@@ -43,33 +53,36 @@ async function instantiate(wasmUrl: string, importObject: WebAssembly.Imports) {
     }
 }
 
-async function init(baseUrl: string): Promise<void> {
+async function init(baseUrl: string, rows: number): Promise<void> {
     // wasm_exec.js is a classic script that assigns globalThis.Go; importing it
     // for side effects defines that global.
     await import(/* @vite-ignore */ `${baseUrl}wasm_exec.js`);
 
+    const wasmFile = rows === SMALL_BOARD_ROWS ? "solver.wasm" : "solver6.wasm";
     const go = new (self as unknown as { Go: new () => { importObject: WebAssembly.Imports; run: (i: WebAssembly.Instance) => void } }).Go();
-    const result = await instantiate(`${baseUrl}solver.wasm`, go.importObject);
+    const result = await instantiate(`${baseUrl}${wasmFile}`, go.importObject);
     // main() blocks forever (select{}); do not await go.run.
     go.run(result.instance);
 
     await waitFor(() => typeof (self as unknown as { blackHoleSolve?: unknown }).blackHoleSolve === "function");
 
-    // Load the opening book if present; live solving still works without it.
-    try {
-        const res = await fetch(`${baseUrl}smallgame_book.jsonl`);
-        if (res.ok) {
-            blackHoleLoadBook(await res.text());
+    // Only the 5-row build has an opening book; 6-row solves live.
+    if (rows === SMALL_BOARD_ROWS) {
+        try {
+            const res = await fetch(`${baseUrl}smallgame_book.jsonl`);
+            if (res.ok) {
+                blackHoleLoadBook(await res.text());
+            }
+        } catch {
+            // ignore: fall back to live solve
         }
-    } catch {
-        // ignore: fall back to live solve
     }
 }
 
 self.onmessage = (event: MessageEvent<InMessage>) => {
     const msg = event.data;
     if (msg.type === "init") {
-        ready = init(msg.baseUrl);
+        ready = init(msg.baseUrl, msg.rows);
         ready.then(
             () => self.postMessage({ type: "ready" }),
             (err: unknown) => self.postMessage({ type: "ready", error: String(err) }),
@@ -81,6 +94,16 @@ self.onmessage = (event: MessageEvent<InMessage>) => {
         run.then(() => {
             const result = blackHoleSolve(msg.cells);
             self.postMessage({ type: "result", id: msg.id, ...result });
+        }).catch((err: unknown) => {
+            self.postMessage({ type: "result", id: msg.id, move: -1, error: String(err) });
+        });
+        return;
+    }
+    if (msg.type === "evaluate") {
+        const run = ready ?? Promise.reject(new Error("solver not initialized"));
+        run.then(() => {
+            const result = blackHoleEvaluateMoves(msg.cells);
+            self.postMessage({ type: "result", id: msg.id, move: -1, ...result });
         }).catch((err: unknown) => {
             self.postMessage({ type: "result", id: msg.id, move: -1, error: String(err) });
         });

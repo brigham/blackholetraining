@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Build the Black Hole smallgame solver to WebAssembly and copy it (plus Go's
-# JS glue and the opening book) into public/ for the PWA to load.
+# Build the Black Hole solvers to WebAssembly and copy them (plus Go's JS glue
+# and the opening book) into public/ for the PWA to load. Two binaries are
+# produced: solver.wasm (5-row, smallgame, used by the AI and hints) and
+# solver6.wasm (6-row, used only for the per-cell hint overlay).
 #
 # Usage:
 #   npm run build:solver            # rebuild solver.wasm + wasm_exec.js
@@ -13,8 +15,11 @@ BOOK_DEPTH="${BOOK_DEPTH:-4}"
 
 cd "$GO_REPO"
 
-echo "Building solver.wasm (smallgame)..."
+echo "Building solver.wasm (smallgame, 5-row)..."
 GOOS=js GOARCH=wasm go build -tags smallgame -o "$PUBLIC_DIR/solver.wasm" ./cmd/wasm
+
+echo "Building solver6.wasm (6-row)..."
+GOOS=js GOARCH=wasm go build -o "$PUBLIC_DIR/solver6.wasm" ./cmd/wasm
 
 echo "Copying wasm_exec.js..."
 WASM_EXEC="$(go env GOROOT)/lib/wasm/wasm_exec.js"
@@ -31,4 +36,4 @@ if [ "${1:-}" = "--book" ]; then
 fi
 
 echo "Done. Artifacts in $PUBLIC_DIR:"
-ls -la "$PUBLIC_DIR/solver.wasm" "$PUBLIC_DIR/wasm_exec.js" "$PUBLIC_DIR/smallgame_book.jsonl" 2>/dev/null || true
+ls -la "$PUBLIC_DIR/solver.wasm" "$PUBLIC_DIR/solver6.wasm" "$PUBLIC_DIR/wasm_exec.js" "$PUBLIC_DIR/smallgame_book.jsonl" 2>/dev/null || true

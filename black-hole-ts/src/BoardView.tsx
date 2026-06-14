@@ -1,13 +1,15 @@
 import React from 'react';
 import { Board, around } from './black_hole_game';
+import type { Hint } from './useSolverHints';
 import './BlackHole.css';
 
 interface BoardViewProps {
     board: Board;
     onCellClick: (row: number, col: number) => void;
+    hints?: Map<string, Hint>;
 }
 
-const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick }) => {
+const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints }) => {
     let blackHoleRow = -1;
     let blackHoleCol = -1;
     let suckedInCells = new Set<string>();
@@ -51,13 +53,17 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick }) => {
             cellClass += ' sucked-in';
         }
 
+        const hint = !gameOver && value === 0 ? hints?.get(cellKey) : undefined;
+
         return (
             <div
                 key={cellKey}
                 className={`cell ${cellClass}`}
                 onClick={() => onCellClick(row, col)}
             >
-                {displayValue}
+                {hint
+                    ? <span className={`hint hint-${hint.toLowerCase()}`}>{hint}</span>
+                    : displayValue}
             </div>
         );
     };
