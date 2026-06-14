@@ -1,6 +1,5 @@
 import {Board} from "./black_hole_game";
 import {useEffect, useState} from "react";
-import * as Sentry from "@sentry/react";
 import {getModelSession, runInference, type Opponent} from "./modelService";
 import {getSolverMove, getSolverReady} from "./solverService";
 
@@ -46,7 +45,6 @@ export function ModelLoader({board, setBoard, players, opponent}: ModelLoaderPro
             .catch(err => {
                 if (!isCancelled) {
                     const errorObject = err instanceof Error ? err : new Error(String(err));
-                    Sentry.captureException(errorObject);
                     setError(errorObject);
                     setStatus("error");
                 }
@@ -88,7 +86,6 @@ export function ModelLoader({board, setBoard, players, opponent}: ModelLoaderPro
                 setStatus("ready");
             } catch (err) {
                 const errorObject = err instanceof Error ? err : new Error(String(err));
-                Sentry.captureException(errorObject);
                 setError(errorObject);
                 setStatus("error");
             }
