@@ -69,11 +69,14 @@ export default function Tutorial({onFinish}: TutorialProps) {
         });
         stepFunctions.set('MAIN_GAME', async () => {
             let myBoard = board;
-            for (let i = 0; i < 19; i++) {
+            // Play randomly until only two spots remain (the player may have
+            // already played the first move themselves during INTRO).
+            while (myBoard.filled < 19) {
                 const {row, col} = pickUnfilledCell(myBoard);
                 myBoard = myBoard.play(row, col);
                 setBoard(myBoard);
                 // Speed up play as we go on.
+                const i = myBoard.filled;
                 let delay: number = 750;
                 if (i > 4) {
                     delay = 250;
@@ -151,8 +154,13 @@ export default function Tutorial({onFinish}: TutorialProps) {
     const showScore = step === 'SCORE' || step === 'DONE';
 
     function pickACell(row: number, col: number) {
-        if (step === 'TWO_SPOTS_LEFT') {
-            board.play(row, col);
+        if (step === 'INTRO') {
+            // The player's first tap plays the opening move, then we kick off
+            // the random demo play.
+            setBoard(board.play(row, col));
+            setStep('MAIN_GAME');
+        } else if (step === 'TWO_SPOTS_LEFT') {
+            setBoard(board.play(row, col));
             advance();
         }
     }
@@ -206,6 +214,8 @@ export default function Tutorial({onFinish}: TutorialProps) {
         </div>
 
         <div className="button-group">
+            {step === 'INTRO' &&
+                <p><b>Tap any spot to make the first move!</b></p>}
             {step === 'TWO_SPOTS_LEFT' &&
                 <p><b>Pick the last cell and finish the game!</b></p>}
             <button onClick={advance}
