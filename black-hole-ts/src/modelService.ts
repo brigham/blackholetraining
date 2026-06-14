@@ -25,6 +25,14 @@ export interface ModelDetails {
     arch: ModelArch;
 }
 
+/**
+ * An AI opponent: either an ONNX model (default 6-row board) or the Go WASM
+ * perfect solver (small board). Both ultimately yield a [row, col] move.
+ */
+export type Opponent =
+    | { kind: 'model'; model: ModelDetails }
+    | { kind: 'solver'; name: string };
+
 export const MODELS: ModelDetails[] = [
     {
         "path": "./maskable_ppo_black_hole_model_v0.ort",
@@ -234,7 +242,7 @@ const ARCH_HANDLERS: Record<ModelArch, ArchHandlers> = {
                     let safe = false;
                     if (val !== 0) {
                         safe = true;
-                        for (const nb of around(row, col)) {
+                        for (const nb of around(row, col, board.rows)) {
                             if (board.at(nb.row, nb.col) === 0) {
                                 safe = false;
                                 break;

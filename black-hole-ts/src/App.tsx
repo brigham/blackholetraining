@@ -1,23 +1,37 @@
 import {useMemo, useState} from 'react'
 import './App.css'
 import BlackHoleGame from "./BlackHole.tsx";
-import {Board} from './black_hole_game';
+import {Board, DEFAULT_BOARD_ROWS} from './black_hole_game';
 import {ModelLoader} from "./ModelLoader";
 import Tutorial from "./Tutorial";
-import {type ModelDetails, MODELS} from "./modelService";
+import {type ModelDetails, type Opponent, MODELS} from "./modelService";
 
 type Page = 'SETUP' | 'TUTORIAL' | 'GAME';
 
 type ConfigureOptions = { 'destination': Page };
 
+const SMALL_BOARD_ROWS = 5;
+
 function App() {
-    const [board, setBoard] = useState(new Board());
+    const [boardSize, setBoardSize] = useState<number>(DEFAULT_BOARD_ROWS);
+    const [board, setBoard] = useState(() => new Board(DEFAULT_BOARD_ROWS));
     const [page, setPage] = useState<Page>('SETUP');
     const [aiPlayers, setAiPlayers] = useState<(1 | 2)[]>([2]);
     const [playerName, setPlayerName] = useState('Player');
     const [sawTutorial, setSawTutorial] = useState(false);
     const [selectedModel, setSelectedModel] = useState<ModelDetails>(MODELS.find(m => m.difficulty === 'medium') || MODELS[0]);
     const [allowUndo, setAllowUndo] = useState(false);
+
+    const isSmallBoard = boardSize === SMALL_BOARD_ROWS;
+
+    // On the small board the trained models don't apply; use the perfect solver.
+    const opponent = useMemo<Opponent>(() => (
+        isSmallBoard
+            ? {kind: 'solver', name: 'Perfect Solver'}
+            : {kind: 'model', model: selectedModel}
+    ), [isSmallBoard, selectedModel]);
+
+    const opponentLabel = 'the AI';
 
     function configure(aiPlayers: (1 | 2)[], options?: ConfigureOptions) {
         options = options || {'destination': !sawTutorial ? 'TUTORIAL' : 'GAME'};
@@ -26,7 +40,7 @@ function App() {
         if (options.destination === 'TUTORIAL') {
             setSawTutorial(true);
         }
-        setBoard(new Board());
+        setBoard(new Board(boardSize));
     }
 
     const derivedPlayerNames = useMemo((): [string, string] => {
@@ -52,7 +66,7 @@ function App() {
                     />
                 </section>
                 <section id="center">
-                    <ModelLoader board={board} setBoard={setBoard} players={aiPlayers} model={selectedModel}/>
+                    <ModelLoader board={board} setBoard={setBoard} players={aiPlayers} opponent={opponent}/>
                 </section>
                 <section id="center">
                     <button onClick={() => setPage('SETUP')}>Change Settings</button>
@@ -68,12 +82,23 @@ function App() {
                                onChange={(e) => setPlayerName(e.target.value)}/>
                     </div>
                     <div className="setup-option">
+                        <h3>Board Size</h3>
+                        <div className="button-group">
+                            <button className={!isSmallBoard ? "selected" : ""}
+                                    onClick={() => setBoardSize(DEFAULT_BOARD_ROWS)}
+                            >Standard <small>({DEFAULT_BOARD_ROWS}-row)</small></button>
+                            <button className={isSmallBoard ? "selected" : ""}
+                                    onClick={() => setBoardSize(SMALL_BOARD_ROWS)}
+                            >Small <small>({SMALL_BOARD_ROWS}-row)</small></button>
+                        </div>
+                    </div>
+                    <div className="setup-option">
                         <h3>Game Mode</h3>
                         <div className="button-group">
                             <button onClick={() => configure([])}>Two-Player Game</button>
-                            <button onClick={() => configure([2])}>Play the AI (You're Player 1)</button>
-                            <button onClick={() => configure([1])}>Play the AI (You're Player 2)</button>
-                            <button onClick={() => configure([1, 2], {'destination': 'GAME'})}>Watch the AI Play
+                            <button onClick={() => configure([2])}>Play {opponentLabel} (You're Player 1)</button>
+                            <button onClick={() => configure([1])}>Play {opponentLabel} (You're Player 2)</button>
+                            <button onClick={() => configure([1, 2], {'destination': 'GAME'})}>Watch {opponentLabel} Play
                                 Itself
                             </button>
                         </div>
@@ -81,16 +106,22 @@ function App() {
                     <div className="setup-option">
                         <h3>AI Version</h3>
                         <div className="button-group">
-                            {MODELS.map(model => (
-                                <button
-                                    key={model.path}
-                                    className={selectedModel.path === model.path ? "selected" : ""}
-                                    onClick={() => setSelectedModel(model)}
-                                >
-                                    {model.difficulty.charAt(0).toUpperCase() + model.difficulty.slice(1)}
-                                    <small>({model.name})</small>
+                            {isSmallBoard ? (
+                                <button className="selected">
+                                    Perfect AI
                                 </button>
-                            ))}
+                            ) : (
+                                MODELS.map(model => (
+                                    <button
+                                        key={model.path}
+                                        className={selectedModel.path === model.path ? "selected" : ""}
+                                        onClick={() => setSelectedModel(model)}
+                                    >
+                                        {model.difficulty.charAt(0).toUpperCase() + model.difficulty.slice(1)}
+                                        <small>({model.name})</small>
+                                    </button>
+                                ))
+                            )}
                         </div>
                     </div>
                     <div className="setup-option">

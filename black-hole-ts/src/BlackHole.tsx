@@ -33,7 +33,7 @@ const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNam
     };
 
     const handleRestart = () => {
-        setBoard(new Board());
+        setBoard(new Board(board.rows));
         setHistory([]);
     };
 

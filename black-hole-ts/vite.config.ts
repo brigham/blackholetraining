@@ -19,7 +19,7 @@ export default defineConfig({
     }),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'icons.svg', 'maskable_ppo_*.ort'],
+      includeAssets: ['favicon.svg', 'icons.svg', 'maskable_ppo_*.ort', 'solver.wasm', 'wasm_exec.js', 'smallgame_book.jsonl'],
       manifest: {
         name: 'Black Hole AI',
         short_name: 'Black Hole',
@@ -47,7 +47,7 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,ort,wasm,mjs}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,ort,wasm,mjs,jsonl}'],
         // Increase maximum size for caching large model files and WASM (up to 30MB)
         maximumFileSizeToCacheInBytes: 30 * 1024 * 1024,
       }

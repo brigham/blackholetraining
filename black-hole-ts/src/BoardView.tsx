@@ -15,7 +15,7 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick }) => {
     const gameOver = board.isGameOver();
 
     if (gameOver) {
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < board.rows; i++) {
             for (let j = 0; j <= i; j++) {
                 if (board.at(i, j) === 0) {
                     blackHoleRow = i;
@@ -25,7 +25,7 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick }) => {
             }
         }
         if (blackHoleRow !== -1 && blackHoleCol !== -1) {
-            for (const cell of around(blackHoleRow, blackHoleCol)) {
+            for (const cell of around(blackHoleRow, blackHoleCol, board.rows)) {
                 suckedInCells.add(`${cell.row}-${cell.col}`);
             }
         }
@@ -64,7 +64,7 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick }) => {
 
     const renderBoard = () => {
         const rows = [];
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < board.rows; i++) {
             const cellsInRow = [];
             for (let j = 0; j <= i; j++) {
                 cellsInRow.push(renderCell(i, j));

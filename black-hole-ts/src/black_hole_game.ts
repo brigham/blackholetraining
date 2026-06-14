@@ -26,12 +26,15 @@ export class GameInProgressError extends Error {
     }
 }
 
+export const DEFAULT_BOARD_ROWS = 6;
+
 export class Board {
     private readonly _cells: ReadonlyArray<ReadonlyArray<number>>;
     private readonly _filled: number;
     private readonly _sparse_scoring: boolean;
 
     constructor(
+        rows: number = DEFAULT_BOARD_ROWS,
         cells?: ReadonlyArray<ReadonlyArray<number>>,
         filled: number = 0,
         sparseScoring: boolean = false
@@ -40,13 +43,28 @@ export class Board {
             this._cells = cells;
         } else {
             const initialCells: number[][] = [];
-            for (let i = 1; i <= 6; i++) {
+            for (let i = 1; i <= rows; i++) {
                 initialCells.push(new Array(i).fill(0));
             }
             this._cells = initialCells;
         }
         this._filled = filled;
         this._sparse_scoring = sparseScoring;
+    }
+
+    /** Number of rows on the (triangular) board. */
+    public get rows(): number {
+        return this._cells.length;
+    }
+
+    /** Total number of cells on the board. */
+    public get cellCount(): number {
+        return this._cells.length * (this._cells.length + 1) / 2;
+    }
+
+    /** Number of cells filled so far. */
+    public get filled(): number {
+        return this._filled;
     }
 
     public nextMove(): number {
@@ -69,7 +87,7 @@ export class Board {
             throw new FilledCellError();
         }
 
-        if (this._filled >= 20) {
+        if (this.isGameOver()) {
             throw new GameOverError();
         }
 
@@ -84,7 +102,7 @@ export class Board {
             }
         }
 
-        return new Board(cells, this._filled + 1, this._sparse_scoring);
+        return new Board(this.rows, cells, this._filled + 1, this._sparse_scoring);
     }
 
     public at(row: number, col: number): number {
@@ -95,7 +113,7 @@ export class Board {
     }
 
     public isGameOver(): boolean {
-        return this._filled >= 20;
+        return this._filled >= this.cellCount - 1;
     }
 
     private _lockedInScore(): { player1: number, player2: number } {
@@ -108,7 +126,7 @@ export class Board {
                     continue;
                 }
                 let isLockedIn = true;
-                for (const cell of around(i, j)) {
+                for (const cell of around(i, j, this.rows)) {
                     if (this._cells[cell.row][cell.col] === 0) {
                         isLockedIn = false;
                         break;
@@ -133,7 +151,7 @@ export class Board {
     }
 
     public scores(): { player1: number, player2: number } {
-        if (this._sparse_scoring && this._filled < 20) {
+        if (this._sparse_scoring && !this.isGameOver()) {
             throw new GameInProgressError();
         }
 
@@ -166,7 +184,7 @@ export class Board {
         let player1Score = 0;
         let player2Score = 0;
         
-        for (const cell of around(row, col)) {
+        for (const cell of around(row, col, this.rows)) {
             const val = this._cells[cell.row][cell.col];
             if (val > 0) {
                 player2Score += val; // Player 2 gets points for sucking Player 1 in
@@ -184,7 +202,7 @@ export interface Cell {
     col: number;
 }
 
-export function* around(row: number, col: number): Generator<Cell> {
+export function* around(row: number, col: number, rows: number = DEFAULT_BOARD_ROWS): Generator<Cell> {
     if (row - 1 >= 0) {
         if (col - 1 >= 0) {
             yield { row: row - 1, col: col - 1 };
@@ -202,7 +220,7 @@ export function* around(row: number, col: number): Generator<Cell> {
         yield { row: row, col: col + 1 };
     }
 
-    if (row + 1 < 6) {
+    if (row + 1 < rows) {
         yield { row: row + 1, col: col };
         if (col + 1 <= row + 1) {
             yield { row: row + 1, col: col + 1 };
