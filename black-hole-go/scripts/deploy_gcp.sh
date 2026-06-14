@@ -165,10 +165,18 @@ if [ -n "$RUNNING_PIDS" ]; then
         sleep "$SAFE_STOP_POLL_INTERVAL"
         elapsed=$((elapsed + SAFE_STOP_POLL_INTERVAL))
     done
-
-    echo "Uploading local book/progress/status from the stopped VM before restoring from GCS..."
-    gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "if [ -f ~/$BOOK_FILE ]; then gsutil cp ~/$BOOK_FILE gs://$BUCKET_NAME/$BOOK_FILE; fi; if [ -f ~/$BOOK_FILE.progress.jsonl ]; then gsutil cp ~/$BOOK_FILE.progress.jsonl gs://$BUCKET_NAME/$BOOK_FILE.progress.jsonl; fi; if [ -f ~/$STATUS_FILE ]; then gsutil cp ~/$STATUS_FILE gs://$BUCKET_NAME/$STATUS_FILE; fi"
 fi
+
+# Always push any on-VM artifacts up to GCS before the restore below. By this
+# point no solver is running (we either stopped it above or none was running),
+# so the VM's files are static and as fresh as anything that exists. Doing this
+# unconditionally guarantees the bucket is at-least-as-new as the VM, so the
+# GCS->VM restore can never overwrite a newer on-VM file with an older bucket
+# copy. This matters most when no solver was running (crash, or a preserved-disk
+# preemption with TERMINATED_INSTANCE_ACTION=start), where the running-job
+# branch above -- and its re-upload -- is skipped entirely.
+echo "Preserving any newer on-VM artifacts to GCS before restoring..."
+gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "if [ -f ~/$BOOK_FILE ]; then gsutil cp ~/$BOOK_FILE gs://$BUCKET_NAME/$BOOK_FILE; fi; if [ -f ~/$BOOK_FILE.progress.jsonl ]; then gsutil cp ~/$BOOK_FILE.progress.jsonl gs://$BUCKET_NAME/$BOOK_FILE.progress.jsonl; fi; if [ -f ~/$STATUS_FILE ]; then gsutil cp ~/$STATUS_FILE gs://$BUCKET_NAME/$STATUS_FILE; fi; if [ -f ~/$TT_FILE ]; then gsutil cp ~/$TT_FILE gs://$BUCKET_NAME/$TT_FILE; fi; if [ -d ~/$TT_SHARDS_DIR ]; then gsutil -m rsync -r ~/$TT_SHARDS_DIR gs://$BUCKET_NAME/$TT_SHARDS_DIR; fi"
 
 echo "--- 4. Initializing Files and Resuming from GCS ---"
 # Upload the binary
@@ -185,22 +193,48 @@ gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --com
 echo "Checking VM GCS write access..."
 gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "echo ok > /tmp/black-hole-gcs-check && gsutil cp /tmp/black-hole-gcs-check gs://$BUCKET_NAME/black-hole-gcs-check && rm /tmp/black-hole-gcs-check"
 
-# Also upload local artifacts if present to seed the VM.
+# Also upload local artifacts if present to seed the VM, but only when the VM
+# does not already have that artifact from the GCS restore above. Seeding
+# unconditionally would let an older dev-machine copy clobber the fresher file
+# the VM just restored, re-introducing the older-overwrites-newer problem the
+# pre-restore upload step guards against. The remote "test ! -e" succeeds only
+# when the path is absent on the VM.
+vm_missing() {
+    gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "test ! -e ~/$1" >/dev/null 2>&1
+}
 if [ -f "$TT_FILE" ]; then
-    echo "Uploading local $TT_FILE to seed search..."
-    gcloud compute scp "$TT_FILE" "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
+    if vm_missing "$TT_FILE"; then
+        echo "Uploading local $TT_FILE to seed search..."
+        gcloud compute scp "$TT_FILE" "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
+    else
+        echo "VM already has $TT_FILE from restore; skipping local seed."
+    fi
 fi
 if [ -d "$TT_SHARDS_DIR" ]; then
-    echo "Uploading local $TT_SHARDS_DIR to seed search..."
-    gcloud compute scp --recurse "$TT_SHARDS_DIR" "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
+    # The restore step always `mkdir -p`s the shard dir, so test its contents
+    # (any shard_*.bin) rather than mere existence to decide whether GCS seeded it.
+    if gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "! ls ~/$TT_SHARDS_DIR/shard_*.bin >/dev/null 2>&1" >/dev/null 2>&1; then
+        echo "Uploading local $TT_SHARDS_DIR to seed search..."
+        gcloud compute scp --recurse "$TT_SHARDS_DIR" "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
+    else
+        echo "VM already has $TT_SHARDS_DIR shards from restore; skipping local seed."
+    fi
 fi
 if [ -f "$BOOK_FILE" ]; then
-    echo "Uploading local $BOOK_FILE to seed opening book..."
-    gcloud compute scp "$BOOK_FILE" "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
+    if vm_missing "$BOOK_FILE"; then
+        echo "Uploading local $BOOK_FILE to seed opening book..."
+        gcloud compute scp "$BOOK_FILE" "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
+    else
+        echo "VM already has $BOOK_FILE from restore; skipping local seed."
+    fi
 fi
 if [ -f "$BOOK_FILE.progress.jsonl" ]; then
-    echo "Uploading local $BOOK_FILE.progress.jsonl to seed opening book progress..."
-    gcloud compute scp "$BOOK_FILE.progress.jsonl" "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
+    if vm_missing "$BOOK_FILE.progress.jsonl"; then
+        echo "Uploading local $BOOK_FILE.progress.jsonl to seed opening book progress..."
+        gcloud compute scp "$BOOK_FILE.progress.jsonl" "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
+    else
+        echo "VM already has $BOOK_FILE.progress.jsonl from restore; skipping local seed."
+    fi
 fi
 
 echo "--- 5. Starting Search in Background ---"
