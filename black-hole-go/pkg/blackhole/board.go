@@ -271,6 +271,10 @@ func (b *MutableBoard) Mask() uint32 {
 	return b.mask
 }
 
+func (b *MutableBoard) Cells() [CellCount]int8 {
+	return b.cells
+}
+
 func (b *MutableBoard) GetNeighbors(idx int) []int8 {
 	var res []int8
 	for i := int8(0); i < neighborCounts[idx]; i++ {

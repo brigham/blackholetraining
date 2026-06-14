@@ -694,6 +694,14 @@ func transformBookEntryForBoard(entry BookEntry, board *MutableBoard) (BookEntry
 	return BookEntry{}, false
 }
 
+func TransformBookEntryForBoard(entry BookEntry, board *MutableBoard) (BookEntry, bool) {
+	return transformBookEntryForBoard(entry, board)
+}
+
+func TransformBookProgressMoveForBoard(entry BookProgressEntry, board *MutableBoard) (int8, bool) {
+	return transformMoveForCells(entry.Cells, entry.Move, board)
+}
+
 func entryMatchesBoardSymmetry(entry BookEntry, board *MutableBoard, symmetry int) bool {
 	return cellsMatchBoardSymmetry(entry.Cells, board, symmetry)
 }

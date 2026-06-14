@@ -83,6 +83,12 @@ Set `WATCH_LOGS=1` to also tail `solve_v3.log` over SSH:
 WATCH_LOGS=1 scripts/watch_gcp.sh
 ```
 
+`watch_gcp.sh` treats a non-complete status file whose `updated_at` timestamp is
+older than `WATCH_STALE_AFTER` seconds as stale, then verifies the VM state with
+`gcloud compute instances describe`. The default stale threshold is `180`
+seconds, and verification is rate-limited by `WATCH_VERIFY_INTERVAL`, which
+defaults to `60` seconds. Set `WATCH_STALE_AFTER=0` to disable this check.
+
 The status file includes:
 
 - phase, elapsed time, hostname, pid

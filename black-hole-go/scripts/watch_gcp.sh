@@ -6,10 +6,15 @@ ZONE="${GCP_ZONE:-us-central1-a}"
 INSTANCE_NAME="${GCP_INSTANCE_NAME:-black-hole-solver}"
 BUCKET_NAME="${GCS_BUCKET:-black-hole-checkpoints-$PROJECT_ID}"
 STATUS_FILE="${STATUS_FILE:-status_v3.json}"
+BOOK_FILE="${BOOK_FILE:-book_v3.jsonl}"
 REMOTE_LOG="${REMOTE_LOG:-solve_v3.log}"
 INTERVAL="${WATCH_INTERVAL:-30}"
 WATCH_LOGS="${WATCH_LOGS:-0}"
 WATCH_FORMAT="${WATCH_FORMAT:-human}"
+WATCH_STALE_AFTER="${WATCH_STALE_AFTER:-180}"
+WATCH_VERIFY_INTERVAL="${WATCH_VERIFY_INTERVAL:-60}"
+BOOKVIZ_ADDR="${BOOKVIZ_ADDR:-127.0.0.1:8787}"
+BOOKVIZ_DEPTH="${BOOKVIZ_DEPTH:--1}"
 
 # frontier_total d = number of distinct canonical positions at ply d for the
 # 6-row board. A book of depth d is solved by exhaustively solving these ply-d
@@ -49,15 +54,139 @@ fmt_eta() {
     }'
 }
 
+parse_rfc3339_epoch() {
+    local value="$1"
+
+    if date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$value" "+%s" >/dev/null 2>&1; then
+        date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$value" "+%s"
+        return 0
+    fi
+
+    date -u -d "$value" "+%s" 2>/dev/null
+}
+
+fmt_age() {
+    awk -v s="${1:-0}" 'BEGIN{
+        if (s < 0) s = 0;
+        d = int(s/86400); s -= d*86400;
+        h = int(s/3600);  s -= h*3600;
+        m = int(s/60);
+        if (d > 0)      printf "%dd %dh %dm", d, h, m;
+        else if (h > 0) printf "%dh %dm", h, m;
+        else            printf "%dm", m;
+    }'
+}
+
+verify_instance_for_stale_status() {
+    local age="$1"
+    local now="$2"
+    local status
+
+    if [ "$((now - LAST_VERIFY_AT))" -lt "$WATCH_VERIFY_INTERVAL" ] && [ -n "$STALE_STATUS_MESSAGE" ]; then
+        return 0
+    fi
+
+    LAST_VERIFY_AT="$now"
+    if status="$(gcloud compute instances describe "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --format='value(status)' 2>/dev/null)"; then
+        case "$status" in
+            TERMINATED)
+                STALE_STATUS_MESSAGE="WARNING: status has not updated for $(fmt_age "$age"); verified VM $INSTANCE_NAME is TERMINATED."
+                ;;
+            RUNNING)
+                STALE_STATUS_MESSAGE="WARNING: status has not updated for $(fmt_age "$age"); verified VM $INSTANCE_NAME is RUNNING. The solver or GCS sync may be stuck."
+                ;;
+            *)
+                STALE_STATUS_MESSAGE="WARNING: status has not updated for $(fmt_age "$age"); verified VM $INSTANCE_NAME status is $status."
+                ;;
+        esac
+    else
+        STALE_STATUS_MESSAGE="WARNING: status has not updated for $(fmt_age "$age"); VM $INSTANCE_NAME could not be described in $PROJECT_ID/$ZONE."
+    fi
+}
+
+update_stale_status_message() {
+    local updated_at phase updated_epoch now age
+
+    if [ "$WATCH_STALE_AFTER" -le 0 ]; then
+        STALE_STATUS_MESSAGE=""
+        return 0
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+        STALE_STATUS_MESSAGE=""
+        return 0
+    fi
+
+    updated_at="$(jq -r '.updated_at // empty' "$TMP_STATUS")"
+    phase="$(jq -r '.phase // empty' "$TMP_STATUS")"
+    if [ -z "$updated_at" ] || [ "$phase" = "complete" ]; then
+        STALE_STATUS_MESSAGE=""
+        return 0
+    fi
+
+    if ! updated_epoch="$(parse_rfc3339_epoch "$updated_at")"; then
+        STALE_STATUS_MESSAGE="WARNING: could not parse status updated_at timestamp: $updated_at"
+        return 0
+    fi
+
+    now="$(date -u "+%s")"
+    age=$((now - updated_epoch))
+    if [ "$age" -ge "$WATCH_STALE_AFTER" ]; then
+        verify_instance_for_stale_status "$age" "$now"
+    else
+        STALE_STATUS_MESSAGE=""
+    fi
+}
+
 TMP_STATUS="$(mktemp "${TMPDIR:-/tmp}/black-hole-status.XXXXXX")"
+TMP_VISUAL_DIR=""
 TAIL_PID=""
+BOOKVIZ_PID=""
+BOOK_GENERATION=""
+BOOK_PROGRESS_GENERATION=""
+LAST_VERIFY_AT=0
+STALE_STATUS_MESSAGE=""
 cleanup() {
     rm -f "$TMP_STATUS"
     if [ -n "$TAIL_PID" ]; then
         kill "$TAIL_PID" >/dev/null 2>&1 || true
     fi
+    if [ -n "$BOOKVIZ_PID" ]; then
+        kill "$BOOKVIZ_PID" >/dev/null 2>&1 || true
+    fi
+    if [ -n "$TMP_VISUAL_DIR" ]; then
+        rm -rf "$TMP_VISUAL_DIR"
+    fi
 }
 trap cleanup EXIT
+
+sync_visual_if_changed() {
+    local url="$1"
+    local dest="$2"
+    local generation_var="$3"
+    local generation
+    local current
+
+    generation="$(gsutil stat "$url" 2>/dev/null | awk '/Generation:/ { print $2; exit }')"
+    if [ -z "$generation" ]; then
+        return 0
+    fi
+
+    eval "current=\${$generation_var:-}"
+    if [ "$generation" = "$current" ] && [ -f "$dest" ]; then
+        return 0
+    fi
+
+    if gsutil cp "$url" "$dest" >/dev/null 2>&1; then
+        eval "$generation_var=\$generation"
+        echo "Updated $(basename "$dest") generation $generation"
+    fi
+}
+
+sync_visual_inputs() {
+    gsutil cp "gs://$BUCKET_NAME/$STATUS_FILE" "$TMP_VISUAL_DIR/$STATUS_FILE" >/dev/null 2>&1 || true
+    sync_visual_if_changed "gs://$BUCKET_NAME/$BOOK_FILE" "$TMP_VISUAL_DIR/$BOOK_FILE" BOOK_GENERATION
+    sync_visual_if_changed "gs://$BUCKET_NAME/$BOOK_FILE.progress.jsonl" "$TMP_VISUAL_DIR/$BOOK_FILE.progress.jsonl" BOOK_PROGRESS_GENERATION
+}
 
 if [ "$WATCH_LOGS" = "1" ]; then
     gcloud compute ssh "$INSTANCE_NAME" \
@@ -67,11 +196,47 @@ if [ "$WATCH_LOGS" = "1" ]; then
     TAIL_PID="$!"
 fi
 
+if [ "$WATCH_FORMAT" = "visual" ]; then
+    TMP_VISUAL_DIR="$(mktemp -d "${TMPDIR:-/tmp}/black-hole-bookviz.XXXXXX")"
+    echo "Syncing visualizer inputs into $TMP_VISUAL_DIR"
+    sync_visual_inputs
+    echo "Starting book visualizer at http://$BOOKVIZ_ADDR"
+    go run ./cmd/bookviz \
+        -dir "$TMP_VISUAL_DIR" \
+        -book "$BOOK_FILE" \
+        -status "$STATUS_FILE" \
+        -depth "$BOOKVIZ_DEPTH" \
+        -addr "$BOOKVIZ_ADDR" &
+    BOOKVIZ_PID="$!"
+    sleep 1
+    if ! kill -0 "$BOOKVIZ_PID" >/dev/null 2>&1; then
+        echo "Book visualizer exited during startup."
+        exit 1
+    fi
+    echo "Open http://$BOOKVIZ_ADDR in your browser."
+    echo "Refreshing GCS inputs every ${INTERVAL}s. Press Ctrl-C to stop."
+    while true; do
+        sync_visual_inputs
+        if [ -f "$TMP_VISUAL_DIR/$STATUS_FILE" ]; then
+            cp "$TMP_VISUAL_DIR/$STATUS_FILE" "$TMP_STATUS"
+            update_stale_status_message
+            if [ -n "$STALE_STATUS_MESSAGE" ]; then
+                echo "$STALE_STATUS_MESSAGE"
+            fi
+        fi
+        sleep "$INTERVAL"
+    done
+fi
+
 while true; do
     if gsutil cp "gs://$BUCKET_NAME/$STATUS_FILE" "$TMP_STATUS" >/dev/null 2>&1; then
+        update_stale_status_message
         if command -v jq >/dev/null 2>&1; then
             if [ "$WATCH_FORMAT" = "json" ]; then
                 jq '.' "$TMP_STATUS"
+                if [ -n "$STALE_STATUS_MESSAGE" ]; then
+                    echo "$STALE_STATUS_MESSAGE" >&2
+                fi
             else
                 # --- Book-completion ETA (frontier-based) ---
                 DEPTH="$(jq -r '.book.depth // empty' "$TMP_STATUS")"
@@ -165,9 +330,16 @@ while true; do
                   "  Last sync: \(.last_sync.path // "none") -> \(.last_sync.destination // "n/a")    duration \(.last_sync.duration_millis // 0)ms",
                   (if .last_sync.error then "  Sync error: \(.last_sync.error)" else "  Sync error: none" end)
                 ' "$TMP_STATUS"
+                if [ -n "$STALE_STATUS_MESSAGE" ]; then
+                    echo ""
+                    echo "$STALE_STATUS_MESSAGE"
+                fi
             fi
         else
             cat "$TMP_STATUS"
+            if [ -n "$STALE_STATUS_MESSAGE" ]; then
+                echo "$STALE_STATUS_MESSAGE"
+            fi
         fi
     else
         echo "No status yet at gs://$BUCKET_NAME/$STATUS_FILE"
