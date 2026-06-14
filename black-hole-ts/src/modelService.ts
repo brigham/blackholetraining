@@ -53,10 +53,10 @@ export const MODELS: ModelDetails[] = [
         "arch": "ARCH_128_x_128"
     },
     {
-        "path": "./maskable_ppo_2_black_hole_model.ort",
-        "name": "gen2_v0",
+        "path": "./test_long_training_steps.ort",
+        "name": "gen2_26_v2aa",
         "difficulty": "experimental",
-        "arch": "ARCH_CNN_23_6_6"
+        "arch": "ARCH_CNN_26_6_6"
     }
 ];
 
