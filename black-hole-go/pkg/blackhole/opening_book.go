@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"strconv"
@@ -258,37 +259,56 @@ func loadBookProgress(filename string, useWinLoss bool) (map[uint64][]BookProgre
 	return progress, count, nil
 }
 
+// LoadOpeningBookFromReader parses an opening book from r (JSONL, one BookEntry
+// per line). It mirrors LoadOpeningBook but reads from an io.Reader, which is
+// needed in environments without a usable filesystem (e.g. WebAssembly).
+func LoadOpeningBookFromReader(r io.Reader, useWinLoss bool) (*OpeningBook, error) {
+	entries, err := parseOpeningBook(r, useWinLoss)
+	if err != nil {
+		return nil, err
+	}
+	return &OpeningBook{entries: entries}, nil
+}
+
 func loadOpeningBook(filename string, useWinLoss bool) (map[uint64]BookEntry, int, error) {
-	entries := make(map[uint64]BookEntry)
 	f, err := os.Open(filename)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return entries, 0, nil
+			return make(map[uint64]BookEntry), 0, nil
 		}
 		return nil, 0, err
 	}
 	defer f.Close()
 
-	scanner := bufio.NewScanner(f)
+	entries, err := parseOpeningBook(f, useWinLoss)
+	if err != nil {
+		return nil, 0, err
+	}
+	return entries, len(entries), nil
+}
+
+func parseOpeningBook(r io.Reader, useWinLoss bool) (map[uint64]BookEntry, error) {
+	entries := make(map[uint64]BookEntry)
+	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 1024), 1<<20)
 	for scanner.Scan() {
 		var entry BookEntry
 		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		if entry.Version != OpeningBookVersion || entry.UseWinLoss != useWinLoss {
 			continue
 		}
 		hash, err := strconv.ParseUint(entry.Hash, 16, 64)
 		if err != nil {
-			return nil, 0, fmt.Errorf("invalid book hash %q: %w", entry.Hash, err)
+			return nil, fmt.Errorf("invalid book hash %q: %w", entry.Hash, err)
 		}
 		entries[hash] = entry
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	return entries, len(entries), nil
+	return entries, nil
 }
 
 func (b *openingBookBuilder) solveBookPositionWithFrontier(board *MutableBoard, line []int8) (int, error) {

@@ -1,0 +1,148 @@
+//go:build js && wasm
+
+// Command wasm exposes the Black Hole solver to JavaScript via WebAssembly.
+//
+// Build (small 5-row board):
+//
+//	GOOS=js GOARCH=wasm go build -tags smallgame -o solver.wasm ./cmd/wasm
+//
+// It registers two functions on globalThis:
+//
+//	blackHoleLoadBook(jsonl string) -> {ok: bool, error?: string}
+//	    Loads an opening book (JSONL text) used to answer lookups instantly.
+//
+//	blackHoleSolve(cells number[]) -> {move: number, score: number}
+//	    cells is a length-CellCount array of piece values indexed by triangular
+//	    cell index (row*(row+1)/2 + col): 0 = empty, positive = player 1,
+//	    negative = player 2. Returns the chosen cell index and its score, or
+//	    {move: -1} if the position is terminal / has no legal move.
+package main
+
+import (
+	"strings"
+	"syscall/js"
+
+	"github.com/brigham/blackholetraining/black-hole-go/pkg/blackhole"
+)
+
+// book holds the optional opening book; nil means "always solve live".
+var book *blackhole.OpeningBook
+
+func main() {
+	js.Global().Set("blackHoleLoadBook", js.FuncOf(loadBook))
+	js.Global().Set("blackHoleSolve", js.FuncOf(solve))
+	// Keep the Go runtime alive so the exported functions stay callable.
+	select {}
+}
+
+func loadBook(_ js.Value, args []js.Value) any {
+	if len(args) < 1 {
+		return errResult("blackHoleLoadBook requires the book JSONL text")
+	}
+	b, err := blackhole.LoadOpeningBookFromReader(strings.NewReader(args[0].String()), false)
+	if err != nil {
+		return errResult(err.Error())
+	}
+	book = b
+	return map[string]any{"ok": true, "entries": book.Len()}
+}
+
+func solve(_ js.Value, args []js.Value) any {
+	if len(args) < 1 {
+		return errResult("blackHoleSolve requires a cells array")
+	}
+	cells := args[0]
+	n := cells.Length()
+	if n != blackhole.CellCount {
+		return errResult("expected " + itoa(blackhole.CellCount) + " cells, got " + itoa(n))
+	}
+
+	board, err := boardFromCells(cells)
+	if err != nil {
+		return errResult(err.Error())
+	}
+	if board.IsGameOver() {
+		return map[string]any{"move": -1, "score": board.Score()}
+	}
+
+	// Book lookup first; Lookup re-orients BestMove to this board's orientation.
+	if book != nil {
+		if entry, ok := book.Lookup(board); ok {
+			return map[string]any{"move": int(entry.BestMove), "score": entry.Score, "fromBook": true}
+		}
+	}
+
+	move, score := blackhole.GetBestMove(board, false)
+	return map[string]any{"move": int(move), "score": score}
+}
+
+// boardFromCells reconstructs a MutableBoard by replaying moves in play order,
+// which is recoverable from piece values: a cell with value v was placed at ply
+// 2*(|v|-1) when v>0, or 2*(|v|-1)+1 when v<0 (players alternate +1,-1,+2,-2,...).
+func boardFromCells(cells js.Value) (*blackhole.MutableBoard, error) {
+	order := make([]int8, blackhole.CellCount) // ply -> cell index
+	for i := range order {
+		order[i] = -1
+	}
+	filled := 0
+	for idx := 0; idx < blackhole.CellCount; idx++ {
+		v := cells.Index(idx).Int()
+		if v == 0 {
+			continue
+		}
+		mag := v
+		if mag < 0 {
+			mag = -mag
+		}
+		ply := 2 * (mag - 1)
+		if v < 0 {
+			ply++
+		}
+		if ply < 0 || ply >= blackhole.CellCount || order[ply] != -1 {
+			return nil, errInvalidCells
+		}
+		order[ply] = int8(idx)
+		filled++
+	}
+
+	board := blackhole.NewMutableBoard()
+	for ply := 0; ply < filled; ply++ {
+		if order[ply] == -1 {
+			return nil, errInvalidCells // gap in the move sequence
+		}
+		board.Play(order[ply])
+	}
+	return board, nil
+}
+
+var errInvalidCells = &boardError{"invalid cells: piece values do not form a consistent move sequence"}
+
+type boardError struct{ msg string }
+
+func (e *boardError) Error() string { return e.msg }
+
+func errResult(msg string) map[string]any {
+	return map[string]any{"move": -1, "error": msg}
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
