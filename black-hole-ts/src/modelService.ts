@@ -1,5 +1,6 @@
 import ort from "onnxruntime-web";
 import {Board, around} from "./black_hole_game";
+import {MODEL_REGISTRY, type ModelArch, type ModelDifficulty} from "./modelRegistry";
 
 // Models are imported as URL assets so that only the models referenced here are
 // emitted into the build output (files in public/ would all be copied verbatim).
@@ -22,11 +23,10 @@ ort.env.wasm.wasmPaths = wasmPath;
 let sessionPromise: Promise<ort.InferenceSession> | null = null;
 let currentModelPath: string | null = null;
 
-export type ModelDifficulty = 'easy' | 'medium' | 'hard' | 'experimental';
-export type ModelArch = 'ARCH_128_x_128' | 'ARCH_CNN_23_6_6' | 'ARCH_CNN_26_6_6';
-
 export interface ModelDetails {
+    id: string;
     path: string;
+    /** Display label retained for existing UI. Use `id` for stable identity. */
     name: string;
     difficulty: ModelDifficulty;
     arch: ModelArch;
@@ -40,32 +40,26 @@ export type Opponent =
     | { kind: 'model'; model: ModelDetails }
     | { kind: 'solver'; name: string };
 
-export const MODELS: ModelDetails[] = [
-    {
-        "path": modelV0Url,
-        "name": "v0",
-        "difficulty": "easy",
-        "arch": "ARCH_128_x_128"
-    },
-    {
-        "path": modelV12Url,
-        "name": "v12",
-        "difficulty": "medium",
-        "arch": "ARCH_128_x_128"
-    },
-    {
-        "path": modelV30Url,
-        "name": "v30",
-        "difficulty": "hard",
-        "arch": "ARCH_128_x_128"
-    },
-    {
-        "path": modelGen2Url,
-        "name": "rulemod",
-        "difficulty": "experimental",
-        "arch": "ARCH_CNN_26_6_6"
+const MODEL_URLS: Record<string, string> = {
+    "maskable_ppo_black_hole_model_v0.ort": modelV0Url,
+    "maskable_ppo_black_hole_model_v12.ort": modelV12Url,
+    "maskable_ppo_black_hole_model_v30.ort": modelV30Url,
+    "test_long_training_steps.ort": modelGen2Url,
+};
+
+export const MODELS: ModelDetails[] = MODEL_REGISTRY.map(model => {
+    const path = MODEL_URLS[model.file];
+    if (!path) {
+        throw new Error(`Missing model asset URL for ${model.file}`);
     }
-];
+    return {
+        id: model.id,
+        path,
+        name: model.label,
+        difficulty: model.difficulty,
+        arch: model.arch,
+    };
+});
 
 /**
  * Loads the ONNX session. Implemented as a singleton per model path to ensure the model

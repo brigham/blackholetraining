@@ -1,5 +1,27 @@
 # React + TypeScript + Vite
 
+## Deploy
+
+Build the app, then deploy the contents of `dist/` over WebDAV:
+
+```sh
+npm run build
+npm run deploy
+```
+
+The deploy script defaults to
+`https://webdav.example.com/user/files/example.invalid/blackhole`. Override
+it with `WEBDAV_URL` or `--url`:
+
+```sh
+WEBDAV_URL=https://webdav.example.com/user/files/example.invalid/blackhole npm run deploy
+npm run deploy -- --url webdav.example.com/user/files/example.invalid/blackhole --dry-run
+```
+
+Authentication is read from `~/.netrc` by default. You can also set
+`WEBDAV_USERNAME` and `WEBDAV_PASSWORD`. File uploads use curl's built-in
+progress bar.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:

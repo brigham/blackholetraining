@@ -10,9 +10,10 @@ const validMoves = Array.from({length: 20}, (_, i): [number, number] => {
 
 function base() {
     return {
-        schemaVersion: 1,
+        schemaVersion: 2,
         boardRows: 6,
         sparseScoring: false,
+        modelId: "v12",
         modelName: "v12",
         modelPlayer: 2,
         moves: validMoves,
@@ -23,10 +24,32 @@ function base() {
 test("accepts a well-formed record", () => {
     const result = validateShape(base());
     assert.ok(!("error" in result));
+    assert.equal(result.modelId, "v12");
 });
 
-test("rejects unknown model name", () => {
-    const result = validateShape({...base(), modelName: "nope"});
+test("accepts a record with the canonical experimental modelId", () => {
+    const {modelName: _modelName, ...record} = base();
+    const result = validateShape({...record, modelId: "gen2_26_v2aa"});
+    assert.ok(!("error" in result));
+    assert.equal(result.modelId, "gen2_26_v2aa");
+});
+
+test("accepts a legacy record with the canonical experimental modelName", () => {
+    const {modelId: _modelId, ...legacy} = base();
+    const result = validateShape({...legacy, modelName: "gen2_26_v2aa"});
+    assert.ok(!("error" in result));
+    assert.equal(result.modelId, "gen2_26_v2aa");
+});
+
+test("accepts a transitional record with the experimental display modelName", () => {
+    const {modelId: _modelId, ...legacy} = base();
+    const result = validateShape({...legacy, modelName: "rulemod"});
+    assert.ok(!("error" in result));
+    assert.equal(result.modelId, "gen2_26_v2aa");
+});
+
+test("rejects unknown modelId", () => {
+    const result = validateShape({...base(), modelId: "nope"});
     assert.ok("error" in result && result.error === "unknown modelName");
 });
 

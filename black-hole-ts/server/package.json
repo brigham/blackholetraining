@@ -8,9 +8,10 @@
     "build": "tsc -b",
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
+    "blunders": "tsx src/blunder_detector.ts",
     "typecheck": "tsc -b --noEmit",
     "test": "tsx --test src/*.test.ts",
-    "copy-models": "node scripts/copy-models.mjs"
+    "copy-models": "tsx scripts/copy-models.ts"
   },
   "dependencies": {
     "@google-cloud/bigquery": "^7.9.0",

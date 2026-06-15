@@ -68,7 +68,7 @@ function App() {
         const humanScore = modelPlayer === 1 ? player2 : player1;
         if (humanScore > modelScore) {
             submittedBoard.current = board;
-            submitLoss(buildGameRecord(board, opponent.model.name, modelPlayer));
+            submitLoss(buildGameRecord(board, opponent.model.id, opponent.model.name, modelPlayer));
         }
     }, [board, page, opponent, aiPlayers]);
 
@@ -146,8 +146,8 @@ function App() {
                             ) : (
                                 MODELS.map(model => (
                                     <button
-                                        key={model.path}
-                                        className={selectedModel.path === model.path ? "selected" : ""}
+                                        key={model.id}
+                                        className={selectedModel.id === model.id ? "selected" : ""}
                                         onClick={() => setSelectedModel(model)}
                                     >
                                         {model.difficulty.charAt(0).toUpperCase() + model.difficulty.slice(1)}

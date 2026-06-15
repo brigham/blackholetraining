@@ -11,7 +11,7 @@ const table = bq.dataset(DATASET).table(TABLE);
 
 /** Stable hash of a game, used for dedupe. */
 export function gameHash(record: GameRecord): string {
-    const canonical = `${record.modelName}|${record.boardRows}|${JSON.stringify(record.moves)}`;
+    const canonical = `${record.modelId}|${record.boardRows}|${JSON.stringify(record.moves)}`;
     return crypto.createHash("sha256").update(canonical).digest("hex");
 }
 
@@ -47,7 +47,7 @@ export async function storeLoss({record, humanScore, modelScore, ipHash}: StoreA
 
     await table.insert({
         game_hash: hash,
-        model_name: record.modelName,
+        model_name: record.modelId,
         board_rows: record.boardRows,
         sparse_scoring: record.sparseScoring,
         model_player: record.modelPlayer,

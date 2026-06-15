@@ -8,7 +8,9 @@ and stores verified games in BigQuery for analysis of model weaknesses.
 
 The game is deterministic (the model picks `argmax` over logits, no sampling) and
 the board always starts empty, so a game is fully reproducible from
-`{ boardRows, sparseScoring, modelName, modelPlayer, moves }` — no seeds needed.
+`{ boardRows, sparseScoring, modelId, modelPlayer, moves }` — no seeds needed.
+`modelId` is the stable model identifier. `modelName` is accepted as a
+legacy/display-compatible field for older clients and transitional payloads.
 
 On `POST /losses` the server:
 
@@ -32,13 +34,15 @@ genuine line the real model walks into — which is exactly the data we want. CO
 
 ```bash
 npm install
-npm run copy-models      # copies ../src/models/*.ort into ./models
+npm run copy-models      # copies models and regenerates src/modelRegistry.generated.ts
 npm test                 # validateShape unit tests
 npm run dev              # starts on :8080 (needs ADC for BigQuery)
 ```
 
 `src/black_hole_game.ts` is a copy of the frontend's; keep it in sync. The arch
 handlers in `src/inference.ts` are ported verbatim from `src/modelService.ts`.
+Model metadata comes from `../src/modelRegistry.ts`; run `npm run copy-models`
+after changing that registry.
 
 ## Configuration (env vars)
 
@@ -67,6 +71,33 @@ SELECT * FROM `black_hole.model_losses`
 QUALIFY ROW_NUMBER() OVER (PARTITION BY game_hash ORDER BY received_ts) = 1;
 ```
 
+## Blunder detection
+
+The offline detector reads deduped model-loss rows from BigQuery and drives
+`../black-hole-go/cmd/evaluate_position` to evaluate model-turn prefixes with
+the exact solver. It walks model moves backward from the final loss and emits the
+first turn where the model had a non-losing exact move but played into a losing
+position. If no such outcome drop exists, it emits the latest exact-score regret
+of at least `--min-regret`.
+
+```bash
+cd server
+SOLVER_TT_SHARDS=../black-hole-go/tt_v3_shards \
+  npm run blunders -- --model gen2_26_v2aa --limit 25 --out blunders.jsonl
+```
+
+Useful options:
+
+- `--game-hash HASH` analyzes one recorded game.
+- `--since ISO` limits rows by `received_ts`.
+- `--go-dir PATH` points at a different `black-hole-go` checkout.
+- `--min-regret N` controls fallback regret-only detections.
+
+Each JSONL result includes `trainingPosition.cells`, `trainingPosition.prefix`,
+the model's played move, exact move scores from that position, and the optimal
+move. The Go command honors `TT_BITS`, `SOLVER_TT_SHARDS`, and `SOLVER_TT`; with
+no checkpoint configured it solves from an empty transposition table.
+
 ## Deploy to Cloud Run
 
 ```bash
@@ -79,6 +110,9 @@ gcloud run deploy black-hole-telemetry \
   --allow-unauthenticated \
   --set-env-vars ALLOWED_ORIGIN=https://your-site.example
 ```
+
+Run `npm run copy-models` after model registry changes and before every Cloud
+Run source deploy so the container has the `.ort` files and generated registry.
 
 `--project` is set explicitly so the service deploys into the same project that
 `storage.ts` writes BigQuery to (`your-gcp-project`). Without it, `gcloud` uses

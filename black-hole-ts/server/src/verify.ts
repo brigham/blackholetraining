@@ -7,7 +7,8 @@ export interface GameRecord {
     schemaVersion: number;
     boardRows: number;
     sparseScoring: boolean;
-    modelName: string;
+    modelId: string;
+    modelName?: string;
     modelPlayer: 1 | 2;
     moves: [number, number][];
     scores: { player1: number; player2: number };
@@ -38,7 +39,13 @@ export function validateShape(body: unknown): GameRecord | { error: string } {
     if (r.modelPlayer !== 1 && r.modelPlayer !== 2) {
         return {error: "invalid modelPlayer"};
     }
-    if (typeof r.modelName !== "string" || !getModel(r.modelName)) {
+    const requestedModel = typeof r.modelId === "string"
+        ? r.modelId
+        : typeof r.modelName === "string"
+            ? r.modelName
+            : undefined;
+    const model = requestedModel ? getModel(requestedModel) : undefined;
+    if (!model) {
         return {error: "unknown modelName"};
     }
     if (typeof r.sparseScoring !== "boolean") {
@@ -62,7 +69,8 @@ export function validateShape(body: unknown): GameRecord | { error: string } {
         schemaVersion: isInt(r.schemaVersion) ? (r.schemaVersion as number) : 0,
         boardRows: rows,
         sparseScoring: r.sparseScoring as boolean,
-        modelName: r.modelName as string,
+        modelId: model.id,
+        modelName: typeof r.modelName === "string" ? r.modelName : model.label,
         modelPlayer: r.modelPlayer as 1 | 2,
         moves: r.moves as [number, number][],
         scores: {player1: 0, player2: 0},
@@ -78,7 +86,7 @@ export function validateShape(body: unknown): GameRecord | { error: string } {
  * nearly impossible: a fake win would have to be a real line the model walks into.
  */
 export async function verifyGame(record: GameRecord): Promise<VerifyResult> {
-    const model = getModel(record.modelName);
+    const model = getModel(record.modelId);
     if (!model) {
         return {ok: false, reason: "unknown modelName"};
     }

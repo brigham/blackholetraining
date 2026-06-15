@@ -1,0 +1,375 @@
+#!/usr/bin/env node
+
+import { spawn } from 'node:child_process';
+import { readdir, stat } from 'node:fs/promises';
+import path from 'node:path';
+
+const DEFAULT_WEBDAV_URL = 'https://webdav.example.com/user/files/example.invalid/blackhole';
+const SUCCESS_STATUSES = new Set([200, 201, 202, 204, 207]);
+const COLLECTION_EXISTS_STATUSES = new Set([200, 207]);
+const DELETE_STATUSES = new Set([...SUCCESS_STATUSES, 404]);
+const MKCOL_STATUSES = new Set([200, 201, 405]);
+
+let args;
+try {
+  args = parseArgs(process.argv.slice(2));
+} catch (error) {
+  console.error(error instanceof Error ? error.message : error);
+  console.error('Run with --help for usage.');
+  process.exit(1);
+}
+
+if (args.help) {
+  printUsage();
+  process.exit(0);
+}
+
+const distDir = path.resolve(args.dist ?? process.env.DIST_DIR ?? 'dist');
+const currentUrl = collectionUrl(args.url ?? process.env.WEBDAV_URL ?? DEFAULT_WEBDAV_URL);
+const newUrl = siblingCollectionUrl(currentUrl, '.new');
+const oldUrl = siblingCollectionUrl(currentUrl, '.old');
+const auth = getAuth();
+
+try {
+  const manifest = await collectDist(distDir);
+
+  console.log(`Deploying ${manifest.files.length} files from ${path.relative(process.cwd(), distDir) || distDir}`);
+  console.log(`Live: ${currentUrl.href}`);
+  console.log(`Next: ${newUrl.href}`);
+  console.log(`Old:  ${oldUrl.href}`);
+
+  await assertParentCollectionExists(newUrl, args.dryRun);
+
+  console.log('Preparing temporary collection...');
+  await curl('DELETE', newUrl, { allowedStatuses: DELETE_STATUSES, auth, dryRun: args.dryRun });
+  await curl('DELETE', oldUrl, { allowedStatuses: DELETE_STATUSES, auth, dryRun: args.dryRun });
+  await curl('MKCOL', newUrl, { allowedStatuses: MKCOL_STATUSES, auth, dryRun: args.dryRun });
+
+  console.log(`Creating ${manifest.dirs.length} directories...`);
+  for (const dir of manifest.dirs) {
+    await curl('MKCOL', childUrl(newUrl, dir, true), {
+      allowedStatuses: MKCOL_STATUSES,
+      auth,
+      dryRun: args.dryRun,
+    });
+  }
+
+  console.log(`Uploading ${manifest.files.length} files...`);
+  for (const file of manifest.files) {
+    await curl('PUT', childUrl(newUrl, file.relativePath, false), {
+      auth,
+      dryRun: args.dryRun,
+      file: file.absolutePath,
+      progress: true,
+    });
+  }
+
+  let currentMoved = false;
+  try {
+    console.log('Swapping collections...');
+    await curl('MOVE', currentUrl, {
+      allowedStatuses: SUCCESS_STATUSES,
+      auth,
+      dryRun: args.dryRun,
+      headers: destinationHeaders(oldUrl),
+    });
+    currentMoved = true;
+
+    await curl('MOVE', newUrl, {
+      allowedStatuses: SUCCESS_STATUSES,
+      auth,
+      dryRun: args.dryRun,
+      headers: destinationHeaders(currentUrl),
+    });
+  } catch (error) {
+    if (currentMoved && !args.dryRun) {
+      console.error('Deploy failed after moving the live collection. Attempting rollback...');
+      await curl('MOVE', oldUrl, {
+        allowedStatuses: SUCCESS_STATUSES,
+        auth,
+        headers: destinationHeaders(currentUrl),
+      });
+    }
+    throw error;
+  }
+
+  console.log('Cleaning up old collection...');
+  await curl('DELETE', oldUrl, { allowedStatuses: DELETE_STATUSES, auth, dryRun: args.dryRun });
+
+  console.log(args.dryRun ? 'Dry run complete.' : 'Deploy complete.');
+} catch (error) {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+}
+
+function parseArgs(argv) {
+  const parsed = {
+    dist: undefined,
+    dryRun: false,
+    help: false,
+    url: undefined,
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--dry-run') {
+      parsed.dryRun = true;
+    } else if (arg === '--help' || arg === '-h') {
+      parsed.help = true;
+    } else if (arg === '--dist') {
+      parsed.dist = requiredValue(argv, i);
+      i += 1;
+    } else if (arg.startsWith('--dist=')) {
+      parsed.dist = arg.slice('--dist='.length);
+    } else if (arg === '--url') {
+      parsed.url = requiredValue(argv, i);
+      i += 1;
+    } else if (arg.startsWith('--url=')) {
+      parsed.url = arg.slice('--url='.length);
+    } else {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+
+  return parsed;
+}
+
+function requiredValue(argv, index) {
+  const value = argv[index + 1];
+  if (!value || value.startsWith('--')) {
+    throw new Error(`Missing value for ${argv[index]}`);
+  }
+  return value;
+}
+
+function printUsage() {
+  console.log(`Usage: npm run deploy -- [options]
+
+Uploads dist/ to a temporary WebDAV collection, swaps it into place, then deletes
+the previous collection.
+
+Options:
+  --url <url>      WebDAV URL of the live collection.
+                   Defaults to WEBDAV_URL or ${DEFAULT_WEBDAV_URL}
+  --dist <path>    Local build directory. Defaults to DIST_DIR or dist
+  --dry-run        Print curl operations without contacting the server
+  -h, --help       Show this help
+
+Authentication:
+  Preferred: add credentials for the host to ~/.netrc.
+  Alternative: set WEBDAV_USERNAME and WEBDAV_PASSWORD.
+`);
+}
+
+async function collectDist(root) {
+  const rootStat = await stat(root).catch(() => null);
+  if (!rootStat?.isDirectory()) {
+    throw new Error(`Build directory does not exist: ${root}`);
+  }
+
+  const dirs = [];
+  const files = [];
+
+  async function walk(currentDir) {
+    const entries = await readdir(currentDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const absolutePath = path.join(currentDir, entry.name);
+      const relativePath = path.relative(root, absolutePath).split(path.sep).join('/');
+      if (entry.isDirectory()) {
+        dirs.push(relativePath);
+        await walk(absolutePath);
+      } else if (entry.isFile()) {
+        files.push({ absolutePath, relativePath });
+      }
+    }
+  }
+
+  await walk(root);
+
+  if (files.length === 0) {
+    throw new Error(`Build directory has no files: ${root}`);
+  }
+
+  dirs.sort((a, b) => a.localeCompare(b));
+  files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+
+  return { dirs, files };
+}
+
+function collectionUrl(value) {
+  const url = new URL(urlWithScheme(value));
+  if (!url.pathname.endsWith('/')) {
+    url.pathname = `${url.pathname}/`;
+  }
+  return url;
+}
+
+function urlWithScheme(value) {
+  return /^[a-z][a-z\d+.-]*:\/\//i.test(value) ? value : `https://${value}`;
+}
+
+function siblingCollectionUrl(sourceUrl, suffix) {
+  const url = new URL(sourceUrl.href);
+  const segments = url.pathname.replace(/\/+$/, '').split('/');
+  const lastSegment = segments.pop();
+  if (!lastSegment) {
+    throw new Error(`Cannot derive sibling collection from URL: ${sourceUrl.href}`);
+  }
+  segments.push(`${lastSegment}${suffix}`);
+  url.pathname = `${segments.join('/')}/`;
+  return url;
+}
+
+function parentCollectionUrl(sourceUrl) {
+  const url = new URL(sourceUrl.href);
+  const segments = url.pathname.replace(/\/+$/, '').split('/');
+  segments.pop();
+  url.pathname = `${segments.join('/')}/`;
+  return url;
+}
+
+function childUrl(baseUrl, relativePath, isDirectory) {
+  const url = new URL(baseUrl.href);
+  const basePath = url.pathname.replace(/\/+$/, '');
+  const encodedRelativePath = relativePath
+    .split('/')
+    .filter(Boolean)
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  url.pathname = `${basePath}/${encodedRelativePath}${isDirectory ? '/' : ''}`;
+  return url;
+}
+
+async function assertParentCollectionExists(url, dryRun) {
+  const parentUrl = parentCollectionUrl(url);
+  try {
+    await curl('PROPFIND', parentUrl, {
+      allowedStatuses: COLLECTION_EXISTS_STATUSES,
+      auth,
+      dryRun,
+      headers: [['Depth', '0']],
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Parent WebDAV collection is not accessible: ${parentUrl.href}\n` +
+      `Fastmail will return HTTP 409 for MKCOL when the parent collection does not exist.\n` +
+      `Check that WEBDAV_URL points to the live collection under the correct WebDAV parent.\n\n` +
+      reason,
+    );
+  }
+}
+
+function destinationHeaders(destinationUrl) {
+  return [
+    ['Destination', destinationUrl.href],
+    ['Overwrite', 'F'],
+  ];
+}
+
+function getAuth() {
+  const username = process.env.WEBDAV_USERNAME;
+  const password = process.env.WEBDAV_PASSWORD;
+  if ((username && !password) || (!username && password)) {
+    throw new Error('Set both WEBDAV_USERNAME and WEBDAV_PASSWORD, or neither.');
+  }
+  return username && password ? { username, password } : null;
+}
+
+async function curl(method, url, options = {}) {
+  const args = options.progress
+    ? [
+        '--progress-bar',
+        '--show-error',
+        '--netrc-optional',
+        '--write-out',
+        '\\n%{http_code}',
+        '--request',
+        method,
+      ]
+    : [
+        '--silent',
+        '--show-error',
+        '--netrc-optional',
+        '--write-out',
+        '\\n%{http_code}',
+        '--request',
+        method,
+      ];
+
+  for (const [name, value] of options.headers ?? []) {
+    args.push('--header', `${name}: ${value}`);
+  }
+
+  if (options.auth) {
+    args.push('--user', `${options.auth.username}:${options.auth.password}`);
+  }
+
+  if (options.file) {
+    args.push('--upload-file', options.file);
+  }
+
+  args.push(url.href);
+
+  const label = method === 'PUT' && options.file
+    ? `${method} ${path.relative(process.cwd(), options.file)} -> ${url.href}`
+    : `${method} ${url.href}`;
+
+  if (options.dryRun) {
+    console.log(`[dry-run] curl ${redactedArgs(args).join(' ')}`);
+    return;
+  }
+
+  const result = await spawnCurl(args, { progress: options.progress });
+  const output = result.stdout.trimEnd();
+  const statusMatch = output.match(/(?:^|\n)(\d{3})$/);
+  const status = statusMatch ? Number(statusMatch[1]) : 0;
+  const body = statusMatch ? output.slice(0, statusMatch.index).trim() : output;
+  const allowedStatuses = options.allowedStatuses ?? SUCCESS_STATUSES;
+
+  if (result.code !== 0 || !allowedStatuses.has(status)) {
+    const detail = body ? `\n${body}` : result.stderr.trim();
+    throw new Error(`${label} failed${status ? ` with HTTP ${status}` : ''}.${detail ? ` ${detail}` : ''}`);
+  }
+}
+
+function spawnCurl(args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('curl', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+      if (options.progress) {
+        process.stderr.write(chunk);
+      }
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      resolve({ code, stdout, stderr });
+    });
+  });
+}
+
+function redactedArgs(args) {
+  const redacted = [];
+  for (let i = 0; i < args.length; i += 1) {
+    redacted.push(args[i] === '--user' ? '--user' : args[i]);
+    if (args[i] === '--user') {
+      redacted.push('***');
+      i += 1;
+    }
+  }
+  return redacted;
+}
+
+process.on('unhandledRejection', (error) => {
+  console.error(error);
+  process.exit(1);
+});
