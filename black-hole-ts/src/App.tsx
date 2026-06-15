@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from 'react'
+import {useRegisterSW} from 'virtual:pwa-register/react'
 import './App.css'
 import BlackHoleGame from "./BlackHole.tsx";
 import {Board, DEFAULT_BOARD_ROWS} from './black_hole_game';
@@ -24,8 +25,13 @@ function App() {
     const [selectedModel, setSelectedModel] = useState<ModelDetails>(MODELS.find(m => m.difficulty === 'experimental') || MODELS[0]);
     const [allowUndo, setAllowUndo] = useState(false);
     const [showHints, setShowHints] = useState(false);
+    const {
+        needRefresh: [needRefresh],
+        updateServiceWorker,
+    } = useRegisterSW();
 
     const isSmallBoard = boardSize === SMALL_BOARD_ROWS;
+    const showUpdatePrompt = needRefresh && (page !== 'GAME' || board.isGameOver());
 
     // Solver hints are a cheat for the human: only compute them on a human's
     // turn (never while the AI is thinking or when watching the AI play itself).
@@ -86,6 +92,12 @@ function App() {
     }, [aiPlayers, playerName]);
 
     return <div className="game-container">
+        {showUpdatePrompt && (
+            <div className="update-banner" role="status">
+                <span>A new version is available.</span>
+                <button onClick={() => void updateServiceWorker()}>Reload</button>
+            </div>
+        )}
         <h1>Black Hole</h1>
         {page === 'GAME' ? (
             <>

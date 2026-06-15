@@ -32,7 +32,7 @@ export default defineConfig({
       ]
     }),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       includeAssets: ['favicon.svg', 'icons.svg', 'solver.wasm', 'wasm_exec.js', 'smallgame_book.jsonl'],
       manifest: {
         name: 'Black Hole AI',

@@ -70,6 +70,39 @@
   }
 }
 
+.update-banner {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-h);
+  box-shadow: var(--shadow);
+}
+
+.update-banner span {
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.update-banner button {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 420px) {
+  .update-banner {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
 .data-notice {
   width: 100%;
   max-width: 400px;
