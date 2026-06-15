@@ -68,6 +68,16 @@
     transform: scale(1.05);
 }
 
+.cell.empty.disabled {
+    cursor: default;
+    pointer-events: none;
+}
+
+.cell.empty.disabled:hover {
+    background-color: #ecf0f1;
+    transform: none;
+}
+
 /* Solver hint badges: W/D/L for win/draw/loss under perfect play. */
 .cell .hint {
     font-size: 1.5rem;

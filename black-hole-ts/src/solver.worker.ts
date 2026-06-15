@@ -23,6 +23,7 @@ declare const blackHoleLoadBook: (jsonl: string) => unknown;
 // 5-row uses the smallgame build + opening book; 6-row uses solver6.wasm and
 // solves live (no book — hints are only requested in the late game).
 const SMALL_BOARD_ROWS = 5;
+const SAFARI_SOLVER_TT_BITS = "20";
 
 let ready: Promise<void> | null = null;
 
@@ -43,14 +44,29 @@ function waitFor(predicate: () => boolean, timeoutMs = 10000): Promise<void> {
 }
 
 async function instantiate(wasmUrl: string, importObject: WebAssembly.Imports) {
+    const instantiateFromBytes = async () => {
+        const bytes = await (await fetch(wasmUrl)).arrayBuffer();
+        return await WebAssembly.instantiate(bytes, importObject);
+    };
+
+    // Safari can crash on first-load WASM streaming compilation in a worker.
+    // Loading bytes first avoids that native path; after reload it often works
+    // because the browser cache masks the initial streaming compile.
+    if (isSafari()) {
+        return await instantiateFromBytes();
+    }
+
     // Prefer streaming, but fall back if the host serves .wasm without the
     // application/wasm MIME type (which makes instantiateStreaming throw).
     try {
         return await WebAssembly.instantiateStreaming(fetch(wasmUrl), importObject);
     } catch {
-        const bytes = await (await fetch(wasmUrl)).arrayBuffer();
-        return await WebAssembly.instantiate(bytes, importObject);
+        return await instantiateFromBytes();
     }
+}
+
+function isSafari(): boolean {
+    return /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
 }
 
 async function init(baseUrl: string, rows: number): Promise<void> {
@@ -59,7 +75,20 @@ async function init(baseUrl: string, rows: number): Promise<void> {
     await import(/* @vite-ignore */ `${baseUrl}wasm_exec.js`);
 
     const wasmFile = rows === SMALL_BOARD_ROWS ? "solver.wasm" : "solver6.wasm";
-    const go = new (self as unknown as { Go: new () => { importObject: WebAssembly.Imports; run: (i: WebAssembly.Instance) => void } }).Go();
+    const go = new (self as unknown as {
+        Go: new () => {
+            importObject: WebAssembly.Imports;
+            env: Record<string, string>;
+            run: (i: WebAssembly.Instance) => void;
+        }
+    }).Go();
+    if (rows !== SMALL_BOARD_ROWS && isSafari()) {
+        // The default 6-row WASM table is 2^24 uint64s (~128 MiB before Go
+        // overhead). Safari is prone to killing/reloading the page process on
+        // that first cold allocation; use a much smaller browser table there
+        // (2^20 uint64s, ~8 MiB before overhead).
+        go.env = { ...go.env, TT_BITS: SAFARI_SOLVER_TT_BITS };
+    }
     const result = await instantiate(`${baseUrl}${wasmFile}`, go.importObject);
     // main() blocks forever (select{}); do not await go.run.
     go.run(result.instance);

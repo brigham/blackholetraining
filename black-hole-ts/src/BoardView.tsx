@@ -7,12 +7,13 @@ interface BoardViewProps {
     board: Board;
     onCellClick: (row: number, col: number) => void;
     hints?: Map<string, Hint>;
+    canPlay?: boolean;
 }
 
-const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints }) => {
+const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, canPlay = true }) => {
     let blackHoleRow = -1;
     let blackHoleCol = -1;
-    let suckedInCells = new Set<string>();
+    const suckedInCells = new Set<string>();
 
     const gameOver = board.isGameOver();
 
@@ -58,7 +59,8 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints }) => {
         return (
             <div
                 key={cellKey}
-                className={`cell ${cellClass}`}
+                className={`cell ${cellClass}${!canPlay && value === 0 ? ' disabled' : ''}`}
+                aria-disabled={!canPlay && value === 0}
                 onClick={() => onCellClick(row, col)}
             >
                 {hint

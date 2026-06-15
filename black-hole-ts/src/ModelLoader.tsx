@@ -1,11 +1,11 @@
 import {Board} from "./black_hole_game";
-import {useEffect, useState} from "react";
+import {type Dispatch, type SetStateAction, useEffect, useState} from "react";
 import {getModelSession, runInference, type Opponent} from "./modelService";
 import {getSolverMove, getSolverReady} from "./solverService";
 
 interface ModelLoaderProps {
     board: Board;
-    setBoard: (board: Board) => void;
+    setBoard: Dispatch<SetStateAction<Board>>;
     /** Which players the opponent acts as. */
     players: (1 | 2)[];
     /** The AI opponent to load and run (ONNX model or WASM solver). */
@@ -31,6 +31,8 @@ export function ModelLoader({board, setBoard, players, opponent}: ModelLoaderPro
     useEffect(() => {
         let isCancelled = false;
 
+        // This effect mirrors the external opponent loader state.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setStatus("loading");
         setError(null);
 
@@ -81,7 +83,7 @@ export function ModelLoader({board, setBoard, players, opponent}: ModelLoaderPro
                         const jittered = 200 + Math.random() * 400;
                         await new Promise(resolve => setTimeout(resolve, jittered));
                     }
-                    setBoard(board.play(bestMove[0], bestMove[1]));
+                    setBoard((current) => current === board ? current.play(bestMove[0], bestMove[1]) : current);
                 }
                 setStatus("ready");
             } catch (err) {

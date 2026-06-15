@@ -37,6 +37,7 @@ function App() {
     // turn (never while the AI is thinking or when watching the AI play itself).
     const sideToMove = board.nextMove() > 0 ? 1 : 2;
     const humanToMove = page === 'GAME' && !aiPlayers.includes(sideToMove);
+    const canPlay = humanToMove && !board.isGameOver();
     const hints = useSolverHints(board, showHints && humanToMove);
 
     // On the small board the trained models don't apply; use the perfect solver.
@@ -105,6 +106,7 @@ function App() {
                     <BlackHoleGame board={board} setBoard={setBoard} playerNames={derivedPlayerNames}
                                    showUndoButton={allowUndo && aiPlayers.length < 2}
                                    hints={hints}
+                                   canPlay={canPlay}
                     />
                 </section>
                 <section id="center">
