@@ -138,6 +138,8 @@ update_stale_status_message() {
 }
 
 TMP_STATUS="$(mktemp "${TMPDIR:-/tmp}/black-hole-status.XXXXXX")"
+TMP_STATUS_DOWNLOAD="$(mktemp "${TMPDIR:-/tmp}/black-hole-status-download.XXXXXX")"
+TMP_STATUS_ERROR="$(mktemp "${TMPDIR:-/tmp}/black-hole-status-error.XXXXXX")"
 TMP_VISUAL_DIR=""
 TAIL_PID=""
 BOOKVIZ_PID=""
@@ -146,7 +148,7 @@ BOOK_PROGRESS_GENERATION=""
 LAST_VERIFY_AT=0
 STALE_STATUS_MESSAGE=""
 cleanup() {
-    rm -f "$TMP_STATUS"
+    rm -f "$TMP_STATUS" "$TMP_STATUS_DOWNLOAD" "$TMP_STATUS_ERROR"
     if [ -n "$TAIL_PID" ]; then
         kill "$TAIL_PID" >/dev/null 2>&1 || true
     fi
@@ -158,6 +160,27 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+
+download_status() {
+    local dest="$1"
+    local source="gs://$BUCKET_NAME/$STATUS_FILE"
+    local error
+
+    if ! gsutil cp "$source" "$TMP_STATUS_DOWNLOAD" >/dev/null 2>&1; then
+        return 1
+    fi
+
+    if command -v jq >/dev/null 2>&1; then
+        if ! jq -e . "$TMP_STATUS_DOWNLOAD" >/dev/null 2>"$TMP_STATUS_ERROR"; then
+            error="$(tr '\n' ' ' < "$TMP_STATUS_ERROR")"
+            echo "Status at $source is not valid JSON yet: $error" >&2
+            return 2
+        fi
+    fi
+
+    cp "$TMP_STATUS_DOWNLOAD" "$dest"
+    return 0
+}
 
 sync_visual_if_changed() {
     local url="$1"
@@ -183,7 +206,7 @@ sync_visual_if_changed() {
 }
 
 sync_visual_inputs() {
-    gsutil cp "gs://$BUCKET_NAME/$STATUS_FILE" "$TMP_VISUAL_DIR/$STATUS_FILE" >/dev/null 2>&1 || true
+    download_status "$TMP_VISUAL_DIR/$STATUS_FILE" || true
     sync_visual_if_changed "gs://$BUCKET_NAME/$BOOK_FILE" "$TMP_VISUAL_DIR/$BOOK_FILE" BOOK_GENERATION
     sync_visual_if_changed "gs://$BUCKET_NAME/$BOOK_FILE.progress.jsonl" "$TMP_VISUAL_DIR/$BOOK_FILE.progress.jsonl" BOOK_PROGRESS_GENERATION
 }
@@ -229,7 +252,9 @@ if [ "$WATCH_FORMAT" = "visual" ]; then
 fi
 
 while true; do
-    if gsutil cp "gs://$BUCKET_NAME/$STATUS_FILE" "$TMP_STATUS" >/dev/null 2>&1; then
+    status_download_rc=0
+    download_status "$TMP_STATUS" || status_download_rc=$?
+    if [ "$status_download_rc" -eq 0 ]; then
         update_stale_status_message
         if command -v jq >/dev/null 2>&1; then
             if [ "$WATCH_FORMAT" = "json" ]; then
@@ -341,7 +366,7 @@ while true; do
                 echo "$STALE_STATUS_MESSAGE"
             fi
         fi
-    else
+    elif [ "$status_download_rc" -eq 1 ]; then
         echo "No status yet at gs://$BUCKET_NAME/$STATUS_FILE"
     fi
     sleep "$INTERVAL"

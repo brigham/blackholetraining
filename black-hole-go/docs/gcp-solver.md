@@ -20,6 +20,10 @@ Compute Engine spot VM.
 - checkpoint interval: `5m`
 - status file: `status_v3.json`
 - status interval: `30s`
+- terminated instance action: `start`
+- instance termination action: `STOP`
+- spot preemption notice duration for new/recreated VMs: `120s`
+- VM preemption watcher: enabled
 
 All defaults can be overridden with environment variables.
 
@@ -50,17 +54,47 @@ CHECKPOINT_INTERVAL=5m
 STATUS_FILE=status_v3.json
 STATUS_INTERVAL=30s
 TT_BITS=28
+SHOW_GCP_PRICE=1
+INSTANCE_TERMINATION_ACTION=STOP
+SPOT_PREEMPTION_NOTICE_DURATION=120s
+ENABLE_PREEMPTION_WATCHER=1
 ```
 
 The script:
 
 1. Creates the GCS bucket if needed.
 2. Builds `solve_linux` for Linux AMD64.
-3. Creates or reuses a spot VM.
-4. Copies the binary to the VM.
-5. Restores `tt_v3_shards`, `book_v3.jsonl`, `book_v3.jsonl.progress.jsonl`, and `status_v3.json` from GCS if present.
-6. Uploads local checkpoint/book artifacts if present.
-7. Starts `solve_linux` in the background with `GCS_BUCKET` set.
+3. Creates, reuses, or restarts a spot VM, printing a best-effort public spot
+   compute price estimate before create/start actions.
+4. Installs helper scripts, including a metadata watcher that sends SIGTERM to
+   `solve_linux` when the VM receives a spot preemption notice.
+5. Copies the binary to the VM.
+6. Restores `tt_v3_shards`, `book_v3.jsonl`, `book_v3.jsonl.progress.jsonl`, and `status_v3.json` from GCS if present.
+7. Uploads local checkpoint/book artifacts if present.
+8. Starts `solve_linux` in the background with `GCS_BUCKET` set.
+
+The price estimate uses the Cloud Billing Catalog API through the current
+`gcloud` credentials and is non-fatal if pricing cannot be fetched. It covers
+spot VM CPU/RAM only; boot disk, network, external IP, taxes, credits, and any
+custom contract pricing are not included. Set `SHOW_GCP_PRICE=0` to skip it.
+
+If the spot VM exists in `TERMINATED` state, the deploy script starts it by
+default instead of deleting it. This preserves the boot disk and any on-VM
+artifacts that did not make it to GCS before preemption. Set
+`TERMINATED_INSTANCE_ACTION=recreate` when you intentionally want to discard the
+existing VM and create a fresh one, for example after changing machine, image, or
+boot-disk settings.
+
+New or recreated spot VMs request `SPOT_PREEMPTION_NOTICE_DURATION=120s`, which
+requires the `gcloud beta` component. Existing VMs keep the preemption-notice
+setting they were created with; use `TERMINATED_INSTANCE_ACTION=recreate` if you
+need to apply a changed notice duration. Set `SPOT_PREEMPTION_NOTICE_DURATION=`
+to create VMs without the beta-only flag.
+
+Before preserving VM artifacts back to GCS, `gcp_sync_artifacts.sh` validates
+JSON and JSONL artifacts and skips corrupt files instead of uploading them over
+the bucket copy. The solver also validates JSON/JSONL payloads before its own
+GCS uploads.
 
 `TT_BITS` controls the in-memory transposition table size as `2^TT_BITS`
 entries. The default full game value is `28`; the `smallgame` build defaults to
@@ -148,6 +182,15 @@ gsutil cp gs://black-hole-checkpoints-blackhole/status_v3.json .
 ## Stop Spending
 
 Spot instances are cheaper but still bill while running.
+
+```bash
+gcloud compute instances stop black-hole-solver \
+  --project=blackhole \
+  --zone=us-central1-a
+```
+
+Stopping preserves the VM and attached persistent disks. To remove the VM and
+its auto-delete boot disk:
 
 ```bash
 gcloud compute instances delete black-hole-solver \

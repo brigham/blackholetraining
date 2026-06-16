@@ -205,7 +205,17 @@ func BuildOpeningBookWithOptions(b *MutableBoard, maxPly int, filename string, u
 		progressFile.Close()
 		return BookEntry{}, builder.stats, err
 	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		progressFile.Close()
+		return BookEntry{}, builder.stats, err
+	}
 	if err := builder.progressWriter.Flush(); err != nil {
+		f.Close()
+		progressFile.Close()
+		return BookEntry{}, builder.stats, err
+	}
+	if err := progressFile.Sync(); err != nil {
 		f.Close()
 		progressFile.Close()
 		return BookEntry{}, builder.stats, err
@@ -561,6 +571,10 @@ func (b *openingBookBuilder) writeEntry(hash uint64, entry BookEntry) error {
 		b.mu.Unlock()
 		return err
 	}
+	if err := b.file.Sync(); err != nil {
+		b.mu.Unlock()
+		return err
+	}
 	b.entries[hash] = entry
 	b.stats.Written++
 	stats := b.stats
@@ -607,6 +621,10 @@ func (b *openingBookBuilder) writeProgress(board *MutableBoard, move int8, score
 		return err
 	}
 	if err := b.progressWriter.Flush(); err != nil {
+		b.mu.Unlock()
+		return err
+	}
+	if err := b.progressFile.Sync(); err != nil {
 		b.mu.Unlock()
 		return err
 	}

@@ -14,6 +14,7 @@
 /tt*.bin.tmp
 /tt*_shards/
 /book_*.jsonl
+/*.jsonl.*
 /book_*.jsonl.progress.jsonl
 /status_v3.json
 /status_v3.json.tmp

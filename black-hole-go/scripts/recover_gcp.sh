@@ -11,7 +11,7 @@ DEPLOY_SCRIPT="${DEPLOY_SCRIPT:-$SCRIPT_DIR/deploy_gcp.sh}"
 
 deploy() {
     echo "Running deploy/recovery..."
-    RUNNING_JOB_ACTION=keep TERMINATED_INSTANCE_ACTION=recreate "$DEPLOY_SCRIPT"
+    RUNNING_JOB_ACTION=keep "$DEPLOY_SCRIPT"
 }
 
 check_once() {
@@ -33,7 +33,7 @@ check_once() {
             fi
             ;;
         TERMINATED)
-            echo "Instance $INSTANCE_NAME is TERMINATED; recreating and resuming from checkpoints."
+            echo "Instance $INSTANCE_NAME is TERMINATED; starting it and resuming from preserved disk/checkpoints."
             deploy
             ;;
         PROVISIONING|STAGING|STOPPING|SUSPENDING)

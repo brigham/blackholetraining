@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bufio"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -266,6 +269,13 @@ func syncToGCS(bucket, filename string) syncStatus {
 	if info.IsDir() {
 		cmd = exec.Command("gsutil", "-m", "rsync", "-r", filename, dest)
 	} else {
+		if err := validateSyncPayload(filename); err != nil {
+			result.FinishedAt = formatTime(time.Now())
+			result.DurationMillis = time.Since(started).Milliseconds()
+			result.Error = err.Error()
+			fmt.Printf("Skipping GCS sync for %s: %v\n", filename, err)
+			return result
+		}
 		cmd = exec.Command("gsutil", "cp", filename, dest)
 	}
 	output, err := cmd.CombinedOutput()
@@ -284,6 +294,44 @@ func syncToGCS(bucket, filename string) syncStatus {
 	}
 	fmt.Printf("GCS Sync Done for %s.\n", filename)
 	return result
+}
+
+func validateSyncPayload(filename string) error {
+	switch {
+	case strings.HasSuffix(filename, ".jsonl"):
+		return validateJSONLFile(filename)
+	case strings.HasSuffix(filename, ".json"):
+		data, err := os.ReadFile(filename)
+		if err != nil {
+			return err
+		}
+		if !json.Valid(data) {
+			return fmt.Errorf("refusing to sync invalid JSON")
+		}
+	}
+	return nil
+}
+
+func validateJSONLFile(filename string) error {
+	f, err := os.Open(filename)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 1024), 1<<20)
+	line := 0
+	for scanner.Scan() {
+		line++
+		if !json.Valid(scanner.Bytes()) {
+			return fmt.Errorf("refusing to sync invalid JSONL at line %d", line)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return nil
 }
 
 func writeStatus(status *statusTracker, bucket string) {
