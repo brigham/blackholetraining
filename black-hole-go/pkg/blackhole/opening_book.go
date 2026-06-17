@@ -14,6 +14,14 @@ import (
 
 const OpeningBookVersion = 1
 
+// bookSyncDefaultInterval is how often the builder fsyncs the book and progress
+// files when batched durability is in effect (the default). Records are still
+// pushed to the OS page cache after every write, so a clean process exit (e.g. a
+// spot-preemption SIGTERM that ends in os.Exit) and any concurrent gsutil read
+// see all data. Only an OS crash or power loss can lose work, bounded by this
+// interval, and the progress journal simply recomputes it on resume.
+const bookSyncDefaultInterval = 5 * time.Second
+
 type BookMoveScore struct {
 	Move  int8 `json:"move"`
 	Score int  `json:"score"`
@@ -54,6 +62,14 @@ type OpeningBookOptions struct {
 	Observer    OpeningBookObserver
 	ParallelPly int
 	Workers     int
+
+	// SyncEveryRecord forces an fsync after every book entry and progress record
+	// (the original behavior). When false (default), fsyncs are batched on
+	// SyncInterval; see bookSyncDefaultInterval for the rationale.
+	SyncEveryRecord bool
+	// SyncInterval is the batched fsync cadence used when SyncEveryRecord is
+	// false. Zero selects bookSyncDefaultInterval.
+	SyncInterval time.Duration
 }
 
 type BookSearchEvent struct {
@@ -88,6 +104,10 @@ type openingBookBuilder struct {
 	observer        OpeningBookObserver
 	parallelPly     int
 	workers         int
+	syncEveryRecord bool
+	syncInterval    time.Duration
+	pendingSync     bool
+	lastSync        time.Time
 	mu              sync.Mutex
 }
 
@@ -167,25 +187,31 @@ func BuildOpeningBookWithOptions(b *MutableBoard, maxPly int, filename string, u
 	}
 
 	builder := &openingBookBuilder{
-		filename:       filename,
-		progressName:   progressName,
-		useWinLoss:     useWinLoss,
-		maxPly:         maxPly,
-		entries:        entries,
-		progress:       progress,
-		file:           f,
-		writer:         bufio.NewWriterSize(f, 1<<20),
-		progressFile:   progressFile,
-		progressWriter: bufio.NewWriterSize(progressFile, 1<<20),
-		observer:       options.Observer,
-		parallelPly:    options.ParallelPly,
-		workers:        options.Workers,
+		filename:        filename,
+		progressName:    progressName,
+		useWinLoss:      useWinLoss,
+		maxPly:          maxPly,
+		entries:         entries,
+		progress:        progress,
+		file:            f,
+		writer:          bufio.NewWriterSize(f, 1<<20),
+		progressFile:    progressFile,
+		progressWriter:  bufio.NewWriterSize(progressFile, 1<<20),
+		observer:        options.Observer,
+		parallelPly:     options.ParallelPly,
+		workers:         options.Workers,
+		syncEveryRecord: options.SyncEveryRecord,
+		syncInterval:    options.SyncInterval,
+		lastSync:        time.Now(),
 		stats: OpeningBookStats{
 			Filename:         filename,
 			ProgressFilename: progressName,
 			Existing:         existing,
 			ExistingProgress: existingProgress,
 		},
+	}
+	if !builder.syncEveryRecord && builder.syncInterval <= 0 {
+		builder.syncInterval = bookSyncDefaultInterval
 	}
 	builder.encoder = json.NewEncoder(builder.writer)
 	builder.progressEncoder = json.NewEncoder(builder.progressWriter)
@@ -567,16 +593,18 @@ func (b *openingBookBuilder) writeEntry(hash uint64, entry BookEntry) error {
 		b.mu.Unlock()
 		return err
 	}
+	// Flush pushes the record to the OS page cache so readers (gsutil) and a
+	// clean process exit see it; the fsync is batched by maybeSyncLocked.
 	if err := b.writer.Flush(); err != nil {
-		b.mu.Unlock()
-		return err
-	}
-	if err := b.file.Sync(); err != nil {
 		b.mu.Unlock()
 		return err
 	}
 	b.entries[hash] = entry
 	b.stats.Written++
+	if err := b.maybeSyncLocked(); err != nil {
+		b.mu.Unlock()
+		return err
+	}
 	stats := b.stats
 	b.mu.Unlock()
 	if b.observer != nil {
@@ -624,17 +652,50 @@ func (b *openingBookBuilder) writeProgress(board *MutableBoard, move int8, score
 		b.mu.Unlock()
 		return err
 	}
-	if err := b.progressFile.Sync(); err != nil {
+	b.progress[hash] = append(b.progress[hash], entry)
+	b.stats.ProgressWritten++
+	if err := b.maybeSyncLocked(); err != nil {
 		b.mu.Unlock()
 		return err
 	}
-	b.progress[hash] = append(b.progress[hash], entry)
-	b.stats.ProgressWritten++
 	stats := b.stats
 	b.mu.Unlock()
 	if b.observer != nil {
 		b.observer.OpeningBookProgressWritten(entry, stats)
 	}
+	return nil
+}
+
+// maybeSyncLocked fsyncs the book and progress files according to the builder's
+// durability policy. It must be called while holding b.mu, right after a record
+// has been flushed to the OS page cache. With SyncEveryRecord it fsyncs every
+// call (original behavior); otherwise it fsyncs at most once per syncInterval.
+func (b *openingBookBuilder) maybeSyncLocked() error {
+	b.pendingSync = true
+	if b.syncEveryRecord {
+		return b.syncLocked()
+	}
+	if b.syncInterval > 0 && time.Since(b.lastSync) >= b.syncInterval {
+		return b.syncLocked()
+	}
+	return nil
+}
+
+// syncLocked fsyncs both files if there is unsynced data. Both buffered writers
+// are flushed after every record, so an fsync alone makes the latest records
+// durable. Must be called while holding b.mu.
+func (b *openingBookBuilder) syncLocked() error {
+	if !b.pendingSync {
+		return nil
+	}
+	if err := b.file.Sync(); err != nil {
+		return err
+	}
+	if err := b.progressFile.Sync(); err != nil {
+		return err
+	}
+	b.pendingSync = false
+	b.lastSync = time.Now()
 	return nil
 }
 
