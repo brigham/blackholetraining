@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Launch configuration lives in a committed env file so the exact knobs for a
+# run survive a laptop crash / lost shell history. Sourced before the defaults
+# below; its ":=" assignments fill gaps without clobbering anything set on the
+# command line (CLI env > config file > built-in defaults). Override the path
+# with SOLVE_CONFIG=/path ./deploy_gcp.sh; set SOLVE_CONFIG= to skip it.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SOLVE_CONFIG="${SOLVE_CONFIG-$SCRIPT_DIR/solve_v3.env}"
+if [ -n "$SOLVE_CONFIG" ] && [ -f "$SOLVE_CONFIG" ]; then
+    # shellcheck source=/dev/null
+    . "$SOLVE_CONFIG"
+fi
+
 # Configuration
 PROJECT_ID="${GCP_PROJECT_ID:-your-gcp-project}"
 ZONE="${GCP_ZONE:-us-central1-a}"
