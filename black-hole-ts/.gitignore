@@ -11,7 +11,12 @@ node_modules
 dist
 dist-ssr
 *.local
-artifacts/*.jsonl
+artifacts/
+public/books/solver6/
+public/smallgame_book.jsonl
+public/solver.wasm
+public/solver6.wasm
+public/wasm_exec.js
 
 # Editor directories and files
 .vscode/*
