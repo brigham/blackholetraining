@@ -1,0 +1,5 @@
+node_modules
+dist
+*.tsbuildinfo
+# Model files are copied in from ../src/models at build time.
+models/*.ort

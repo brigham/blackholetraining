@@ -1,0 +1,86 @@
+import { defineConfig, normalizePath } from 'vite'
+import react from '@vitejs/plugin-react'
+import { VitePWA } from 'vite-plugin-pwa'
+import { viteStaticCopy } from 'vite-plugin-static-copy'
+import path from 'node:path'
+import { execSync } from 'node:child_process'
+
+// Git short SHA so each telemetry record ties to the exact deployed build
+// (and thus the exact model files). Falls back to 'dev' outside a git checkout.
+function gitVersion(): string {
+  try {
+    return execSync('git rev-parse --short HEAD').toString().trim()
+  } catch {
+    return 'dev'
+  }
+}
+
+// https://vite.dev/config/
+export default defineConfig({
+  base: '/blackhole/',
+  define: {
+    __APP_VERSION__: JSON.stringify(gitVersion()),
+  },
+  plugins: [
+    react(),
+    viteStaticCopy({
+      targets: [
+        {
+          src: normalizePath(path.resolve(__dirname, 'node_modules/onnxruntime-web/dist/*.{wasm,mjs}')),
+          dest: 'onnx'
+        }
+      ]
+    }),
+    VitePWA({
+      registerType: 'prompt',
+      includeAssets: ['favicon.svg', 'icons.svg', 'solver.wasm', 'wasm_exec.js', 'smallgame_book.jsonl'],
+      manifest: {
+        name: 'Black Hole AI',
+        short_name: 'Black Hole',
+        description: 'A strategic board game played against a reinforcement learning AI.',
+        theme_color: '#000000',
+        background_color: '#000000',
+        display: 'standalone',
+        icons: [
+          {
+            src: 'pwa-192x192.png',
+            sizes: '192x192',
+            type: 'image/png'
+          },
+          {
+            src: 'pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png'
+          },
+          {
+            src: 'pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any maskable'
+          }
+        ]
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,ort,wasm,mjs,jsonl}'],
+        globIgnores: ['**/books/solver6/*.jsonl', '**/solver6_book.jsonl'],
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.includes('/books/solver6/'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'solver6-book-shards',
+              expiration: {
+                maxEntries: 4097,
+              },
+            },
+          },
+        ],
+        // Increase maximum size for caching large model files and WASM (up to 30MB)
+        maximumFileSizeToCacheInBytes: 30 * 1024 * 1024,
+      }
+    })
+  ],
+  build: {
+    sourcemap: true,
+  },
+})

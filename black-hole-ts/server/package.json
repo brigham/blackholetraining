@@ -1,0 +1,29 @@
+{
+  "name": "black-hole-telemetry-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloud Run service that verifies and stores human-beats-model game records.",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/index.js",
+    "dev": "tsx watch src/index.ts",
+    "blunders": "tsx src/blunder_detector.ts",
+    "typecheck": "tsc -b --noEmit",
+    "test": "tsx --test src/*.test.ts",
+    "copy-models": "tsx scripts/copy-models.ts"
+  },
+  "dependencies": {
+    "@google-cloud/bigquery": "^7.9.0",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "onnxruntime-node": "^1.26.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.0"
+  }
+}
