@@ -37,11 +37,15 @@ pyrightconfig.json
 
 # Generated ONNX/ORT export artifacts (produced by scripts/export_to_web.py)
 export/
+/*.zip
+/*.onnx
+/*.onnx.data
+/*.ort
 
 # Trained model files — large binaries, not tracked by default
 models/
-video/*
-logs/*
+video/
+logs/
 
 # Weights & Biases local run cache
 wandb/

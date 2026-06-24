@@ -2,6 +2,7 @@
 
 # Local Makefile build output.
 /bin/
+/blackhole
 
 # Local solver binaries.
 /play

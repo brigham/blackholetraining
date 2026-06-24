@@ -17,6 +17,8 @@ public/smallgame_book.jsonl
 public/solver.wasm
 public/solver6.wasm
 public/wasm_exec.js
+public/*.ort
+server/models/
 
 # Editor directories and files
 .vscode/*

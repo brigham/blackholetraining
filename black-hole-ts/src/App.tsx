@@ -26,6 +26,7 @@ function App() {
     const [useBookOpponent, setUseBookOpponent] = useState(false);
     const [allowUndo, setAllowUndo] = useState(false);
     const [showHints, setShowHints] = useState(false);
+
     const {
         needRefresh: [needRefresh],
         updateServiceWorker,
@@ -113,7 +114,17 @@ function App() {
                     />
                 </section>
                 <section id="center">
-                    <ModelLoader board={board} setBoard={setBoard} players={aiPlayers} opponent={opponent}/>
+                    <ModelLoader
+                        board={board}
+                        setBoard={setBoard}
+                        players={aiPlayers}
+                        opponent={opponent}
+                        solverLimits={{
+                            winSeconds: 10,
+                            drawSeconds: 20,
+                            limitSeconds: 30
+                        }}
+                    />
                 </section>
                 <section id="center">
                     <button onClick={() => setPage('SETUP')}>Change Settings</button>
@@ -186,6 +197,7 @@ function App() {
                             )}
                         </div>
                     </div>
+
                     <div className="setup-option">
                         <h3>Cheats</h3>
                         <div className="button-group">

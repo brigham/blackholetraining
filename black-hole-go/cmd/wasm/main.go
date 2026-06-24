@@ -119,7 +119,21 @@ func solve(_ js.Value, args []js.Value) any {
 		}
 	}
 
-	move, score := blackhole.GetBestMove(board, false)
+	var limits blackhole.SearchLimits
+	if len(args) > 1 && args[1].Type() == js.TypeObject {
+		opts := args[1]
+		if wVal := opts.Get("winSeconds"); wVal.Type() == js.TypeNumber {
+			limits.WinSeconds = wVal.Float()
+		}
+		if dVal := opts.Get("drawSeconds"); dVal.Type() == js.TypeNumber {
+			limits.DrawSeconds = dVal.Float()
+		}
+		if lVal := opts.Get("limitSeconds"); lVal.Type() == js.TypeNumber {
+			limits.LimitSeconds = lVal.Float()
+		}
+	}
+
+	move, score := blackhole.GetBestMoveWithLimits(board, false, limits)
 	return map[string]any{"move": int(move), "score": score}
 }
 

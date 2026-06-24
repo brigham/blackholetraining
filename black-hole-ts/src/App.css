@@ -266,3 +266,71 @@
     border-right-color: var(--border);
   }
 }
+
+.checkbox-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.checkbox-option input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.limits-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  background: var(--social-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-top: 5px;
+}
+
+.limit-input-group {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+}
+
+.limit-input-group label {
+  font-size: 14px;
+  color: var(--text-h);
+}
+
+.input-with-unit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.input-with-unit input[type="number"] {
+  width: 80px;
+  padding: 6px 8px;
+  font-size: 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-color: var(--bg);
+  color: inherit;
+  box-sizing: border-box;
+  text-align: right;
+}
+
+.input-with-unit input[type="number"]:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.limit-warning {
+  color: var(--accent);
+  font-size: 12px;
+  margin: 4px 0 0;
+  text-align: center;
+}

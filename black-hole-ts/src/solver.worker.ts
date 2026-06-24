@@ -20,13 +20,13 @@ type BookManifest = {
 };
 
 interface InitMessage { type: "init"; baseUrl: string; rows: number }
-interface SolveMessage { type: "solve"; id: number; cells: number[] }
+interface SolveMessage { type: "solve"; id: number; cells: number[]; limits?: { winSeconds?: number; drawSeconds?: number; limitSeconds?: number } }
 interface BookMessage { type: "book"; id: number; cells: number[] }
 interface EvaluateMessage { type: "evaluate"; id: number; cells: number[] }
 type InMessage = InitMessage | SolveMessage | BookMessage | EvaluateMessage;
 
 // The Go runtime registers these on the global scope once main() starts.
-declare const blackHoleSolve: (cells: number[]) => SolveResult;
+declare const blackHoleSolve: (cells: number[], limits?: { winSeconds?: number; drawSeconds?: number; limitSeconds?: number }) => SolveResult;
 declare const blackHoleBookMove: (cells: number[]) => SolveResult;
 declare const blackHoleEvaluateMoves: (cells: number[]) => EvaluateResult;
 declare const blackHoleLoadBook: (jsonl: string) => LoadBookResult;
@@ -210,7 +210,7 @@ self.onmessage = (event: MessageEvent<InMessage>) => {
         const run = ready ?? Promise.reject(new Error("solver not initialized"));
         run.then(async () => {
             await loadSolver6BookShard(msg.cells);
-            const result = blackHoleSolve(msg.cells);
+            const result = blackHoleSolve(msg.cells, msg.limits);
             self.postMessage({ type: "result", id: msg.id, ...result });
         }).catch((err: unknown) => {
             self.postMessage({ type: "result", id: msg.id, move: -1, error: String(err) });

@@ -10,6 +10,11 @@ interface ModelLoaderProps {
     players: (1 | 2)[];
     /** The AI opponent to load and run (ONNX model or WASM solver). */
     opponent: Opponent;
+    solverLimits?: {
+        winSeconds?: number;
+        drawSeconds?: number;
+        limitSeconds?: number;
+    };
 }
 
 type AIMoveSource = "model" | "book" | "minmax" | "random";
@@ -59,14 +64,18 @@ function opponentName(opponent: Opponent): string {
     return opponent.name;
 }
 
-async function chooseAIMove(board: Board, opponent: Opponent): Promise<AIMoveDecision | null> {
+async function chooseAIMove(
+    board: Board, 
+    opponent: Opponent, 
+    limits?: { winSeconds?: number; drawSeconds?: number; limitSeconds?: number }
+): Promise<AIMoveDecision | null> {
     if (opponent.kind === "model") {
         const move = await runInference(board, opponent.model);
         return move ? { move, source: "model" } : null;
     }
 
     if (opponent.kind === "solver") {
-        const result = await getSolverMoveResult(board);
+        const result = await getSolverMoveResult(board, limits);
         return result ? { move: result.move, source: result.source, score: result.score } : null;
     }
 
@@ -77,7 +86,7 @@ async function chooseAIMove(board: Board, opponent: Opponent): Promise<AIMoveDec
 
     const depth = await getSolver6BookDepth();
     if (depth && board.filled > depth.maxPly) {
-        const result = await getSolverMoveResult(board);
+        const result = await getSolverMoveResult(board, limits);
         return result ? { move: result.move, source: result.source, score: result.score } : null;
     }
 
@@ -128,7 +137,7 @@ function ThinkingStatus() {
  * This component manages the AI's turn by observing the board state.
  * It also displays the status of the underlying AI (ONNX model or solver).
  */
-export function ModelLoader({board, setBoard, players, opponent}: ModelLoaderProps) {
+export function ModelLoader({board, setBoard, players, opponent, solverLimits}: ModelLoaderProps) {
     // Status can be: 'loading', 'ready', 'thinking', 'error'
     const [status, setStatus] = useState<string>("loading");
     const [error, setError] = useState<Error | null>(null);
@@ -181,10 +190,12 @@ export function ModelLoader({board, setBoard, players, opponent}: ModelLoaderPro
             setStatus("thinking");
             setRanOnce(true);
             try {
-                const decision = await chooseAIMove(board, opponent);
+                const startTime = performance.now();
+                const decision = await chooseAIMove(board, opponent, solverLimits);
+                const duration = performance.now() - startTime;
                 if (decision) {
                     logAIMove(board, opponent, decision);
-                    if (players.includes(1) && players.includes(2)) {
+                    if (players.includes(1) && players.includes(2) && duration < 200) {
                         // Add a delay, so it looks like the AI is thinking.
                         const jittered = 200 + Math.random() * 400;
                         await new Promise(resolve => setTimeout(resolve, jittered));
@@ -200,7 +211,7 @@ export function ModelLoader({board, setBoard, players, opponent}: ModelLoaderPro
         };
 
         makeAIMove();
-    }, [board, setBoard, status, players, opponent]);
+    }, [board, setBoard, status, players, opponent, solverLimits]);
 
     if (error) {
         return <div>Error loading AI: {error.message}</div>;

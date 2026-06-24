@@ -6,14 +6,10 @@ export type Hint = "W" | "D" | "L";
 
 // Hints require one perfect-play solve per empty cell, which is only tractable
 // once the board has few enough empty cells. We gate on the remaining empty
-// count (board-size-agnostic): it triggers in the late game on the 5-row board
-// and only in the endgame on the (much larger) 6-row board.
-//
-// Measured cost of evaluating every move in WASM (cold TT), by empty cells:
-// 13 -> ~4s (unusable), 11 -> ~150-250ms, 10 -> ~25ms, 9 -> ~6ms. 10 keeps the
-// first hinted turn snappy even with a mobile slowdown; raise toward 11 to
-// surface hints a move earlier at the cost of a brief stall.
-export const HINT_MAX_EMPTY = 10;
+// count: on the 5-row board we allow up to 10 empty cells (move 6 onwards),
+// and on the 6-row board we allow up to 14 empty cells (move 8 onwards) since
+// the solver is fast enough.
+export const HINT_MAX_EMPTY = 8;
 
 /** Cell key matching BoardView's `${row}-${col}` convention. */
 function cellKey(row: number, col: number): string {
@@ -33,9 +29,11 @@ export function useSolverHints(board: Board, enabled: boolean): Map<string, Hint
     // from a previous position are never shown.
     const [result, setResult] = useState<{ board: Board; hints: Map<string, Hint> } | null>(null);
 
+    const maxEmpty = board.rows === 6 ? 14 : HINT_MAX_EMPTY;
+
     const active = enabled &&
         !board.isGameOver() &&
-        board.cellCount - board.filled <= HINT_MAX_EMPTY;
+        board.cellCount - board.filled <= maxEmpty;
 
     useEffect(() => {
         if (!active) {

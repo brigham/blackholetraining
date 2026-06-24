@@ -406,7 +406,7 @@ func (b *openingBookBuilder) solveBookPosition(board *MutableBoard, line []int8)
 			if int(board.Filled()) <= b.maxPly {
 				score, err = b.solveBookPosition(board, appendLine(line, move))
 			} else {
-				score = Minimax(board, -ImpossibleScore-1, ImpossibleScore+1, board.NextMove() > 0, b.useWinLoss)
+				score, _ = Minimax(board, -ImpossibleScore-1, ImpossibleScore+1, board.NextMove() > 0, b.useWinLoss, &searchState{startTime: time.Now()})
 			}
 			board.Undo()
 			if err != nil {

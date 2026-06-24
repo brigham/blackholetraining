@@ -3,6 +3,7 @@ package blackhole
 import (
 	"os"
 	"testing"
+	"time"
 )
 
 func TestTTPersistence(t *testing.T) {
@@ -134,7 +135,7 @@ func TestMinimaxFullWindowStoresExact(t *testing.T) {
 		b.Play(i)
 	}
 
-	score := Minimax(b, -ImpossibleScore-1, ImpossibleScore+1, b.NextMove() > 0, false)
+	score, _ := Minimax(b, -ImpossibleScore-1, ImpossibleScore+1, b.NextMove() > 0, false, &searchState{startTime: time.Now()})
 	hash := b.CanonicalHash()
 	entry, _ := ttLoad(ttIndex(hash))
 
@@ -331,4 +332,21 @@ func TestTTLockingStress(t *testing.T) {
 	for g := 0; g < goroutines; g++ {
 		<-done
 	}
+}
+
+func TestGetBestMoveWithLimits(t *testing.T) {
+	b := NewMutableBoard()
+	b.Play(0)
+	b.Play(1)
+
+	limits := SearchLimits{
+		WinSeconds:   0.001,
+		DrawSeconds:  0.002,
+		LimitSeconds: 0.003,
+	}
+	move, score := GetBestMoveWithLimits(b, false, limits)
+	if move < 0 || move >= CellCount {
+		t.Fatalf("expected legal fallback move, got %d", move)
+	}
+	t.Logf("GetBestMoveWithLimits returned move %d, score %d", move, score)
 }

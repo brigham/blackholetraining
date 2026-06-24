@@ -13,7 +13,20 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 )
+
+type SearchLimits struct {
+	WinSeconds   float64
+	DrawSeconds  float64
+	LimitSeconds float64
+}
+
+type searchState struct {
+	startTime time.Time
+	limits    SearchLimits
+	aborted   bool
+}
 
 const ImpossibleScore = ScoreLimit
 
@@ -184,25 +197,33 @@ func (b *MutableBoard) flushNodes() {
 	}
 }
 
-func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool) int {
+func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool, state *searchState) (int, bool) {
 	b.localNodes++
 	b.localNodesAtDepth[b.filled]++
 	if b.localNodes >= nodeFlushInterval {
 		b.flushNodes()
+		if state.limits.LimitSeconds > 0 && !state.aborted {
+			if time.Since(state.startTime).Seconds() > state.limits.LimitSeconds {
+				state.aborted = true
+			}
+		}
+	}
+	if state.aborted {
+		return 0, true
 	}
 
 	if b.IsGameOver() {
 		score := b.Score()
 		if useWinLoss {
 			if score > 0 {
-				return 1
+				return 1, false
 			} else if score < 0 {
-				return -1
+				return -1, false
 			} else {
-				return 0
+				return 0, false
 			}
 		}
-		return score
+		return score, false
 	}
 
 	hash := b.CanonicalHash()
@@ -219,13 +240,13 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 			ttMove = entry.BestMove
 		}
 		if entry.Type == Exact {
-			return int(entry.Score)
+			return int(entry.Score), false
 		}
 		if entry.Type == Alpha && int(entry.Score) <= alpha {
-			return int(entry.Score)
+			return int(entry.Score), false
 		}
 		if entry.Type == Beta && int(entry.Score) >= beta {
-			return int(entry.Score)
+			return int(entry.Score), false
 		}
 	}
 
@@ -241,8 +262,11 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 		bestScore := -ImpossibleScore - 1
 		if ttMove >= 0 && mask&(uint32(1)<<uint(ttMove)) != 0 {
 			b.Play(ttMove)
-			score := Minimax(b, alpha, beta, false, useWinLoss)
+			score, aborted := Minimax(b, alpha, beta, false, useWinLoss, state)
 			b.Undo()
+			if aborted {
+				return 0, true
+			}
 			bestScore = score
 			bestMove = ttMove
 			if bestScore > alpha {
@@ -255,8 +279,11 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 					continue
 				}
 				b.Play(i)
-				score := Minimax(b, alpha, beta, false, useWinLoss)
+				score, aborted := Minimax(b, alpha, beta, false, useWinLoss, state)
 				b.Undo()
+				if aborted {
+					return 0, true
+				}
 
 				if score > bestScore {
 					bestScore = score
@@ -275,8 +302,11 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 		bestScore := ImpossibleScore + 1
 		if ttMove >= 0 && mask&(uint32(1)<<uint(ttMove)) != 0 {
 			b.Play(ttMove)
-			score := Minimax(b, alpha, beta, true, useWinLoss)
+			score, aborted := Minimax(b, alpha, beta, true, useWinLoss, state)
 			b.Undo()
+			if aborted {
+				return 0, true
+			}
 			bestScore = score
 			bestMove = ttMove
 			if bestScore < beta {
@@ -289,8 +319,11 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 					continue
 				}
 				b.Play(i)
-				score := Minimax(b, alpha, beta, true, useWinLoss)
+				score, aborted := Minimax(b, alpha, beta, true, useWinLoss, state)
 				b.Undo()
+				if aborted {
+					return 0, true
+				}
 
 				if score < bestScore {
 					bestScore = score
@@ -328,10 +361,14 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool)
 	})
 	TTShardGeneration[ttShardForIndex(idx)].Add(1)
 
-	return resScore
+	return resScore, false
 }
 
 func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
+	return GetBestMoveWithLimits(b, useWinLoss, SearchLimits{})
+}
+
+func GetBestMoveWithLimits(b *MutableBoard, useWinLoss bool, limits SearchLimits) (int8, int) {
 	defer b.flushNodes()
 
 	alpha := -ImpossibleScore - 1
@@ -339,23 +376,55 @@ func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
 	maximizing := b.NextMove() > 0
 	mask := b.Mask()
 
+	state := &searchState{
+		startTime: time.Now(),
+		limits:    limits,
+	}
+
 	bestMove := int8(-1)
+	// Initialize bestMove to the first legal move we find as a fallback in case we abort immediately
+	for _, i := range staticMoveOrder {
+		if mask&(uint32(1)<<uint(i)) != 0 {
+			bestMove = i
+			break
+		}
+	}
+
 	if maximizing {
 		bestScore := -ImpossibleScore - 1
 		for _, i := range staticMoveOrder {
 			if mask&(uint32(1)<<uint(i)) == 0 {
 				continue
 			}
+
+			if state.aborted {
+				break
+			}
+
 			b.Play(i)
-			score := Minimax(b, alpha, beta, false, useWinLoss)
+			score, aborted := Minimax(b, alpha, beta, false, useWinLoss, state)
 			b.Undo()
 
-			if score > bestScore {
+			if aborted {
+				break
+			}
+
+			if score > bestScore || bestMove == -1 {
 				bestScore = score
 				bestMove = i
 			}
 			if bestScore > alpha {
 				alpha = bestScore
+			}
+
+			if limits.WinSeconds > 0 || limits.DrawSeconds > 0 {
+				elapsed := time.Since(state.startTime).Seconds()
+				if limits.WinSeconds > 0 && elapsed > limits.WinSeconds && bestScore > 0 {
+					break
+				}
+				if limits.DrawSeconds > 0 && elapsed > limits.DrawSeconds && bestScore >= 0 {
+					break
+				}
 			}
 		}
 		return bestMove, bestScore
@@ -365,16 +434,35 @@ func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
 			if mask&(uint32(1)<<uint(i)) == 0 {
 				continue
 			}
+
+			if state.aborted {
+				break
+			}
+
 			b.Play(i)
-			score := Minimax(b, alpha, beta, true, useWinLoss)
+			score, aborted := Minimax(b, alpha, beta, true, useWinLoss, state)
 			b.Undo()
 
-			if score < bestScore {
+			if aborted {
+				break
+			}
+
+			if score < bestScore || bestMove == -1 {
 				bestScore = score
 				bestMove = i
 			}
 			if bestScore < beta {
 				beta = bestScore
+			}
+
+			if limits.WinSeconds > 0 || limits.DrawSeconds > 0 {
+				elapsed := time.Since(state.startTime).Seconds()
+				if limits.WinSeconds > 0 && elapsed > limits.WinSeconds && bestScore < 0 {
+					break
+				}
+				if limits.DrawSeconds > 0 && elapsed > limits.DrawSeconds && bestScore <= 0 {
+					break
+				}
 			}
 		}
 		return bestMove, bestScore
@@ -409,7 +497,7 @@ func EvaluateMoves(b *MutableBoard, useWinLoss bool) []MoveScore {
 			continue
 		}
 		b.Play(i)
-		score := Minimax(b, -ImpossibleScore-1, ImpossibleScore+1, childMaximizing, useWinLoss)
+		score, _ := Minimax(b, -ImpossibleScore-1, ImpossibleScore+1, childMaximizing, useWinLoss, &searchState{startTime: time.Now()})
 		b.Undo()
 		out = append(out, MoveScore{Move: i, Score: score})
 	}
@@ -467,7 +555,7 @@ func ParallelSolve(b *MutableBoard, useWinLoss bool) (int8, int) {
 			for j := range jobsChan {
 				workerBoard.Play(j.m1)
 				workerBoard.Play(j.m2)
-				score := Minimax(workerBoard, -ImpossibleScore-1, ImpossibleScore+1, workerBoard.NextMove() > 0, useWinLoss)
+				score, _ := Minimax(workerBoard, -ImpossibleScore-1, ImpossibleScore+1, workerBoard.NextMove() > 0, useWinLoss, &searchState{startTime: time.Now()})
 				resultsChan <- hashResult{j.hash, score}
 				workerBoard.Undo()
 				workerBoard.Undo()

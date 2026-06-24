@@ -41,6 +41,12 @@ export interface SolverMoveResult {
     score?: number;
 }
 
+export interface SolverLimits {
+    winSeconds?: number;
+    drawSeconds?: number;
+    limitSeconds?: number;
+}
+
 interface SolverHandle {
     worker: Worker;
     ready: Promise<void>;
@@ -144,14 +150,14 @@ function cellsOf(board: Board): number[] {
 }
 
 /** Send one request to the board's worker and await its result. */
-async function request(board: Board, type: "solve" | "book" | "evaluate"): Promise<ResultMessage> {
+async function request(board: Board, type: "solve" | "book" | "evaluate", limits?: SolverLimits): Promise<ResultMessage> {
     const handle = getHandle(board.rows);
     await handle.ready;
     const cells = cellsOf(board);
     const id = nextRequestId++;
     const result = await new Promise<ResultMessage>((resolve) => {
         pending.set(id, resolve);
-        handle.worker.postMessage({ type, id, cells });
+        handle.worker.postMessage({ type, id, cells, limits });
     });
     if (result.error) {
         throw new Error(result.error);
@@ -163,8 +169,8 @@ async function request(board: Board, type: "solve" | "book" | "evaluate"): Promi
  * Asks the solver for the best move on the current board.
  * @returns the chosen cell as [row, col], or null if no move is available.
  */
-export async function getSolverMoveResult(board: Board): Promise<SolverMoveResult | null> {
-    const result = await request(board, "solve");
+export async function getSolverMoveResult(board: Board, limits?: SolverLimits): Promise<SolverMoveResult | null> {
+    const result = await request(board, "solve", limits);
     if (result.move < 0) {
         return null;
     }
