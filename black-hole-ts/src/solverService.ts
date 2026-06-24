@@ -19,6 +19,7 @@ interface ResultMessage {
     move: number;
     score?: number;
     moves?: MoveScore[];
+    fromBook?: boolean;
     error?: string;
 }
 interface ReadyMessage {
@@ -26,6 +27,19 @@ interface ReadyMessage {
     error?: string;
 }
 type WorkerMessage = ResultMessage | ReadyMessage;
+
+export type SolverMoveSource = "book" | "minmax";
+
+export interface BookDepth {
+    minPly: number;
+    maxPly: number;
+}
+
+export interface SolverMoveResult {
+    move: [number, number];
+    source: SolverMoveSource;
+    score?: number;
+}
 
 interface SolverHandle {
     worker: Worker;
@@ -36,6 +50,7 @@ interface SolverHandle {
 const handles = new Map<number, SolverHandle>();
 let nextRequestId = 0;
 const pending = new Map<number, (result: ResultMessage) => void>();
+let solver6BookDepth: Promise<BookDepth | null> | null = null;
 
 function getHandle(rows: number): SolverHandle {
     const existing = handles.get(rows);
@@ -86,6 +101,26 @@ export function getSolverReady(board: Board): Promise<void> {
     return getHandle(board.rows).ready;
 }
 
+export function getSolver6BookDepth(): Promise<BookDepth | null> {
+    if (!solver6BookDepth) {
+        solver6BookDepth = fetch(`${base}books/solver6/manifest.json`)
+            .then(async response => {
+                if (!response.ok) {
+                    return null;
+                }
+                const manifest = await response.json() as { minPly?: unknown; maxPly?: unknown };
+                const minPly = manifest.minPly;
+                const maxPly = manifest.maxPly;
+                if (!Number.isInteger(minPly) || !Number.isInteger(maxPly)) {
+                    return null;
+                }
+                return { minPly: minPly as number, maxPly: maxPly as number };
+            })
+            .catch(() => null);
+    }
+    return solver6BookDepth ?? Promise.resolve(null);
+}
+
 /** Flattened cell index for a triangular board: row*(row+1)/2 + col. */
 function indexFromRowCol(row: number, col: number): number {
     return row * (row + 1) / 2 + col;
@@ -109,7 +144,7 @@ function cellsOf(board: Board): number[] {
 }
 
 /** Send one request to the board's worker and await its result. */
-async function request(board: Board, type: "solve" | "evaluate"): Promise<ResultMessage> {
+async function request(board: Board, type: "solve" | "book" | "evaluate"): Promise<ResultMessage> {
     const handle = getHandle(board.rows);
     await handle.ready;
     const cells = cellsOf(board);
@@ -128,12 +163,41 @@ async function request(board: Board, type: "solve" | "evaluate"): Promise<Result
  * Asks the solver for the best move on the current board.
  * @returns the chosen cell as [row, col], or null if no move is available.
  */
-export async function getSolverMove(board: Board): Promise<[number, number] | null> {
+export async function getSolverMoveResult(board: Board): Promise<SolverMoveResult | null> {
     const result = await request(board, "solve");
     if (result.move < 0) {
         return null;
     }
-    return rowColFromIndex(result.move);
+    return {
+        move: rowColFromIndex(result.move),
+        source: result.fromBook ? "book" : "minmax",
+        score: result.score,
+    };
+}
+
+export async function getSolverMove(board: Board): Promise<[number, number] | null> {
+    return (await getSolverMoveResult(board))?.move ?? null;
+}
+
+/**
+ * Looks up the current board in the loaded opening book only. Returns null on
+ * book miss, missing shard, or any non-book result; it never falls back to live
+ * exact solving.
+ */
+export async function getBookMoveResult(board: Board): Promise<SolverMoveResult | null> {
+    const result = await request(board, "book");
+    if (!result.fromBook || result.move < 0) {
+        return null;
+    }
+    return {
+        move: rowColFromIndex(result.move),
+        source: "book",
+        score: result.score,
+    };
+}
+
+export async function getBookMove(board: Board): Promise<[number, number] | null> {
+    return (await getBookMoveResult(board))?.move ?? null;
 }
 
 /**

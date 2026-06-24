@@ -1,7 +1,7 @@
 import {Board} from "./black_hole_game";
 import {type Dispatch, type SetStateAction, useEffect, useState} from "react";
 import {getModelSession, runInference, type Opponent} from "./modelService";
-import {getSolverMove, getSolverReady} from "./solverService";
+import {getBookMoveResult, getSolver6BookDepth, getSolverMoveResult, getSolverReady} from "./solverService";
 
 interface ModelLoaderProps {
     board: Board;
@@ -12,9 +12,80 @@ interface ModelLoaderProps {
     opponent: Opponent;
 }
 
+type AIMoveSource = "model" | "book" | "minmax" | "random";
+
+interface AIMoveDecision {
+    move: [number, number];
+    source: AIMoveSource;
+    score?: number;
+}
+
 /** Stable key for effect dependencies that changes when the opponent changes. */
 function opponentKey(opponent: Opponent): string {
-    return opponent.kind === "model" ? `model:${opponent.model.path}` : "solver";
+    if (opponent.kind === "model") {
+        return `model:${opponent.model.path}`;
+    }
+    return opponent.kind;
+}
+
+function randomLegalMove(board: Board): [number, number] | null {
+    const moves: [number, number][] = [];
+    for (let row = 0; row < board.rows; row++) {
+        for (let col = 0; col <= row; col++) {
+            if (board.at(row, col) === 0) {
+                moves.push([row, col]);
+            }
+        }
+    }
+    if (moves.length === 0) {
+        return null;
+    }
+    return moves[Math.floor(Math.random() * moves.length)];
+}
+
+function opponentName(opponent: Opponent): string {
+    if (opponent.kind === "model") {
+        return opponent.model.id;
+    }
+    return opponent.name;
+}
+
+async function chooseAIMove(board: Board, opponent: Opponent): Promise<AIMoveDecision | null> {
+    if (opponent.kind === "model") {
+        const move = await runInference(board, opponent.model);
+        return move ? { move, source: "model" } : null;
+    }
+
+    if (opponent.kind === "solver") {
+        const result = await getSolverMoveResult(board);
+        return result ? { move: result.move, source: result.source, score: result.score } : null;
+    }
+
+    const bookResult = await getBookMoveResult(board);
+    if (bookResult) {
+        return { move: bookResult.move, source: "book", score: bookResult.score };
+    }
+
+    const depth = await getSolver6BookDepth();
+    if (depth && board.filled > depth.maxPly) {
+        const result = await getSolverMoveResult(board);
+        return result ? { move: result.move, source: result.source, score: result.score } : null;
+    }
+
+    const move = randomLegalMove(board);
+    return move ? { move, source: "random" } : null;
+}
+
+function logAIMove(board: Board, opponent: Opponent, decision: AIMoveDecision): void {
+    console.info("AI move", {
+        source: decision.source,
+        opponent: opponentName(opponent),
+        boardRows: board.rows,
+        ply: board.filled,
+        player: board.nextMove() > 0 ? 1 : 2,
+        move: decision.move,
+        score: decision.score,
+    });
 }
 
 /**
@@ -36,9 +107,9 @@ export function ModelLoader({board, setBoard, players, opponent}: ModelLoaderPro
         setStatus("loading");
         setError(null);
 
-        const load = opponent.kind === "solver"
-            ? getSolverReady(board)
-            : getModelSession(opponent.model.path).then(() => undefined);
+        const load = opponent.kind === "model"
+            ? getModelSession(opponent.model.path).then(() => undefined)
+            : getSolverReady(board);
 
         load
             .then(() => {
@@ -74,16 +145,15 @@ export function ModelLoader({board, setBoard, players, opponent}: ModelLoaderPro
             setStatus("thinking");
             setRanOnce(true);
             try {
-                const bestMove = opponent.kind === "solver"
-                    ? await getSolverMove(board)
-                    : await runInference(board, opponent.model);
-                if (bestMove) {
+                const decision = await chooseAIMove(board, opponent);
+                if (decision) {
+                    logAIMove(board, opponent, decision);
                     if (players.includes(1) && players.includes(2)) {
                         // Add a delay, so it looks like the AI is thinking.
                         const jittered = 200 + Math.random() * 400;
                         await new Promise(resolve => setTimeout(resolve, jittered));
                     }
-                    setBoard((current) => current === board ? current.play(bestMove[0], bestMove[1]) : current);
+                    setBoard((current) => current === board ? current.play(decision.move[0], decision.move[1]) : current);
                 }
                 setStatus("ready");
             } catch (err) {

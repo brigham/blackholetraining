@@ -62,6 +62,19 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,ort,wasm,mjs,jsonl}'],
+        globIgnores: ['**/books/solver6/*.jsonl', '**/solver6_book.jsonl'],
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.includes('/books/solver6/'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'solver6-book-shards',
+              expiration: {
+                maxEntries: 4097,
+              },
+            },
+          },
+        ],
         // Increase maximum size for caching large model files and WASM (up to 30MB)
         maximumFileSizeToCacheInBytes: 30 * 1024 * 1024,
       }

@@ -23,6 +23,7 @@ function App() {
     const [playerName, setPlayerName] = useState('Player');
     const [sawTutorial, setSawTutorial] = useState(false);
     const [selectedModel, setSelectedModel] = useState<ModelDetails>(MODELS.find(m => m.difficulty === 'experimental') || MODELS[0]);
+    const [useBookOpponent, setUseBookOpponent] = useState(false);
     const [allowUndo, setAllowUndo] = useState(false);
     const [showHints, setShowHints] = useState(false);
     const {
@@ -44,8 +45,10 @@ function App() {
     const opponent = useMemo<Opponent>(() => (
         isSmallBoard
             ? {kind: 'solver', name: 'Perfect Solver'}
-            : {kind: 'model', model: selectedModel}
-    ), [isSmallBoard, selectedModel]);
+            : useBookOpponent
+                ? {kind: 'book-random', name: 'Opening Book'}
+                : {kind: 'model', model: selectedModel}
+    ), [isSmallBoard, selectedModel, useBookOpponent]);
 
     const opponentLabel = 'the AI';
 
@@ -158,16 +161,28 @@ function App() {
                                     Perfect AI
                                 </button>
                             ) : (
-                                MODELS.map(model => (
+                                <>
                                     <button
-                                        key={model.id}
-                                        className={selectedModel.id === model.id ? "selected" : ""}
-                                        onClick={() => setSelectedModel(model)}
+                                        className={useBookOpponent ? "selected" : ""}
+                                        onClick={() => setUseBookOpponent(true)}
                                     >
-                                        {model.difficulty.charAt(0).toUpperCase() + model.difficulty.slice(1)}
-                                        <small>({model.name})</small>
+                                        Opening Book
+                                        <small>(partial)</small>
                                     </button>
-                                ))
+                                    {MODELS.map(model => (
+                                        <button
+                                            key={model.id}
+                                            className={!useBookOpponent && selectedModel.id === model.id ? "selected" : ""}
+                                            onClick={() => {
+                                                setUseBookOpponent(false);
+                                                setSelectedModel(model);
+                                            }}
+                                        >
+                                            {model.difficulty.charAt(0).toUpperCase() + model.difficulty.slice(1)}
+                                            <small>({model.name})</small>
+                                        </button>
+                                    ))}
+                                </>
                             )}
                         </div>
                     </div>

@@ -7,7 +7,7 @@ import {MODEL_REGISTRY, type ModelArch, type ModelDifficulty} from "./modelRegis
 import modelV0Url from "./models/maskable_ppo_black_hole_model_v0.ort?url";
 import modelV12Url from "./models/maskable_ppo_black_hole_model_v12.ort?url";
 import modelV30Url from "./models/maskable_ppo_black_hole_model_v30.ort?url";
-import modelGen2Url from "./models/test_long_training_steps.ort?url";
+import modelGen2Url from "./models/maskable_ppo_2_black_hole_model_v2aa.ort?url";
 
 // Use local WASM files for PWA offline support. 
 // Vite will serve these from the /onnx/ folder.
@@ -38,13 +38,14 @@ export interface ModelDetails {
  */
 export type Opponent =
     | { kind: 'model'; model: ModelDetails }
+    | { kind: 'book-random'; name: string }
     | { kind: 'solver'; name: string };
 
 const MODEL_URLS: Record<string, string> = {
     "maskable_ppo_black_hole_model_v0.ort": modelV0Url,
     "maskable_ppo_black_hole_model_v12.ort": modelV12Url,
     "maskable_ppo_black_hole_model_v30.ort": modelV30Url,
-    "test_long_training_steps.ort": modelGen2Url,
+    "maskable_ppo_2_black_hole_model_v2aa.ort": modelGen2Url,
 };
 
 export const MODELS: ModelDetails[] = MODEL_REGISTRY.map(model => {

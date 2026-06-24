@@ -9,23 +9,41 @@
 type SolveResult = { move: number; score?: number; error?: string; fromBook?: boolean };
 type MoveScore = { move: number; score: number };
 type EvaluateResult = { moves?: MoveScore[]; error?: string };
+type BookHashResult = { hash?: string; error?: string };
+type LoadBookResult = { ok?: boolean; error?: string };
+type BookShard = { path: string; entries: number; bytes: number };
+type BookManifest = {
+    version: number;
+    format: "jsonl";
+    prefixLength: number;
+    shards: Record<string, BookShard>;
+};
 
 interface InitMessage { type: "init"; baseUrl: string; rows: number }
 interface SolveMessage { type: "solve"; id: number; cells: number[] }
+interface BookMessage { type: "book"; id: number; cells: number[] }
 interface EvaluateMessage { type: "evaluate"; id: number; cells: number[] }
-type InMessage = InitMessage | SolveMessage | EvaluateMessage;
+type InMessage = InitMessage | SolveMessage | BookMessage | EvaluateMessage;
 
 // The Go runtime registers these on the global scope once main() starts.
 declare const blackHoleSolve: (cells: number[]) => SolveResult;
+declare const blackHoleBookMove: (cells: number[]) => SolveResult;
 declare const blackHoleEvaluateMoves: (cells: number[]) => EvaluateResult;
-declare const blackHoleLoadBook: (jsonl: string) => unknown;
+declare const blackHoleLoadBook: (jsonl: string) => LoadBookResult;
+declare const blackHoleBookHash: (cells: number[]) => BookHashResult;
 
-// 5-row uses the smallgame build + opening book; 6-row uses solver6.wasm and
-// solves live (no book — hints are only requested in the late game).
+// 5-row loads the smallgame book eagerly; 6-row loads hash-prefix book shards
+// lazily and falls back to live solving when no shard is available.
 const SMALL_BOARD_ROWS = 5;
+const DEFAULT_BOARD_ROWS = 6;
 const SAFARI_SOLVER_TT_BITS = "20";
+const SOLVER6_BOOK_DIR = "books/solver6";
 
 let ready: Promise<void> | null = null;
+let workerRows = DEFAULT_BOARD_ROWS;
+let workerBaseUrl = "";
+let solver6BookManifest: Promise<BookManifest | null> | null = null;
+let loadedSolver6Shard: string | null = null;
 
 function waitFor(predicate: () => boolean, timeoutMs = 10000): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -70,6 +88,9 @@ function isSafari(): boolean {
 }
 
 async function init(baseUrl: string, rows: number): Promise<void> {
+    workerRows = rows;
+    workerBaseUrl = baseUrl;
+
     // wasm_exec.js is a classic script that assigns globalThis.Go; importing it
     // for side effects defines that global.
     await import(/* @vite-ignore */ `${baseUrl}wasm_exec.js`);
@@ -95,7 +116,8 @@ async function init(baseUrl: string, rows: number): Promise<void> {
 
     await waitFor(() => typeof (self as unknown as { blackHoleSolve?: unknown }).blackHoleSolve === "function");
 
-    // Only the 5-row build has an opening book; 6-row solves live.
+    // The 5-row book is small enough to load eagerly. The 6-row book is sharded
+    // and loaded on demand before solve requests.
     if (rows === SMALL_BOARD_ROWS) {
         try {
             const res = await fetch(`${baseUrl}smallgame_book.jsonl`);
@@ -105,6 +127,72 @@ async function init(baseUrl: string, rows: number): Promise<void> {
         } catch {
             // ignore: fall back to live solve
         }
+    }
+}
+
+async function getSolver6BookManifest(): Promise<BookManifest | null> {
+    if (!solver6BookManifest) {
+        solver6BookManifest = (async () => {
+            try {
+                const res = await fetch(`${workerBaseUrl}${SOLVER6_BOOK_DIR}/manifest.json`);
+                if (!res.ok) {
+                    return null;
+                }
+                const manifest = await res.json() as BookManifest;
+                if (manifest.version !== 1 || manifest.format !== "jsonl" || !Number.isInteger(manifest.prefixLength)) {
+                    return null;
+                }
+                return manifest;
+            } catch {
+                return null;
+            }
+        })();
+    }
+    return solver6BookManifest;
+}
+
+async function loadSolver6BookShard(cells: number[]): Promise<boolean> {
+    if (workerRows !== DEFAULT_BOARD_ROWS || typeof blackHoleBookHash !== "function") {
+        return false;
+    }
+
+    const manifest = await getSolver6BookManifest();
+    if (!manifest) {
+        return false;
+    }
+
+    const hashResult = blackHoleBookHash(cells);
+    if (hashResult.error || !hashResult.hash) {
+        return false;
+    }
+
+    const prefix = hashResult.hash.slice(0, manifest.prefixLength).toLowerCase();
+    if (prefix === loadedSolver6Shard) {
+        return true;
+    }
+
+    const shard = manifest.shards[prefix];
+    if (!shard) {
+        loadedSolver6Shard = null;
+        return false;
+    }
+
+    try {
+        const res = await fetch(`${workerBaseUrl}${SOLVER6_BOOK_DIR}/${shard.path}`);
+        if (!res.ok) {
+            loadedSolver6Shard = null;
+            return false;
+        }
+        const result = blackHoleLoadBook(await res.text());
+        if (!result.ok) {
+            loadedSolver6Shard = null;
+            return false;
+        }
+        loadedSolver6Shard = prefix;
+        return true;
+    } catch {
+        loadedSolver6Shard = null;
+        return false;
     }
 }
 
@@ -120,8 +208,22 @@ self.onmessage = (event: MessageEvent<InMessage>) => {
     }
     if (msg.type === "solve") {
         const run = ready ?? Promise.reject(new Error("solver not initialized"));
-        run.then(() => {
+        run.then(async () => {
+            await loadSolver6BookShard(msg.cells);
             const result = blackHoleSolve(msg.cells);
+            self.postMessage({ type: "result", id: msg.id, ...result });
+        }).catch((err: unknown) => {
+            self.postMessage({ type: "result", id: msg.id, move: -1, error: String(err) });
+        });
+        return;
+    }
+    if (msg.type === "book") {
+        const run = ready ?? Promise.reject(new Error("solver not initialized"));
+        run.then(async () => {
+            const loaded = await loadSolver6BookShard(msg.cells);
+            const result = loaded
+                ? blackHoleBookMove(msg.cells)
+                : { move: -1, fromBook: false };
             self.postMessage({ type: "result", id: msg.id, ...result });
         }).catch((err: unknown) => {
             self.postMessage({ type: "result", id: msg.id, move: -1, error: String(err) });

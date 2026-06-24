@@ -33,9 +33,9 @@ export const MODEL_REGISTRY = [
     },
     {
         id: "gen2_26_v2aa",
-        label: "rulemod",
+        label: "gen2_26_v2aa",
         difficulty: "experimental",
         arch: "ARCH_CNN_26_6_6",
-        file: "test_long_training_steps.ort",
+        file: "maskable_ppo_2_black_hole_model_v2aa.ort",
     },
 ] as const satisfies readonly ModelRegistryEntry[];
