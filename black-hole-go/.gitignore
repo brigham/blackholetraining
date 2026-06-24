@@ -1,0 +1,23 @@
+/.DS_Store
+
+# Local solver binaries.
+/play
+/solve
+/solve_v2
+/solve_v3
+/solve_linux
+/perf
+/bookviz
+
+# Solver output and checkpoints.
+/*.log
+/tt*.bin
+/tt*.bin.tmp
+/tt*_shards/
+/book_*.jsonl
+/*.jsonl.*
+/book_*.jsonl.progress.jsonl
+/status_v3.json
+/status_v3.json.tmp
+/test_tt.bin
+/test_tt.bin.tmp

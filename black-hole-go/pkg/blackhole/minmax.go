@@ -1,0 +1,855 @@
+package blackhole
+
+import (
+	"bufio"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math/bits"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"sync"
+	"sync/atomic"
+)
+
+const ImpossibleScore = ScoreLimit
+
+// Use atomic for global counters to be thread-safe
+var Nodes uint64
+var NodesAtDepth [CellCount + 1]uint64
+
+type NodeType int8
+
+const (
+	Exact NodeType = iota
+	Alpha
+	Beta
+)
+
+type TTEntry struct {
+	Hash  uint64
+	Score int8
+	Type  NodeType
+	// Depth (b.Filled()) is retained only in the on-disk format for backward
+	// compatibility; it is no longer kept in memory or used by the search since
+	// replacement became always-replace, so it round-trips through the packed
+	// table as 0.
+	Depth int8
+	// BestMove is the move that produced this entry's score, used purely as a
+	// search-ordering hint. It is intentionally not serialized (see
+	// writeTTEntry/readTTEntry): on load it is left as the zero value, which the
+	// search treats as "no hint" because cell 0's bit may or may not be set.
+	// Keeping it out of the on-disk format preserves checkpoint compatibility.
+	BestMove int8
+}
+
+const TTShardCount = 256
+
+// Each TT entry is packed into a single 64-bit slot (0 = empty), halving memory
+// versus a two-word struct. Every access is one naturally-aligned atomic
+// load/store, which cannot tear, so the table stays lockless with no need for
+// the XOR-validation dance a two-word entry would require.
+//
+// Layout:
+//
+//	bits  0..7   Score (int8)
+//	bits  8..9   Type
+//	bits 10..14  BestMove+1 (0 encodes "no hint", i.e. -1)
+//	bits 15..63  tag = hash >> ttIndexBits
+//
+// The slot index supplies the low ttIndexBits of the hash and the tag supplies
+// the rest, so the full 64-bit hash is reconstructed exactly whenever the tag is
+// not truncated (ttIndexBits >= 15, i.e. TT_BITS >= 15 — every real config).
+// Verification therefore stays exact and the on-disk format is unchanged: save
+// rebuilds each entry's hash from its slot, so existing checkpoints remain
+// compatible and a run can simply continue with half the TT memory.
+const (
+	ttTypeShift = 8
+	ttMoveShift = 10
+	ttTagShift  = 15
+)
+
+var TTSize = configuredTTSize()
+var ttIndexBits = bits.TrailingZeros64(uint64(TTSize))
+var TT = make([]uint64, TTSize)
+var TTShardGeneration [TTShardCount]atomic.Uint64
+var TTShardSavedGeneration [TTShardCount]atomic.Uint64
+
+type TTShardSaveStats struct {
+	ShardsChecked int
+	ShardsSaved   int
+	EntriesSaved  int
+}
+
+type TTShardStats struct {
+	ShardCount  int
+	DirtyShards int
+	TTSize      int
+}
+
+type ttShardMeta struct {
+	Version    int `json:"version"`
+	TTSize     int `json:"tt_size"`
+	ShardCount int `json:"shard_count"`
+	BoardRows  int `json:"board_rows"`
+	CellCount  int `json:"cell_count"`
+}
+
+func configuredTTSize() int {
+	bits := DefaultTTBits
+	if raw := os.Getenv("TT_BITS"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err == nil && parsed >= 10 && parsed <= 32 {
+			bits = parsed
+		}
+	}
+	return 1 << bits
+}
+
+// ttLoad atomically reads slot idx and reconstructs its entry. ok is false for
+// an empty slot. The hash is rebuilt from the stored tag plus the slot index;
+// Depth is not retained in memory (the search no longer uses it) and is left 0.
+func ttLoad(idx int) (TTEntry, bool) {
+	w := atomic.LoadUint64(&TT[idx])
+	if w == 0 {
+		return TTEntry{}, false
+	}
+	return TTEntry{
+		Hash:     ((w >> ttTagShift) << ttIndexBits) | uint64(idx),
+		Score:    int8(uint8(w)),
+		Type:     NodeType(uint8(w>>ttTypeShift) & 0x3),
+		BestMove: int8(uint8(w>>ttMoveShift)&0x1f) - 1,
+	}, true
+}
+
+func ttStore(idx int, e TTEntry) {
+	w := uint64(uint8(e.Score)) |
+		uint64(uint8(e.Type)&0x3)<<ttTypeShift |
+		uint64(uint8(e.BestMove+1)&0x1f)<<ttMoveShift |
+		((e.Hash >> ttIndexBits) << ttTagShift)
+	atomic.StoreUint64(&TT[idx], w)
+}
+
+func ttIndex(hash uint64) int {
+	return int(hash % uint64(TTSize))
+}
+
+func ttShardForIndex(idx int) int {
+	return idx * TTShardCount / TTSize
+}
+
+func ttShardRange(shard int) (int, int) {
+	start := shard * TTSize / TTShardCount
+	end := (shard + 1) * TTSize / TTShardCount
+	return start, end
+}
+
+func ttShardFilename(dir string, shard int) string {
+	return filepath.Join(dir, fmt.Sprintf("shard_%04d.bin", shard))
+}
+
+func ttShardMetaForCurrentBuild() ttShardMeta {
+	return ttShardMeta{
+		Version:    1,
+		TTSize:     TTSize,
+		ShardCount: TTShardCount,
+		BoardRows:  BoardRows,
+		CellCount:  CellCount,
+	}
+}
+
+// nodeFlushInterval controls how often a board's locally accumulated node
+// counts are flushed to the global atomic counters. Larger values reduce atomic
+// traffic (and cache-line contention between workers) at the cost of the live
+// progress report lagging by at most this many nodes per worker.
+const nodeFlushInterval = 4096
+
+// flushNodes adds this board's locally accumulated node counts to the global
+// counters and resets the locals. Safe to call from the goroutine that owns the
+// board; the global adds are atomic.
+func (b *MutableBoard) flushNodes() {
+	if b.localNodes == 0 {
+		return
+	}
+	atomic.AddUint64(&Nodes, b.localNodes)
+	b.localNodes = 0
+	for i := range b.localNodesAtDepth {
+		if b.localNodesAtDepth[i] != 0 {
+			atomic.AddUint64(&NodesAtDepth[i], b.localNodesAtDepth[i])
+			b.localNodesAtDepth[i] = 0
+		}
+	}
+}
+
+func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool) int {
+	b.localNodes++
+	b.localNodesAtDepth[b.filled]++
+	if b.localNodes >= nodeFlushInterval {
+		b.flushNodes()
+	}
+
+	if b.IsGameOver() {
+		score := b.Score()
+		if useWinLoss {
+			if score > 0 {
+				return 1
+			} else if score < 0 {
+				return -1
+			} else {
+				return 0
+			}
+		}
+		return score
+	}
+
+	hash := b.CanonicalHash()
+	idx := ttIndex(hash)
+
+	// Lockless TT read.
+	ttMove := int8(-1)
+	if entry, ok := ttLoad(idx); ok && entry.Hash == hash {
+		// Only trust the stored move from fail-high (Beta) entries, where it
+		// genuinely caused a cutoff. Exact entries return early below, and a
+		// fail-low (Alpha) entry's "best" move is just the least-bad of moves
+		// that all failed low, so using it as a hint hurts ordering.
+		if entry.Type == Beta {
+			ttMove = entry.BestMove
+		}
+		if entry.Type == Exact {
+			return int(entry.Score)
+		}
+		if entry.Type == Alpha && int(entry.Score) <= alpha {
+			return int(entry.Score)
+		}
+		if entry.Type == Beta && int(entry.Score) >= beta {
+			return int(entry.Score)
+		}
+	}
+
+	resScore := 0
+	bestMove := int8(-1)
+	origAlpha := alpha
+	origBeta := beta
+	mask := b.Mask()
+
+	// Try the TT's best move before the static order: a verified cutoff here
+	// avoids ever building or walking the rest of the move list.
+	if maximizing {
+		bestScore := -ImpossibleScore - 1
+		if ttMove >= 0 && mask&(uint32(1)<<uint(ttMove)) != 0 {
+			b.Play(ttMove)
+			score := Minimax(b, alpha, beta, false, useWinLoss)
+			b.Undo()
+			bestScore = score
+			bestMove = ttMove
+			if bestScore > alpha {
+				alpha = bestScore
+			}
+		}
+		if beta > alpha {
+			for _, i := range staticMoveOrder {
+				if i == ttMove || mask&(uint32(1)<<uint(i)) == 0 {
+					continue
+				}
+				b.Play(i)
+				score := Minimax(b, alpha, beta, false, useWinLoss)
+				b.Undo()
+
+				if score > bestScore {
+					bestScore = score
+					bestMove = i
+				}
+				if bestScore > alpha {
+					alpha = bestScore
+				}
+				if beta <= alpha {
+					break
+				}
+			}
+		}
+		resScore = bestScore
+	} else {
+		bestScore := ImpossibleScore + 1
+		if ttMove >= 0 && mask&(uint32(1)<<uint(ttMove)) != 0 {
+			b.Play(ttMove)
+			score := Minimax(b, alpha, beta, true, useWinLoss)
+			b.Undo()
+			bestScore = score
+			bestMove = ttMove
+			if bestScore < beta {
+				beta = bestScore
+			}
+		}
+		if beta > alpha {
+			for _, i := range staticMoveOrder {
+				if i == ttMove || mask&(uint32(1)<<uint(i)) == 0 {
+					continue
+				}
+				b.Play(i)
+				score := Minimax(b, alpha, beta, true, useWinLoss)
+				b.Undo()
+
+				if score < bestScore {
+					bestScore = score
+					bestMove = i
+				}
+				if bestScore < beta {
+					beta = bestScore
+				}
+				if beta <= alpha {
+					break
+				}
+			}
+		}
+		resScore = bestScore
+	}
+
+	// Lockless TT write with always-replace. With a table this small relative to
+	// the game tree, eviction is constant and recency dominates: always-replace
+	// roughly halves node count versus depth-preferred replacement, which let a
+	// few sticky near-root entries starve the many near-leaf nodes that actually
+	// get re-probed. Replacement policy never affects correctness, only which
+	// results are cached.
+	entryType := Exact
+	if resScore <= origAlpha {
+		entryType = Alpha
+	} else if resScore >= origBeta {
+		entryType = Beta
+	}
+	ttStore(idx, TTEntry{
+		Hash:     hash,
+		Score:    int8(resScore),
+		Depth:    b.Filled(),
+		BestMove: bestMove,
+		Type:     entryType,
+	})
+	TTShardGeneration[ttShardForIndex(idx)].Add(1)
+
+	return resScore
+}
+
+func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
+	defer b.flushNodes()
+
+	alpha := -ImpossibleScore - 1
+	beta := ImpossibleScore + 1
+	maximizing := b.NextMove() > 0
+	mask := b.Mask()
+
+	bestMove := int8(-1)
+	if maximizing {
+		bestScore := -ImpossibleScore - 1
+		for _, i := range staticMoveOrder {
+			if mask&(uint32(1)<<uint(i)) == 0 {
+				continue
+			}
+			b.Play(i)
+			score := Minimax(b, alpha, beta, false, useWinLoss)
+			b.Undo()
+
+			if score > bestScore {
+				bestScore = score
+				bestMove = i
+			}
+			if bestScore > alpha {
+				alpha = bestScore
+			}
+		}
+		return bestMove, bestScore
+	} else {
+		bestScore := ImpossibleScore + 1
+		for _, i := range staticMoveOrder {
+			if mask&(uint32(1)<<uint(i)) == 0 {
+				continue
+			}
+			b.Play(i)
+			score := Minimax(b, alpha, beta, true, useWinLoss)
+			b.Undo()
+
+			if score < bestScore {
+				bestScore = score
+				bestMove = i
+			}
+			if bestScore < beta {
+				beta = bestScore
+			}
+		}
+		return bestMove, bestScore
+	}
+}
+
+// MoveScore pairs a legal move (cell index) with its exact perfect-play score.
+type MoveScore struct {
+	Move  int8
+	Score int
+}
+
+// EvaluateMoves returns the exact perfect-play score of every legal move from b.
+// Scores follow the same convention as GetBestMove/Minimax: absolute and
+// P1-positive (positive favors player 1, negative favors player 2, 0 is a draw).
+//
+// Unlike GetBestMove, it searches each root child with a FULL alpha/beta window
+// (no narrowing across siblings), so every move's value is exact rather than a
+// bound from a cutoff. The shared global transposition table is left intact
+// between siblings, which warms it across the (heavily overlapping) subtrees and
+// amortizes the cost of evaluating all moves.
+func EvaluateMoves(b *MutableBoard, useWinLoss bool) []MoveScore {
+	defer b.flushNodes()
+
+	// The child position is moved by the opponent of the side to move here.
+	childMaximizing := !(b.NextMove() > 0)
+	mask := b.Mask()
+
+	out := make([]MoveScore, 0, CellCount)
+	for _, i := range staticMoveOrder {
+		if mask&(uint32(1)<<uint(i)) == 0 {
+			continue
+		}
+		b.Play(i)
+		score := Minimax(b, -ImpossibleScore-1, ImpossibleScore+1, childMaximizing, useWinLoss)
+		b.Undo()
+		out = append(out, MoveScore{Move: i, Score: score})
+	}
+	return out
+}
+
+// ParallelSolve solves the game from the current board state using all available CPUs
+func ParallelSolve(b *MutableBoard, useWinLoss bool) (int8, int) {
+	numCPUs := runtime.NumCPU()
+	fmt.Printf("Starting 2-Level Parallel Solve with %d workers...\n", numCPUs)
+
+	type movePair struct {
+		m1, m2 int8
+	}
+	type job struct {
+		hash   uint64
+		m1, m2 int8
+	}
+	type hashResult struct {
+		hash  uint64
+		score int
+	}
+
+	uniqueJobs := make(map[uint64]job)
+	pairToHash := make(map[movePair]uint64)
+
+	allM1 := b.EmptyIndices()
+	for _, m1 := range allM1 {
+		b.Play(m1)
+		allM2 := b.EmptyIndices()
+		for _, m2 := range allM2 {
+			b.Play(m2)
+			h := b.CanonicalHash()
+			pairToHash[movePair{m1, m2}] = h
+			if _, exists := uniqueJobs[h]; !exists {
+				uniqueJobs[h] = job{h, m1, m2}
+			}
+			b.Undo()
+		}
+		b.Undo()
+	}
+
+	fmt.Printf("Job decomposition: %d pairs -> %d unique states\n", len(pairToHash), len(uniqueJobs))
+
+	jobsChan := make(chan job, len(uniqueJobs))
+	resultsChan := make(chan hashResult, len(uniqueJobs))
+	var wg sync.WaitGroup
+
+	for i := 0; i < numCPUs; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			workerBoard := b.Clone()
+			defer workerBoard.flushNodes()
+			for j := range jobsChan {
+				workerBoard.Play(j.m1)
+				workerBoard.Play(j.m2)
+				score := Minimax(workerBoard, -ImpossibleScore-1, ImpossibleScore+1, workerBoard.NextMove() > 0, useWinLoss)
+				resultsChan <- hashResult{j.hash, score}
+				workerBoard.Undo()
+				workerBoard.Undo()
+			}
+		}()
+	}
+
+	for _, j := range uniqueJobs {
+		jobsChan <- j
+	}
+	close(jobsChan)
+
+	go func() {
+		wg.Wait()
+		close(resultsChan)
+	}()
+
+	hashToScore := make(map[uint64]int)
+	for res := range resultsChan {
+		hashToScore[res.hash] = res.score
+	}
+
+	// Aggregate results
+	bestMove := int8(-1)
+	bestScore := -ImpossibleScore - 1
+	maximizing := b.NextMove() > 0
+
+	if maximizing {
+		for _, m1 := range allM1 {
+			b.Play(m1)
+			allM2 := b.EmptyIndices()
+			minScoreForM1 := ImpossibleScore + 1
+			for _, m2 := range allM2 {
+				h := pairToHash[movePair{m1, m2}]
+				score := hashToScore[h]
+				if score < minScoreForM1 {
+					minScoreForM1 = score
+				}
+			}
+			b.Undo()
+
+			if minScoreForM1 > bestScore {
+				bestScore = minScoreForM1
+				bestMove = m1
+			}
+		}
+	} else {
+		bestScore = ImpossibleScore + 1
+		for _, m1 := range allM1 {
+			b.Play(m1)
+			allM2 := b.EmptyIndices()
+			maxScoreForM1 := -ImpossibleScore - 1
+			for _, m2 := range allM2 {
+				h := pairToHash[movePair{m1, m2}]
+				score := hashToScore[h]
+				if score > maxScoreForM1 {
+					maxScoreForM1 = score
+				}
+			}
+			b.Undo()
+
+			if maxScoreForM1 < bestScore {
+				bestScore = maxScoreForM1
+				bestMove = m1
+			}
+		}
+	}
+
+	return bestMove, bestScore
+}
+
+func ClearTT() {
+	for i := range TT {
+		TT[i] = 0
+	}
+	for i := range TTShardGeneration {
+		TTShardGeneration[i].Store(0)
+		TTShardSavedGeneration[i].Store(0)
+	}
+}
+
+func SaveDirtyTTShards(dir string) (TTShardSaveStats, error) {
+	if err := writeTTShardMeta(dir); err != nil {
+		return TTShardSaveStats{}, err
+	}
+
+	stats := TTShardSaveStats{ShardsChecked: TTShardCount}
+	for shard := 0; shard < TTShardCount; shard++ {
+		generation := TTShardGeneration[shard].Load()
+		if generation == TTShardSavedGeneration[shard].Load() {
+			continue
+		}
+
+		entries, clean, err := saveTTShardAtGeneration(dir, shard, generation)
+		if err != nil {
+			return stats, err
+		}
+		stats.ShardsSaved++
+		stats.EntriesSaved += entries
+		if clean {
+			TTShardSavedGeneration[shard].Store(generation)
+		}
+	}
+	return stats, nil
+}
+
+func SaveAllTTShards(dir string) (TTShardSaveStats, error) {
+	if err := writeTTShardMeta(dir); err != nil {
+		return TTShardSaveStats{}, err
+	}
+
+	stats := TTShardSaveStats{ShardsChecked: TTShardCount}
+	for shard := 0; shard < TTShardCount; shard++ {
+		generation := TTShardGeneration[shard].Load()
+		entries, clean, err := saveTTShardAtGeneration(dir, shard, generation)
+		if err != nil {
+			return stats, err
+		}
+		stats.ShardsSaved++
+		stats.EntriesSaved += entries
+		if clean {
+			TTShardSavedGeneration[shard].Store(generation)
+		}
+	}
+	return stats, nil
+}
+
+func GetTTShardStats() TTShardStats {
+	stats := TTShardStats{
+		ShardCount: TTShardCount,
+		TTSize:     TTSize,
+	}
+	for shard := 0; shard < TTShardCount; shard++ {
+		if TTShardGeneration[shard].Load() != TTShardSavedGeneration[shard].Load() {
+			stats.DirtyShards++
+		}
+	}
+	return stats
+}
+
+func saveTTShardAtGeneration(dir string, shard int, generation uint64) (int, bool, error) {
+	if shard < 0 || shard >= TTShardCount {
+		return 0, false, fmt.Errorf("invalid TT shard %d", shard)
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return 0, false, err
+	}
+
+	// No locks: ttLoad reads each slot atomically. A concurrent search write may
+	// land in or out of this snapshot, which is fine for a resumable checkpoint,
+	// and crucially the save no longer stalls every worker.
+	filename := ttShardFilename(dir, shard)
+	tmpName := filename + ".tmp"
+	f, err := os.Create(tmpName)
+	if err != nil {
+		return 0, false, err
+	}
+	bw := bufio.NewWriterSize(f, 1<<20)
+
+	start, end := ttShardRange(shard)
+	entries := 0
+	for i := start; i < end; i++ {
+		entry, ok := ttLoad(i)
+		if !ok {
+			continue
+		}
+		entries++
+		if err := writeTTEntry(bw, i, entry); err != nil {
+			f.Close()
+			return entries, false, err
+		}
+	}
+	if err := bw.Flush(); err != nil {
+		f.Close()
+		return entries, false, err
+	}
+	if err := f.Close(); err != nil {
+		return entries, false, err
+	}
+	if err := os.Rename(tmpName, filename); err != nil {
+		return entries, false, err
+	}
+	return entries, TTShardGeneration[shard].Load() == generation, nil
+}
+
+func LoadTTShards(dir string) error {
+	if _, err := os.Stat(dir); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if err := validateTTShardMeta(dir); err != nil {
+		return err
+	}
+
+	// Loading happens before any search starts, so no synchronization is needed.
+	for shard := 0; shard < TTShardCount; shard++ {
+		loaded, err := loadTTShard(dir, shard)
+		if err != nil {
+			return err
+		}
+		if loaded > 0 {
+			TTShardGeneration[shard].Store(1)
+			TTShardSavedGeneration[shard].Store(1)
+		}
+	}
+	return nil
+}
+
+func loadTTShard(dir string, shard int) (int, error) {
+	filename := ttShardFilename(dir, shard)
+	f, err := os.Open(filename)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	defer f.Close()
+
+	br := bufio.NewReaderSize(f, 1<<20)
+	loaded := 0
+	for {
+		i, entry, err := readTTEntry(br)
+		if err != nil {
+			if err == io.EOF {
+				break
+			}
+			return loaded, fmt.Errorf("failed reading %s: %w", filename, err)
+		}
+		if i >= TTSize {
+			return loaded, fmt.Errorf("TT shard entry index %d exceeds TT size %d", i, TTSize)
+		}
+		if ttShardForIndex(i) != shard {
+			return loaded, fmt.Errorf("TT shard %d contains out-of-range entry index %d", shard, i)
+		}
+		ttStore(i, entry)
+		loaded++
+	}
+	return loaded, nil
+}
+
+func writeTTShardMeta(dir string) error {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(ttShardMetaForCurrentBuild(), "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "meta.json"), append(data, '\n'), 0644)
+}
+
+func validateTTShardMeta(dir string) error {
+	data, err := os.ReadFile(filepath.Join(dir, "meta.json"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var meta ttShardMeta
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return err
+	}
+	expected := ttShardMetaForCurrentBuild()
+	if meta.TTSize != expected.TTSize || meta.ShardCount != expected.ShardCount || meta.BoardRows != expected.BoardRows || meta.CellCount != expected.CellCount {
+		return fmt.Errorf("TT shard metadata mismatch: got %+v, want %+v", meta, expected)
+	}
+	return nil
+}
+
+func SaveTT(filename string) error {
+	tmpName := filename + ".tmp"
+	f, err := os.Create(tmpName)
+	if err != nil {
+		return err
+	}
+
+	bw := bufio.NewWriterSize(f, 1<<20) // 1MB buffer
+
+	for i := range TT {
+		if entry, ok := ttLoad(i); ok {
+			if err := writeTTEntry(bw, i, entry); err != nil {
+				f.Close()
+				return err
+			}
+		}
+	}
+	if err := bw.Flush(); err != nil {
+		f.Close()
+		return err
+	}
+	f.Close()
+	return os.Rename(tmpName, filename)
+}
+
+func LoadTT(filename string) error {
+	f, err := os.Open(filename)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	defer f.Close()
+
+	br := bufio.NewReaderSize(f, 1<<20) // 1MB buffer
+
+	for {
+		i, entry, err := readTTEntry(br)
+		if err != nil {
+			if err == io.EOF {
+				break
+			}
+			return err
+		}
+		if i >= TTSize {
+			return fmt.Errorf("TT entry index %d exceeds TT size %d", i, TTSize)
+		}
+		ttStore(i, entry)
+		TTShardGeneration[ttShardForIndex(i)].Store(1)
+		TTShardSavedGeneration[ttShardForIndex(i)].Store(1)
+	}
+	return nil
+}
+
+func writeTTEntry(w io.Writer, idx int, entry TTEntry) error {
+	if idx < 0 || idx > int(^uint32(0)) {
+		return fmt.Errorf("TT index %d does not fit on disk", idx)
+	}
+	if err := binary.Write(w, binary.LittleEndian, uint32(idx)); err != nil {
+		return err
+	}
+	if err := binary.Write(w, binary.LittleEndian, entry.Hash); err != nil {
+		return err
+	}
+	if err := binary.Write(w, binary.LittleEndian, entry.Score); err != nil {
+		return err
+	}
+	if err := binary.Write(w, binary.LittleEndian, entry.Type); err != nil {
+		return err
+	}
+	return binary.Write(w, binary.LittleEndian, entry.Depth)
+}
+
+func readTTEntry(r io.Reader) (int, TTEntry, error) {
+	var i uint32
+	if err := binary.Read(r, binary.LittleEndian, &i); err != nil {
+		return 0, TTEntry{}, err
+	}
+
+	var entry TTEntry
+	if err := binary.Read(r, binary.LittleEndian, &entry.Hash); err != nil {
+		return int(i), TTEntry{}, fmt.Errorf("failed to read hash for index %d: %w", i, err)
+	}
+	if err := binary.Read(r, binary.LittleEndian, &entry.Score); err != nil {
+		return int(i), TTEntry{}, fmt.Errorf("failed to read score for index %d: %w", i, err)
+	}
+	if err := binary.Read(r, binary.LittleEndian, &entry.Type); err != nil {
+		return int(i), TTEntry{}, fmt.Errorf("failed to read type for index %d: %w", i, err)
+	}
+	if err := binary.Read(r, binary.LittleEndian, &entry.Depth); err != nil {
+		return int(i), TTEntry{}, fmt.Errorf("failed to read depth for index %d: %w", i, err)
+	}
+	// BestMove is not persisted; mark loaded entries as having no ordering hint.
+	entry.BestMove = -1
+	return int(i), entry, nil
+}
+
+func ResetStats() {
+	atomic.StoreUint64(&Nodes, 0)
+	for i := range NodesAtDepth {
+		atomic.StoreUint64(&NodesAtDepth[i], 0)
+	}
+}
+
+func GetStats() (uint64, [CellCount + 1]uint64) {
+	var nAtD [CellCount + 1]uint64
+	for i := range nAtD {
+		nAtD[i] = atomic.LoadUint64(&NodesAtDepth[i])
+	}
+	return atomic.LoadUint64(&Nodes), nAtD
+}
