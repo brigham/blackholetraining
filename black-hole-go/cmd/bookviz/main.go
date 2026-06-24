@@ -35,6 +35,7 @@ type server struct {
 	status        json.RawMessage
 	statusDepth   int
 	subtreeTotals map[subtreeKey]work
+	shallowTotals map[subtreeKey]work
 }
 
 type subtreeKey struct {
@@ -48,20 +49,21 @@ type work struct {
 }
 
 type stateResponse struct {
-	Rows          int             `json:"rows"`
-	CellCount     int             `json:"cell_count"`
-	Depth         int             `json:"depth"`
-	Path          []int8          `json:"path"`
-	Ply           int             `json:"ply"`
-	NextMove      int8            `json:"next_move"`
-	Score         int             `json:"score"`
-	Hash          string          `json:"hash"`
-	Summary       work            `json:"summary"`
-	CanonicalKids int             `json:"canonical_children"`
-	Cells         []cellView      `json:"cells"`
-	Groups        []groupView     `json:"groups"`
-	Status        json.RawMessage `json:"status,omitempty"`
-	GeneratedAt   string          `json:"generated_at"`
+	Rows           int             `json:"rows"`
+	CellCount      int             `json:"cell_count"`
+	Depth          int             `json:"depth"`
+	Path           []int8          `json:"path"`
+	Ply            int             `json:"ply"`
+	NextMove       int8            `json:"next_move"`
+	Score          int             `json:"score"`
+	Hash           string          `json:"hash"`
+	Summary        work            `json:"summary"`
+	ShallowSummary work            `json:"shallow_summary"`
+	CanonicalKids  int             `json:"canonical_children"`
+	Cells          []cellView      `json:"cells"`
+	Groups         []groupView     `json:"groups"`
+	Status         json.RawMessage `json:"status,omitempty"`
+	GeneratedAt    string          `json:"generated_at"`
 }
 
 type cellView struct {
@@ -121,6 +123,7 @@ func main() {
 		entries:       make(map[string]blackhole.BookEntry),
 		progress:      make(map[string][]blackhole.BookProgressEntry),
 		subtreeTotals: make(map[subtreeKey]work),
+		shallowTotals: make(map[subtreeKey]work),
 	}
 
 	mux := http.NewServeMux()
@@ -225,6 +228,7 @@ func (s *server) reload() error {
 		s.progressMod = progressInfo.ModTime()
 	}
 	s.subtreeTotals = make(map[subtreeKey]work)
+	s.shallowTotals = make(map[subtreeKey]work)
 	return nil
 }
 
@@ -301,20 +305,21 @@ func (s *server) stateLocked(board *blackhole.MutableBoard, path []int8) stateRe
 	}
 
 	return stateResponse{
-		Rows:          blackhole.BoardRows,
-		CellCount:     blackhole.CellCount,
-		Depth:         depth,
-		Path:          copyPath(path),
-		Ply:           int(board.Filled()),
-		NextMove:      board.NextMove(),
-		Score:         board.Score(),
-		Hash:          hash,
-		Summary:       s.subtreeWorkLocked(board, depth),
-		CanonicalKids: len(groups),
-		Cells:         cellViews,
-		Groups:        groupViews,
-		Status:        status,
-		GeneratedAt:   time.Now().Format(time.RFC3339),
+		Rows:           blackhole.BoardRows,
+		CellCount:      blackhole.CellCount,
+		Depth:          depth,
+		Path:           copyPath(path),
+		Ply:            int(board.Filled()),
+		NextMove:       board.NextMove(),
+		Score:          board.Score(),
+		Hash:           hash,
+		Summary:        s.subtreeWorkLocked(board, depth),
+		ShallowSummary: s.shallowWorkLocked(board, depth),
+		CanonicalKids:  len(groups),
+		Cells:          cellViews,
+		Groups:         groupViews,
+		Status:         status,
+		GeneratedAt:    time.Now().Format(time.RFC3339),
 	}
 }
 
@@ -335,6 +340,36 @@ func (s *server) subtreeWorkLocked(board *blackhole.MutableBoard, depth int) wor
 		total = addWork(total, s.subtreeWorkLocked(child, depth))
 	}
 	s.subtreeTotals[key] = total
+	return total
+}
+
+// shallowWorkLocked counts the interior (ply < depth) book entries that
+// subtreeWorkLocked ignores. Each interior canonical node is one durable unit,
+// resolved once its entry has actually been written to the book. These entries
+// are produced in a cheap final pass after the frontier is solved, so tracking
+// them separately keeps the headline from reading "complete" while plies 0..d-1
+// are still missing.
+func (s *server) shallowWorkLocked(board *blackhole.MutableBoard, depth int) work {
+	if int(board.Filled()) >= depth {
+		return work{}
+	}
+
+	hash := hashString(board)
+	key := subtreeKey{hash: hash, depth: depth}
+	if cached, ok := s.shallowTotals[key]; ok {
+		return cached
+	}
+
+	total := work{Total: 1}
+	if _, ok := s.entries[hash]; ok {
+		total.Resolved = 1
+	}
+	for _, group := range s.childGroups(board) {
+		child := board.Clone()
+		child.Play(group.moves[0])
+		total = addWork(total, s.shallowWorkLocked(child, depth))
+	}
+	s.shallowTotals[key] = total
 	return total
 }
 
@@ -808,7 +843,8 @@ button:hover { border-color: #9aa6b8; }
       </div>
       <div class="section">
         <div class="label">Durable Work</div>
-        <div class="metric"><span>Resolved</span><strong id="resolved">0 / 0</strong></div>
+        <div class="metric"><span>Frontier resolved</span><strong id="resolved">0 / 0</strong></div>
+        <div class="metric"><span>Shallow book</span><strong id="shallow">0 / 0</strong></div>
         <div class="metric"><span>Complete</span><strong id="complete">0%</strong></div>
         <div class="bar"><div id="summaryBar"></div></div>
       </div>
@@ -821,7 +857,7 @@ button:hover { border-color: #9aa6b8; }
     </section>
     <section class="panel">
       <div class="section footer">
-        Each clickable cell represents a canonical child group. Percentages are durable progress: completed frontier entries count fully, and deepest-ply progress records count as completed child evaluations.
+        Each clickable cell represents a canonical child group. Percentages are durable progress: completed frontier entries count fully, and deepest-ply progress records count as completed child evaluations. "Shallow book" tracks the interior (ply 0..depth-1) entries, written in a final pass after the frontier is solved; completion requires both reaching 100%.
       </div>
     </section>
   </aside>
@@ -837,6 +873,7 @@ const els = {
   hash: document.getElementById('hash'),
   crumbs: document.getElementById('crumbs'),
   resolved: document.getElementById('resolved'),
+  shallow: document.getElementById('shallow'),
   complete: document.getElementById('complete'),
   summaryBar: document.getElementById('summaryBar'),
   groups: document.getElementById('groups')
@@ -869,9 +906,22 @@ function render(state) {
   els.hash.textContent = state.hash.slice(0, 10);
   els.resolved.textContent = fmtInt(state.summary.resolved) + ' / ' + fmtInt(state.summary.total);
   const pct = pctOf(state.summary);
-  els.complete.textContent = pct.toFixed(1) + '%';
+  const shallow = state.shallow_summary || {resolved: 0, total: 0};
+  const shallowPct = pctOf(shallow);
+  const shallowDone = shallow.total === 0 || shallow.resolved >= shallow.total;
+  const frontierDone = state.summary.total > 0 && state.summary.resolved >= state.summary.total;
+  els.shallow.textContent = fmtInt(shallow.resolved) + ' / ' + fmtInt(shallow.total) +
+    ' (' + shallowPct.toFixed(1) + '%)';
+  // Don't claim a bare 100% while the shallow (ply 0..depth-1) entries are still
+  // unwritten: the frontier can be fully solved well before that final pass runs.
+  if (frontierDone && !shallowDone) {
+    els.complete.textContent = 'frontier 100% · shallow ' + shallowPct.toFixed(1) + '%';
+  } else {
+    els.complete.textContent = pct.toFixed(1) + '%';
+  }
+  const overallDone = frontierDone && shallowDone;
   els.summaryBar.style.width = pct + '%';
-  els.summaryBar.style.background = colorFor(pct);
+  els.summaryBar.style.background = colorFor(overallDone ? 100 : Math.min(pct, 99.9));
 
   els.crumbs.innerHTML = '';
   const root = document.createElement('button');

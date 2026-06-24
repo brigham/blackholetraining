@@ -19,6 +19,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"syscall/js"
 
@@ -30,6 +31,8 @@ var book *blackhole.OpeningBook
 
 func main() {
 	js.Global().Set("blackHoleLoadBook", js.FuncOf(loadBook))
+	js.Global().Set("blackHoleBookHash", js.FuncOf(bookHash))
+	js.Global().Set("blackHoleBookMove", js.FuncOf(bookMove))
 	js.Global().Set("blackHoleSolve", js.FuncOf(solve))
 	js.Global().Set("blackHoleEvaluateMoves", js.FuncOf(evaluateMoves))
 	// Keep the Go runtime alive so the exported functions stay callable.
@@ -46,6 +49,49 @@ func loadBook(_ js.Value, args []js.Value) any {
 	}
 	book = b
 	return map[string]any{"ok": true, "entries": book.Len()}
+}
+
+func bookHash(_ js.Value, args []js.Value) any {
+	if len(args) < 1 {
+		return map[string]any{"error": "blackHoleBookHash requires a cells array"}
+	}
+	cells := args[0]
+	n := cells.Length()
+	if n != blackhole.CellCount {
+		return map[string]any{"error": "expected " + itoa(blackhole.CellCount) + " cells, got " + itoa(n)}
+	}
+
+	board, err := boardFromCells(cells)
+	if err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	return map[string]any{"hash": fmt.Sprintf("%016x", board.CanonicalHash())}
+}
+
+func bookMove(_ js.Value, args []js.Value) any {
+	if len(args) < 1 {
+		return errResult("blackHoleBookMove requires a cells array")
+	}
+	cells := args[0]
+	n := cells.Length()
+	if n != blackhole.CellCount {
+		return errResult("expected " + itoa(blackhole.CellCount) + " cells, got " + itoa(n))
+	}
+
+	board, err := boardFromCells(cells)
+	if err != nil {
+		return errResult(err.Error())
+	}
+	if board.IsGameOver() {
+		return map[string]any{"move": -1, "score": board.Score(), "fromBook": false}
+	}
+	if book == nil {
+		return map[string]any{"move": -1, "fromBook": false}
+	}
+	if entry, ok := book.Lookup(board); ok {
+		return map[string]any{"move": int(entry.BestMove), "score": entry.Score, "fromBook": true}
+	}
+	return map[string]any{"move": -1, "fromBook": false}
 }
 
 func solve(_ js.Value, args []js.Value) any {
