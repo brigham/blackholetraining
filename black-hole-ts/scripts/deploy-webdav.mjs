@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 
 import { spawn } from 'node:child_process';
-import { readdir, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 const DEFAULT_WEBDAV_URL = 'https://webdav.example.com/user/files/example.invalid/blackhole';
@@ -9,6 +12,7 @@ const SUCCESS_STATUSES = new Set([200, 201, 202, 204, 207]);
 const COLLECTION_EXISTS_STATUSES = new Set([200, 207]);
 const DELETE_STATUSES = new Set([...SUCCESS_STATUSES, 404]);
 const MKCOL_STATUSES = new Set([200, 201, 405]);
+const MANIFEST_NAME = '.deploy-manifest.json';
 
 let args;
 try {
@@ -31,38 +35,86 @@ const oldUrl = siblingCollectionUrl(currentUrl, '.old');
 const auth = getAuth();
 
 try {
-  const manifest = await collectDist(distDir);
+  const dist = await collectDist(distDir);
 
-  console.log(`Deploying ${manifest.files.length} files from ${path.relative(process.cwd(), distDir) || distDir}`);
+  console.log(`Deploying ${dist.files.length} files from ${path.relative(process.cwd(), distDir) || distDir}`);
   console.log(`Live: ${currentUrl.href}`);
   console.log(`Next: ${newUrl.href}`);
   console.log(`Old:  ${oldUrl.href}`);
 
+  console.log(`Hashing ${dist.files.length} files...`);
+  const localManifest = await buildLocalManifest(dist.files);
+
   await assertParentCollectionExists(newUrl, args.dryRun);
+
+  // Skip the network read in dry-run and full mode; both fall through to a full upload.
+  const remoteManifest = args.full || args.dryRun ? null : await downloadRemoteManifest(currentUrl);
 
   console.log('Preparing temporary collection...');
   await curl('DELETE', newUrl, { allowedStatuses: DELETE_STATUSES, auth, dryRun: args.dryRun });
   await curl('DELETE', oldUrl, { allowedStatuses: DELETE_STATUSES, auth, dryRun: args.dryRun });
-  await curl('MKCOL', newUrl, { allowedStatuses: MKCOL_STATUSES, auth, dryRun: args.dryRun });
 
-  console.log(`Creating ${manifest.dirs.length} directories...`);
-  for (const dir of manifest.dirs) {
-    await curl('MKCOL', childUrl(newUrl, dir, true), {
-      allowedStatuses: MKCOL_STATUSES,
-      auth,
-      dryRun: args.dryRun,
-    });
+  // Seed `.new` from the live collection with a server-side COPY so unchanged files
+  // never get re-uploaded. Falls back to a from-scratch full upload if there is no
+  // remote manifest (first deploy / drift) or the server does not support COPY.
+  let incremental = false;
+  if (remoteManifest) {
+    incremental = await tryServerCopy(currentUrl, newUrl);
+    if (!incremental) {
+      console.warn('Server-side COPY unavailable; falling back to a full upload.');
+    }
   }
 
-  console.log(`Uploading ${manifest.files.length} files...`);
-  for (const file of manifest.files) {
-    await curl('PUT', childUrl(newUrl, file.relativePath, false), {
-      auth,
-      dryRun: args.dryRun,
-      file: file.absolutePath,
-      progress: true,
-    });
+  if (incremental) {
+    const { toUpload, toDelete } = diffManifests(localManifest, remoteManifest);
+    console.log(
+      `Incremental deploy: ${toUpload.length} to upload, ${toDelete.length} to delete ` +
+      `(${dist.files.length - toUpload.length} unchanged).`,
+    );
+
+    // MKCOL is idempotent (existing dirs return 405), so refresh the full dir tree.
+    for (const dir of dist.dirs) {
+      await curl('MKCOL', childUrl(newUrl, dir, true), { allowedStatuses: MKCOL_STATUSES, auth, dryRun: args.dryRun });
+    }
+
+    const uploadSet = new Set(toUpload);
+    for (const file of dist.files) {
+      if (!uploadSet.has(file.relativePath)) continue;
+      await curl('PUT', childUrl(newUrl, file.relativePath, false), {
+        auth,
+        dryRun: args.dryRun,
+        file: file.absolutePath,
+        progress: true,
+      });
+    }
+
+    for (const relativePath of toDelete) {
+      await curl('DELETE', childUrl(newUrl, relativePath, false), {
+        allowedStatuses: DELETE_STATUSES,
+        auth,
+        dryRun: args.dryRun,
+      });
+    }
+  } else {
+    await curl('MKCOL', newUrl, { allowedStatuses: MKCOL_STATUSES, auth, dryRun: args.dryRun });
+
+    console.log(`Creating ${dist.dirs.length} directories...`);
+    for (const dir of dist.dirs) {
+      await curl('MKCOL', childUrl(newUrl, dir, true), { allowedStatuses: MKCOL_STATUSES, auth, dryRun: args.dryRun });
+    }
+
+    console.log(`Uploading ${dist.files.length} files...`);
+    for (const file of dist.files) {
+      await curl('PUT', childUrl(newUrl, file.relativePath, false), {
+        auth,
+        dryRun: args.dryRun,
+        file: file.absolutePath,
+        progress: true,
+      });
+    }
   }
+
+  await uploadManifest(newUrl, localManifest, args.dryRun);
 
   let currentMoved = false;
   try {
@@ -106,6 +158,7 @@ function parseArgs(argv) {
   const parsed = {
     dist: undefined,
     dryRun: false,
+    full: false,
     help: false,
     url: undefined,
   };
@@ -114,6 +167,8 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === '--dry-run') {
       parsed.dryRun = true;
+    } else if (arg === '--full') {
+      parsed.full = true;
     } else if (arg === '--help' || arg === '-h') {
       parsed.help = true;
     } else if (arg === '--dist') {
@@ -146,12 +201,15 @@ function printUsage() {
   console.log(`Usage: npm run deploy -- [options]
 
 Uploads dist/ to a temporary WebDAV collection, swaps it into place, then deletes
-the previous collection.
+the previous collection. Unchanged files are skipped: the live collection is
+duplicated server-side (WebDAV COPY) and only files whose content hash differs
+from the previous deploy's manifest are re-uploaded.
 
 Options:
   --url <url>      WebDAV URL of the live collection.
                    Defaults to WEBDAV_URL or ${DEFAULT_WEBDAV_URL}
   --dist <path>    Local build directory. Defaults to DIST_DIR or dist
+  --full           Re-upload every file, ignoring the previous deploy manifest
   --dry-run        Print curl operations without contacting the server
   -h, --help       Show this help
 
@@ -194,6 +252,97 @@ async function collectDist(root) {
   files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
 
   return { dirs, files };
+}
+
+function hashFile(absolutePath) {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(absolutePath);
+    stream.on('error', reject);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+async function buildLocalManifest(files) {
+  const entries = {};
+  for (const file of files) {
+    entries[file.relativePath] = await hashFile(file.absolutePath);
+  }
+  return entries;
+}
+
+function diffManifests(local, remote) {
+  const toUpload = [];
+  for (const [relativePath, hash] of Object.entries(local)) {
+    if (remote[relativePath] !== hash) {
+      toUpload.push(relativePath);
+    }
+  }
+
+  const toDelete = [];
+  for (const relativePath of Object.keys(remote)) {
+    if (!(relativePath in local)) {
+      toDelete.push(relativePath);
+    }
+  }
+
+  return { toUpload, toDelete };
+}
+
+async function downloadRemoteManifest(collectionRootUrl) {
+  const manifestUrl = childUrl(collectionRootUrl, MANIFEST_NAME, false);
+  const result = await curlGet(manifestUrl);
+
+  if (result.status === 404 || result.status === 0) {
+    return null;
+  }
+  if (result.status !== 200) {
+    console.warn(`Could not read remote manifest (HTTP ${result.status}); doing a full upload.`);
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(result.body);
+    if (!parsed || typeof parsed.files !== 'object' || parsed.files === null) {
+      console.warn('Remote manifest is missing a "files" map; doing a full upload.');
+      return null;
+    }
+    return parsed.files;
+  } catch {
+    console.warn('Remote manifest is not valid JSON; doing a full upload.');
+    return null;
+  }
+}
+
+async function uploadManifest(collectionRootUrl, localManifest, dryRun) {
+  const manifestUrl = childUrl(collectionRootUrl, MANIFEST_NAME, false);
+  const entryCount = Object.keys(localManifest).length;
+
+  if (dryRun) {
+    console.log(`[dry-run] PUT ${manifestUrl.href} (deploy manifest, ${entryCount} entries)`);
+    return;
+  }
+
+  const tmpPath = path.join(os.tmpdir(), `deploy-manifest-${process.pid}-${Date.now()}.json`);
+  await writeFile(tmpPath, JSON.stringify({ version: 1, files: localManifest }));
+  try {
+    await curl('PUT', manifestUrl, { auth, file: tmpPath });
+  } finally {
+    await unlink(tmpPath).catch(() => {});
+  }
+}
+
+async function tryServerCopy(fromUrl, toUrl) {
+  try {
+    await curl('COPY', fromUrl, { allowedStatuses: SUCCESS_STATUSES, auth, headers: copyHeaders(toUrl) });
+    return true;
+  } catch (error) {
+    console.warn(`Server-side COPY failed: ${error instanceof Error ? error.message : error}`);
+    // Clean up any partial copy so the full-upload fallback starts from nothing.
+    await curl('DELETE', toUrl, { allowedStatuses: DELETE_STATUSES, auth }).catch(() => {});
+    return false;
+  }
 }
 
 function collectionUrl(value) {
@@ -267,6 +416,14 @@ function destinationHeaders(destinationUrl) {
   ];
 }
 
+function copyHeaders(destinationUrl) {
+  return [
+    ['Destination', destinationUrl.href],
+    ['Depth', 'infinity'],
+    ['Overwrite', 'T'],
+  ];
+}
+
 function getAuth() {
   const username = process.env.WEBDAV_USERNAME;
   const password = process.env.WEBDAV_PASSWORD;
@@ -331,6 +488,32 @@ async function curl(method, url, options = {}) {
     const detail = body ? `\n${body}` : result.stderr.trim();
     throw new Error(`${label} failed${status ? ` with HTTP ${status}` : ''}.${detail ? ` ${detail}` : ''}`);
   }
+}
+
+async function curlGet(url) {
+  const args = [
+    '--silent',
+    '--show-error',
+    '--netrc-optional',
+    '--write-out',
+    '\\n%{http_code}',
+    '--request',
+    'GET',
+  ];
+
+  if (auth) {
+    args.push('--user', `${auth.username}:${auth.password}`);
+  }
+
+  args.push(url.href);
+
+  const result = await spawnCurl(args);
+  const output = result.stdout.trimEnd();
+  const statusMatch = output.match(/(?:^|\n)(\d{3})$/);
+  const status = statusMatch ? Number(statusMatch[1]) : 0;
+  const body = statusMatch ? output.slice(0, statusMatch.index) : output;
+
+  return { status, body };
 }
 
 function spawnCurl(args, options = {}) {
