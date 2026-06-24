@@ -409,7 +409,7 @@ func GetBestMoveWithLimits(b *MutableBoard, useWinLoss bool, limits SearchLimits
 				break
 			}
 
-			if score > bestScore || bestMove == -1 {
+			if score > bestScore {
 				bestScore = score
 				bestMove = i
 			}
@@ -447,7 +447,7 @@ func GetBestMoveWithLimits(b *MutableBoard, useWinLoss bool, limits SearchLimits
 				break
 			}
 
-			if score < bestScore || bestMove == -1 {
+			if score < bestScore {
 				bestScore = score
 				bestMove = i
 			}
