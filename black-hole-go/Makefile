@@ -1,0 +1,38 @@
+GO ?= go
+BIN_DIR := bin
+
+NATIVE_CMDS := blackhole bookviz evaluate_position perf play solve solve_v2 solve_v3 test_neighbors
+
+.PHONY: all build help clean test wasm linux $(NATIVE_CMDS)
+
+all: build
+
+build: $(NATIVE_CMDS)
+
+$(BIN_DIR):
+	mkdir -p $(BIN_DIR)
+
+$(NATIVE_CMDS): | $(BIN_DIR)
+	$(GO) build -o $(BIN_DIR)/$@ ./cmd/$@
+
+wasm: | $(BIN_DIR)
+	GOOS=js GOARCH=wasm $(GO) build -tags smallgame -o $(BIN_DIR)/solver.wasm ./cmd/wasm
+
+linux: | $(BIN_DIR)
+	GOOS=linux GOARCH=amd64 $(GO) build -o $(BIN_DIR)/solve_linux ./cmd/solve_v3
+
+test:
+	$(GO) test ./...
+
+clean:
+	rm -rf $(BIN_DIR)
+
+help:
+	@printf 'Available targets:\n'
+	@printf '  all, build          Build all native command binaries into $(BIN_DIR)/\n'
+	@printf '  $(NATIVE_CMDS)\n'
+	@printf '                      Build one native command into $(BIN_DIR)/\n'
+	@printf '  wasm                Build cmd/wasm into $(BIN_DIR)/solver.wasm\n'
+	@printf '  linux               Build cmd/solve_v3 for linux/amd64 into $(BIN_DIR)/solve_linux\n'
+	@printf '  test                Run go test ./...\n'
+	@printf '  clean               Remove $(BIN_DIR)/\n'

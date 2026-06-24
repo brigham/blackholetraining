@@ -7,11 +7,13 @@ set -euo pipefail
 # command line (CLI env > config file > built-in defaults). Override the path
 # with SOLVE_CONFIG=/path ./deploy_gcp.sh; set SOLVE_CONFIG= to skip it.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 SOLVE_CONFIG="${SOLVE_CONFIG-$SCRIPT_DIR/solve_v3.env}"
 if [ -n "$SOLVE_CONFIG" ] && [ -f "$SOLVE_CONFIG" ]; then
     # shellcheck source=/dev/null
     . "$SOLVE_CONFIG"
 fi
+cd "$REPO_DIR"
 
 # Configuration
 PROJECT_ID="${GCP_PROJECT_ID:-your-gcp-project}"
@@ -34,6 +36,7 @@ TT_BITS="${TT_BITS:-}"
 STATUS_FILE="${STATUS_FILE:-status_v3.json}"
 STATUS_INTERVAL="${STATUS_INTERVAL:-30s}"
 REMOTE_LOG="${REMOTE_LOG:-solve_v3.log}"
+LOCAL_SOLVER_BIN="bin/solve_linux"
 TERMINATED_INSTANCE_ACTION="${TERMINATED_INSTANCE_ACTION:-start}"
 INSTANCE_TERMINATION_ACTION="${INSTANCE_TERMINATION_ACTION:-STOP}"
 SPOT_PREEMPTION_NOTICE_DURATION="${SPOT_PREEMPTION_NOTICE_DURATION:-120s}"
@@ -281,7 +284,7 @@ else
 fi
 
 echo "--- 2. Building Linux Binary ---"
-GOOS=linux GOARCH=amd64 go build -o solve_linux ./cmd/solve_v3
+make linux
 
 echo "--- 3. Creating GCP Spot Instance ($MACHINE_TYPE) ---"
 if gcloud compute instances describe "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" >/dev/null 2>&1; then
@@ -423,7 +426,7 @@ gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --com
 
 echo "--- 4. Initializing Files and Resuming from GCS ---"
 # Upload the binary
-gcloud compute scp solve_linux "$INSTANCE_NAME:~/" --project="$PROJECT_ID" --zone="$ZONE"
+gcloud compute scp "$LOCAL_SOLVER_BIN" "$INSTANCE_NAME:~/solve_linux" --project="$PROJECT_ID" --zone="$ZONE"
 
 # Try to pull latest checkpoint/book from GCS onto the VM.
 echo "Restoring TT shards from gs://$BUCKET_NAME/$TT_SHARDS_DIR ..."

@@ -1,5 +1,8 @@
 /.DS_Store
 
+# Local Makefile build output.
+/bin/
+
 # Local solver binaries.
 /play
 /solve

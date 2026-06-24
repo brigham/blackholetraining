@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$REPO_DIR"
+
 PROJECT_ID="${GCP_PROJECT_ID:-your-gcp-project}"
 ZONE="${GCP_ZONE:-us-central1-a}"
 INSTANCE_NAME="${GCP_INSTANCE_NAME:-black-hole-solver}"
@@ -15,6 +19,7 @@ WATCH_STALE_AFTER="${WATCH_STALE_AFTER:-180}"
 WATCH_VERIFY_INTERVAL="${WATCH_VERIFY_INTERVAL:-60}"
 BOOKVIZ_ADDR="${BOOKVIZ_ADDR:-127.0.0.1:8787}"
 BOOKVIZ_DEPTH="${BOOKVIZ_DEPTH:--1}"
+BOOKVIZ_BIN="bin/bookviz"
 
 # frontier_total d = number of distinct canonical positions at ply d for the
 # 6-row board. A book of depth d is solved by exhaustively solving these ply-d
@@ -223,8 +228,12 @@ if [ "$WATCH_FORMAT" = "visual" ]; then
     TMP_VISUAL_DIR="$(mktemp -d "${TMPDIR:-/tmp}/black-hole-bookviz.XXXXXX")"
     echo "Syncing visualizer inputs into $TMP_VISUAL_DIR"
     sync_visual_inputs
+    if [ ! -x "$BOOKVIZ_BIN" ]; then
+        echo "Building book visualizer at $BOOKVIZ_BIN"
+        make bookviz
+    fi
     echo "Starting book visualizer at http://$BOOKVIZ_ADDR"
-    go run ./cmd/bookviz \
+    "$BOOKVIZ_BIN" \
         -dir "$TMP_VISUAL_DIR" \
         -book "$BOOK_FILE" \
         -status "$STATUS_FILE" \
