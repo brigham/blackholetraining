@@ -20,6 +20,15 @@ interface AIMoveDecision {
     score?: number;
 }
 
+const THINKING_MESSAGE_DELAY_MS = 1000;
+const THINKING_MESSAGE_INTERVAL_MS = 1800;
+const THINKING_MESSAGES = [
+    "Reading the board very intensely...",
+    "Trying not to overthink a triangular board...",
+    "Checking if confidence can be negotiated...",
+    "Still thinking... the neurons asked for a whiteboard.",
+];
+
 /** Stable key for effect dependencies that changes when the opponent changes. */
 function opponentKey(opponent: Opponent): string {
     if (opponent.kind === "model") {
@@ -86,6 +95,33 @@ function logAIMove(board: Board, opponent: Opponent, decision: AIMoveDecision): 
         move: decision.move,
         score: decision.score,
     });
+}
+
+function ThinkingStatus() {
+    const [messageIndex, setMessageIndex] = useState(-1);
+
+    useEffect(() => {
+        let intervalId: number | undefined;
+        const timeoutId = window.setTimeout(() => {
+            setMessageIndex(0);
+            intervalId = window.setInterval(() => {
+                setMessageIndex(index => (index + 1) % THINKING_MESSAGES.length);
+            }, THINKING_MESSAGE_INTERVAL_MS);
+        }, THINKING_MESSAGE_DELAY_MS);
+
+        return () => {
+            window.clearTimeout(timeoutId);
+            if (intervalId !== undefined) {
+                window.clearInterval(intervalId);
+            }
+        };
+    }, []);
+
+    const message = messageIndex < 0
+        ? "AI is thinking..."
+        : THINKING_MESSAGES[messageIndex];
+
+    return <div role="status" aria-live="polite">{message}</div>;
 }
 
 /**
@@ -175,7 +211,7 @@ export function ModelLoader({board, setBoard, players, opponent}: ModelLoaderPro
     }
 
     if (status === "thinking") {
-        return <div>AI is thinking...</div>;
+        return <ThinkingStatus />;
     }
 
     return <>
