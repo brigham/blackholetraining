@@ -238,17 +238,29 @@ def resolve_model_name(args: Namespace, default_base_name: str) -> str:
 
 
 class LadderEvalCallback(BaseCallback):
-    """Every freq steps, play n_rounds vs ParameterizableBot(depth=bot_depth) and log win-rate."""
+    """Every `freq` steps, play `n_rounds` vs ParameterizableBot(depth=bot_depth) and log the
+    result. When `best_model_save_path` is set, this callback owns best-model selection: it
+    saves `best_model.zip` whenever the ladder score (win + 0.5*draw rate) reaches a new high.
 
-    def __init__(self, env_id: str, env_kwargs: dict, bot_depth: int = 8,
-                 n_rounds: int = 10, freq: int = 250_000):
+    Note: lower `bot_depth` = stronger opponent (minmax triggers when abs(next tile) >=
+    bot_depth, and tiles only go to 10), so depth 6 solves from ~10 empty cells while depth 8
+    only solves the last 6.
+    """
+
+    def __init__(self, env_id: str, env_kwargs: dict, bot_depth: int = 6,
+                 n_rounds: int = 30, freq: int = 50_000,
+                 best_model_save_path: Optional[str] = None):
         super().__init__()
         self.env_id = env_id
         self.env_kwargs = env_kwargs
         self.bot_depth = bot_depth
         self.n_rounds = n_rounds
         self.freq = freq
+        self.best_model_save_path = best_model_save_path
+        self.best_score = -float("inf")
         self._last_eval = 0
+        if self.best_model_save_path is not None:
+            os.makedirs(self.best_model_save_path, exist_ok=True)
 
     def _on_step(self) -> bool:
         if self.num_timesteps - self._last_eval >= self.freq:
@@ -259,8 +271,9 @@ class LadderEvalCallback(BaseCallback):
     def _run_eval(self):
         from black_hole_env.wrappers import PlaneOpponentWrapper, get_plane_opponent_action
         from black_hole.bots import ParameterizableBot
+        from black_hole.minmax import win_or_loss
 
-        bot = ParameterizableBot(starting_depth=self.bot_depth)
+        bot = ParameterizableBot(starting_depth=self.bot_depth, scorer=win_or_loss)
         opponents = [bot]
         env = gym.make(self.env_id, **self.env_kwargs)
         env = OpponentPoolManager(env, opponents)
@@ -286,9 +299,18 @@ class LadderEvalCallback(BaseCallback):
         env.close()
 
         win_rate = wins / self.n_rounds
-        self.logger.record("eval/ladder_win_rate_depth8", win_rate)
+        # Draws count as half so a drawing policy is preferred over a losing one.
+        score = (wins + 0.5 * draws) / self.n_rounds
+        self.logger.record(f"eval/ladder_win_rate_depth{self.bot_depth}", win_rate)
+        self.logger.record(f"eval/ladder_score_depth{self.bot_depth}", score)
         print(f"Ladder eval (depth {self.bot_depth}, {self.n_rounds} rounds): "
-              f"{wins}W/{draws}D/{losses}L  win_rate={win_rate:.3f}")
+              f"{wins}W/{draws}D/{losses}L  win_rate={win_rate:.3f}  score={score:.3f}")
+
+        if self.best_model_save_path is not None and score > self.best_score:
+            self.best_score = score
+            save_path = os.path.join(self.best_model_save_path, "best_model")
+            self.model.save(save_path)
+            print(f"  New best ladder score {score:.3f} -> saved {save_path}.zip")
 
 
 class SelfPlaySnapshotCallback(BaseCallback):
@@ -323,8 +345,11 @@ def save_provenance(
     steps_trained: int,
     mean_reward: float,
     std_reward: float,
-) -> None:
-    """Write a sidecar JSON file to models/ recording how a model was produced."""
+) -> dict:
+    """Write a sidecar JSON file to models/ recording how a model was produced.
+
+    Returns the provenance dict so callers can reuse it (e.g. as W&B artifact metadata).
+    """
     models_dir = Path("models")
     models_dir.mkdir(exist_ok=True)
     provenance = {
@@ -346,6 +371,7 @@ def save_provenance(
     with open(out_path, "wt") as f:
         json.dump(provenance, f, indent=2)
     print(f"Provenance saved to {out_path}")
+    return provenance
 
 
 def setup_video_output(process_start: datetime, args) -> str:

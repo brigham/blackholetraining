@@ -1,5 +1,10 @@
 import argparse
+import os
 from datetime import datetime
+from pathlib import Path
+
+import wandb
+from wandb.integration.sb3 import WandbCallback
 
 import black_hole_env  # noqa: F401  (imported for side effect: registers the environment)
 import gymnasium as gym
@@ -49,10 +54,26 @@ def main():
     add_common_train_args(parser)
     parser.add_argument("--no-augment", dest="augment", action="store_false",
                         help="Disable triangle-symmetry augmentation of training envs.")
+    parser.add_argument("--ladder-eval-depth", type=int, default=6,
+                        help="ParameterizableBot starting_depth used for best-model selection "
+                             "(lower = stronger; depth 6 solves from ~10 empty cells).")
+    parser.add_argument("--ladder-eval-rounds", type=int, default=30,
+                        help="Rounds per ladder eval (higher = less noisy selection).")
+    parser.add_argument("--ladder-eval-freq", type=int, default=50_000,
+                        help="Env steps between ladder evals / best-model checks.")
     args = parser.parse_args()
 
     model_name = resolve_model_name(args, "maskable_ppo_2_black_hole_model")
     print(f"Model will be saved as: {model_name}")
+
+    # W&B run: tracks metrics (synced from SB3's TensorBoard), config, and model artifacts.
+    run = wandb.init(
+        project="black-hole",
+        name=model_name,
+        config=vars(args),
+        sync_tensorboard=True,
+        save_code=True,
+    )
 
     all_opponents = load_opponents(args.opponent_models, args.heuristic_models,
                                    expected_obs_shape=(26, 6, 6))
@@ -101,9 +122,10 @@ def main():
         )
         eval_env = Monitor(eval_env)
 
+        # Logs the reward curve vs the stationary heuristic pool, but no longer selects the
+        # best model — that is owned by the ladder eval below (a stronger, stationary signal).
         eval_callback = MaskableEvalCallback(
             eval_env,
-            best_model_save_path="./logs/best_model2/",
             log_path="./logs/results2/",
             eval_freq=20_000,
             n_eval_episodes=30,
@@ -113,13 +135,17 @@ def main():
 
         # 3.2: Self-play snapshots update all_opponents (training pool in main process).
         selfplay_callback = SelfPlaySnapshotCallback(pool=all_opponents, freq=100_000, max_snapshots=5)
-        # 4: Periodic ladder eval against depth-8 bot, logged to TensorBoard.
+        # 4: Periodic ladder eval against a strong minmax bot; owns best-model selection.
         ladder_callback = LadderEvalCallback(
             env_id="black_hole_env/BlackHolePlaneEnv-v1",
             env_kwargs={"jiggle_steps": args.jiggle_steps, "sparse_scoring": args.sparse_scoring},
-            bot_depth=8, n_rounds=10, freq=250_000,
+            bot_depth=args.ladder_eval_depth,
+            n_rounds=args.ladder_eval_rounds,
+            freq=args.ladder_eval_freq,
+            best_model_save_path="./logs/best_model2/",
         )
-        callbacks = CallbackList([eval_callback, selfplay_callback, ladder_callback])
+        wandb_callback = WandbCallback(verbose=1)
+        callbacks = CallbackList([eval_callback, selfplay_callback, ladder_callback, wandb_callback])
 
         model.learn(args.total_timesteps, callback=callbacks)
         model.save(f"models/{model_name}")
@@ -128,7 +154,7 @@ def main():
         mean_reward, std_reward = evaluate_policy(model, eval_env, n_eval_episodes=30)
         print(f"Mean reward: {mean_reward:.2f} +/- {std_reward:.2f}")
 
-        save_provenance(
+        provenance = save_provenance(
             model_name=model_name,
             args=args,
             env_id="black_hole_env/BlackHolePlaneEnv-v1",
@@ -137,6 +163,21 @@ def main():
             mean_reward=mean_reward,
             std_reward=std_reward,
         )
+
+        # Record parent lineage in W&B so the artifact graph mirrors `parent_model`.
+        if args.agent_model:
+            parent_name = Path(args.agent_model).stem
+            try:
+                run.use_artifact(f"{parent_name}:latest")
+            except Exception as e:
+                print(f"Parent artifact '{parent_name}' not in W&B (not yet backfilled?): {e}")
+
+        artifact = wandb.Artifact(name=model_name, type="model", metadata=provenance)
+        artifact.add_file(f"models/{model_name}.zip")
+        best_model_path = "logs/best_model2/best_model.zip"
+        if os.path.exists(best_model_path):
+            artifact.add_file(best_model_path, name="best_model.zip")
+        run.log_artifact(artifact, aliases=["latest"])
 
     print("Starting inference loop...")
     video_path = setup_video_output(process_start, args)
@@ -155,6 +196,8 @@ def main():
     )
 
     run_inference_loop(inf_env, model, args)
+
+    run.finish()
 
 
 if __name__ == '__main__':

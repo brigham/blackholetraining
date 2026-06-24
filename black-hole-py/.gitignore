@@ -42,3 +42,6 @@ export/
 models/
 video/*
 logs/*
+
+# Weights & Biases local run cache
+wandb/
