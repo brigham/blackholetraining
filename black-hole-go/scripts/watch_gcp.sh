@@ -344,6 +344,7 @@ while true; do
                   "  Nodes: \(.search.nodes // 0)    Lifetime: \(mps(.search.nodes_per_sec))    Recent: \(mps(.search.interval_nodes_per_sec))",
                   "  TT: probes \(.search.tt.probes // 0)    hit \(pct(.search.tt.hit_rate))    cutoff \(pct(.search.tt.cutoff_rate))    stores \(.search.tt.stores // 0)",
                   "  TT hit by ply: \(compact_pct_map(.search.tt.hit_rate_by_ply))",
+                  "  TT cutoff by ply: \(compact_pct_map(.search.tt.cutoff_rate_by_ply))",
                   "  Depth: \(depth_profile)",
                   "",
                   "Memory / TT",
