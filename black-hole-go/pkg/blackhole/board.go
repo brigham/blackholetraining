@@ -23,6 +23,16 @@ type MutableBoard struct {
 	// same NodesAtDepth slots). See flushNodes / nodeFlushInterval in minmax.go.
 	localNodes        uint64
 	localNodesAtDepth [CellCount + 1]uint64
+
+	// TT counters are accumulated locally for the same reason as the node
+	// counters above and flushed in the same bulk pass. ttProbes counts probe
+	// attempts (TT reads after the game-over check), ttHits counts probes whose
+	// slot held our position's hash, and ttCutoffs counts probes that produced an
+	// early return. ttStores counts TT writes.
+	localTTProbes  uint64
+	localTTHits    uint64
+	localTTCutoffs uint64
+	localTTStores  uint64
 }
 
 var neighbors [CellCount][MaxNeighbors]int8

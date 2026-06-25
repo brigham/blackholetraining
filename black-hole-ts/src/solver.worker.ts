@@ -6,7 +6,7 @@
 // requests off the main thread. One worker is spawned per board size (5-row vs
 // 6-row), each initialized with its own `rows`.
 
-type SolveResult = { move: number; score?: number; error?: string; fromBook?: boolean };
+type SolveResult = { move: number; score?: number; error?: string; fromBook?: boolean; limitAborted?: boolean; earlyCutoff?: boolean };
 type MoveScore = { move: number; score: number };
 type EvaluateResult = { moves?: MoveScore[]; error?: string };
 type BookHashResult = { hash?: string; error?: string };

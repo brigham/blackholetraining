@@ -34,6 +34,18 @@ const ImpossibleScore = ScoreLimit
 var Nodes uint64
 var NodesAtDepth [CellCount + 1]uint64
 
+// Transposition table effectiveness counters. Like Nodes, these are written
+// only through atomic adds from flushNodes (per-worker locals are accumulated
+// lock-free during the search), so they never contend on a hot cache line.
+//   TTProbes  - probe attempts (TT reads reached after the game-over check)
+//   TTHits    - probes whose slot held an entry for this exact position
+//   TTCutoffs - probes that returned a usable score without further search
+//   TTStores  - TT writes
+var TTProbes uint64
+var TTHits uint64
+var TTCutoffs uint64
+var TTStores uint64
+
 type NodeType int8
 
 const (
@@ -195,6 +207,22 @@ func (b *MutableBoard) flushNodes() {
 			b.localNodesAtDepth[i] = 0
 		}
 	}
+	if b.localTTProbes != 0 {
+		atomic.AddUint64(&TTProbes, b.localTTProbes)
+		b.localTTProbes = 0
+	}
+	if b.localTTHits != 0 {
+		atomic.AddUint64(&TTHits, b.localTTHits)
+		b.localTTHits = 0
+	}
+	if b.localTTCutoffs != 0 {
+		atomic.AddUint64(&TTCutoffs, b.localTTCutoffs)
+		b.localTTCutoffs = 0
+	}
+	if b.localTTStores != 0 {
+		atomic.AddUint64(&TTStores, b.localTTStores)
+		b.localTTStores = 0
+	}
 }
 
 func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool, state *searchState) (int, bool) {
@@ -230,8 +258,10 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool,
 	idx := ttIndex(hash)
 
 	// Lockless TT read.
+	b.localTTProbes++
 	ttMove := int8(-1)
 	if entry, ok := ttLoad(idx); ok && entry.Hash == hash {
+		b.localTTHits++
 		// Only trust the stored move from fail-high (Beta) entries, where it
 		// genuinely caused a cutoff. Exact entries return early below, and a
 		// fail-low (Alpha) entry's "best" move is just the least-bad of moves
@@ -240,12 +270,15 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool,
 			ttMove = entry.BestMove
 		}
 		if entry.Type == Exact {
+			b.localTTCutoffs++
 			return int(entry.Score), false
 		}
 		if entry.Type == Alpha && int(entry.Score) <= alpha {
+			b.localTTCutoffs++
 			return int(entry.Score), false
 		}
 		if entry.Type == Beta && int(entry.Score) >= beta {
+			b.localTTCutoffs++
 			return int(entry.Score), false
 		}
 	}
@@ -359,16 +392,30 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool,
 		BestMove: bestMove,
 		Type:     entryType,
 	})
+	b.localTTStores++
 	TTShardGeneration[ttShardForIndex(idx)].Add(1)
 
 	return resScore, false
 }
 
 func GetBestMove(b *MutableBoard, useWinLoss bool) (int8, int) {
-	return GetBestMoveWithLimits(b, useWinLoss, SearchLimits{})
+	move, score, _, _ := GetBestMoveWithLimits(b, useWinLoss, SearchLimits{})
+	return move, score
 }
 
-func GetBestMoveWithLimits(b *MutableBoard, useWinLoss bool, limits SearchLimits) (int8, int) {
+// GetBestMoveWithLimits returns the chosen move and its score, plus two flags
+// describing how the time-limited search ended:
+//
+//   - limitAborted: the hard LimitSeconds budget ran out mid-search, so the
+//     loop stopped before evaluating every root move. The returned score is
+//     not guaranteed optimal (and is the ±(ImpossibleScore+1) sentinel if the
+//     very first move was cut off).
+//   - earlyCutoff: the search stopped early on a WinSeconds/DrawSeconds cutoff
+//     because it had already secured a win or draw. Unlike limitAborted this is
+//     intentional and the returned move is trustworthy for play.
+//
+// Both are false on a complete search.
+func GetBestMoveWithLimits(b *MutableBoard, useWinLoss bool, limits SearchLimits) (move int8, score int, limitAborted bool, earlyCutoff bool) {
 	defer b.flushNodes()
 
 	alpha := -ImpossibleScore - 1
@@ -420,14 +467,16 @@ func GetBestMoveWithLimits(b *MutableBoard, useWinLoss bool, limits SearchLimits
 			if limits.WinSeconds > 0 || limits.DrawSeconds > 0 {
 				elapsed := time.Since(state.startTime).Seconds()
 				if limits.WinSeconds > 0 && elapsed > limits.WinSeconds && bestScore > 0 {
+					earlyCutoff = true
 					break
 				}
 				if limits.DrawSeconds > 0 && elapsed > limits.DrawSeconds && bestScore >= 0 {
+					earlyCutoff = true
 					break
 				}
 			}
 		}
-		return bestMove, bestScore
+		return bestMove, bestScore, state.aborted, earlyCutoff
 	} else {
 		bestScore := ImpossibleScore + 1
 		for _, i := range staticMoveOrder {
@@ -458,14 +507,16 @@ func GetBestMoveWithLimits(b *MutableBoard, useWinLoss bool, limits SearchLimits
 			if limits.WinSeconds > 0 || limits.DrawSeconds > 0 {
 				elapsed := time.Since(state.startTime).Seconds()
 				if limits.WinSeconds > 0 && elapsed > limits.WinSeconds && bestScore < 0 {
+					earlyCutoff = true
 					break
 				}
 				if limits.DrawSeconds > 0 && elapsed > limits.DrawSeconds && bestScore <= 0 {
+					earlyCutoff = true
 					break
 				}
 			}
 		}
-		return bestMove, bestScore
+		return bestMove, bestScore, state.aborted, earlyCutoff
 	}
 }
 
@@ -932,6 +983,10 @@ func ResetStats() {
 	for i := range NodesAtDepth {
 		atomic.StoreUint64(&NodesAtDepth[i], 0)
 	}
+	atomic.StoreUint64(&TTProbes, 0)
+	atomic.StoreUint64(&TTHits, 0)
+	atomic.StoreUint64(&TTCutoffs, 0)
+	atomic.StoreUint64(&TTStores, 0)
 }
 
 func GetStats() (uint64, [CellCount + 1]uint64) {
@@ -940,4 +995,40 @@ func GetStats() (uint64, [CellCount + 1]uint64) {
 		nAtD[i] = atomic.LoadUint64(&NodesAtDepth[i])
 	}
 	return atomic.LoadUint64(&Nodes), nAtD
+}
+
+// TTStats is a snapshot of the transposition-table effectiveness counters.
+type TTStats struct {
+	Probes  uint64
+	Hits    uint64
+	Cutoffs uint64
+	Stores  uint64
+}
+
+// HitRate returns Hits/Probes (0 when there have been no probes).
+func (s TTStats) HitRate() float64 {
+	if s.Probes == 0 {
+		return 0
+	}
+	return float64(s.Hits) / float64(s.Probes)
+}
+
+// CutoffRate returns Cutoffs/Probes (0 when there have been no probes).
+func (s TTStats) CutoffRate() float64 {
+	if s.Probes == 0 {
+		return 0
+	}
+	return float64(s.Cutoffs) / float64(s.Probes)
+}
+
+// GetTTStats returns a snapshot of the global TT counters. Counts already
+// flushed from per-worker locals are reflected; in-flight locals (at most one
+// nodeFlushInterval's worth per worker) are not, which is fine for reporting.
+func GetTTStats() TTStats {
+	return TTStats{
+		Probes:  atomic.LoadUint64(&TTProbes),
+		Hits:    atomic.LoadUint64(&TTHits),
+		Cutoffs: atomic.LoadUint64(&TTCutoffs),
+		Stores:  atomic.LoadUint64(&TTStores),
+	}
 }

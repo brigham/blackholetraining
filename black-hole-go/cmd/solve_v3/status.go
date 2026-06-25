@@ -68,6 +68,16 @@ type searchStatus struct {
 	IntervalNodesSec float64        `json:"interval_nodes_per_sec"`
 	NodesAtDepth     map[int]uint64 `json:"nodes_at_depth"`
 	DepthProfile     []depthCount   `json:"depth_profile"`
+	TT               ttSearchStats  `json:"tt"`
+}
+
+type ttSearchStats struct {
+	Probes     uint64  `json:"probes"`
+	Hits       uint64  `json:"hits"`
+	HitRate    float64 `json:"hit_rate"`
+	Cutoffs    uint64  `json:"cutoffs"`
+	CutoffRate float64 `json:"cutoff_rate"`
+	Stores     uint64  `json:"stores"`
 }
 
 type depthCount struct {
@@ -366,6 +376,7 @@ func (s *statusTracker) snapshot() runStatus {
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 	tt := blackhole.GetTTShardStats()
+	ttSearch := blackhole.GetTTStats()
 	depthMap := make(map[int]uint64)
 	depthProfile := make([]depthCount, 0, len(nodesAtDepth))
 	for depth, count := range nodesAtDepth {
@@ -402,6 +413,14 @@ func (s *statusTracker) snapshot() runStatus {
 			IntervalNodesSec: intervalNPS,
 			NodesAtDepth:     depthMap,
 			DepthProfile:     depthProfile,
+			TT: ttSearchStats{
+				Probes:     ttSearch.Probes,
+				Hits:       ttSearch.Hits,
+				HitRate:    ttSearch.HitRate(),
+				Cutoffs:    ttSearch.Cutoffs,
+				CutoffRate: ttSearch.CutoffRate(),
+				Stores:     ttSearch.Stores,
+			},
 		},
 		Memory: memoryStatus{
 			AllocBytes:     mem.Alloc,

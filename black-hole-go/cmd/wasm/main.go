@@ -133,8 +133,8 @@ func solve(_ js.Value, args []js.Value) any {
 		}
 	}
 
-	move, score := blackhole.GetBestMoveWithLimits(board, false, limits)
-	return map[string]any{"move": int(move), "score": score}
+	move, score, limitAborted, earlyCutoff := blackhole.GetBestMoveWithLimits(board, false, limits)
+	return map[string]any{"move": int(move), "score": score, "limitAborted": limitAborted, "earlyCutoff": earlyCutoff}
 }
 
 // evaluateMoves returns the exact perfect-play score of every legal move from

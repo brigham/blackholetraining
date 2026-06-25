@@ -344,9 +344,48 @@ func TestGetBestMoveWithLimits(t *testing.T) {
 		DrawSeconds:  0.002,
 		LimitSeconds: 0.003,
 	}
-	move, score := GetBestMoveWithLimits(b, false, limits)
+	move, score, limitAborted, earlyCutoff := GetBestMoveWithLimits(b, false, limits)
 	if move < 0 || move >= CellCount {
 		t.Fatalf("expected legal fallback move, got %d", move)
 	}
-	t.Logf("GetBestMoveWithLimits returned move %d, score %d", move, score)
+	t.Logf("GetBestMoveWithLimits returned move %d, score %d, limitAborted %v, earlyCutoff %v", move, score, limitAborted, earlyCutoff)
+}
+
+func TestTTStatsCounters(t *testing.T) {
+	ClearTT()
+	ResetStats()
+
+	if got := GetTTStats(); got != (TTStats{}) {
+		t.Fatalf("ResetStats should zero TT counters, got %+v", got)
+	}
+
+	b := NewMutableBoard()
+	// Leave a handful of empty cells so the search explores a non-trivial tree
+	// that probes and stores TT entries (and hits some via transpositions).
+	for i := int8(0); i < CellCount-6; i++ {
+		b.Play(i)
+	}
+
+	GetBestMove(b, false) // defers flushNodes, so counters are flushed on return.
+
+	s := GetTTStats()
+	if s.Probes == 0 {
+		t.Fatalf("expected TT probes > 0, got %+v", s)
+	}
+	if s.Stores == 0 {
+		t.Fatalf("expected TT stores > 0, got %+v", s)
+	}
+	if s.Hits > s.Probes {
+		t.Fatalf("hits (%d) must not exceed probes (%d)", s.Hits, s.Probes)
+	}
+	if s.Cutoffs > s.Hits {
+		t.Fatalf("cutoffs (%d) must not exceed hits (%d)", s.Cutoffs, s.Hits)
+	}
+	if r := s.HitRate(); r < 0 || r > 1 {
+		t.Fatalf("hit rate out of range: %f", r)
+	}
+	if r := s.CutoffRate(); r < 0 || r > 1 {
+		t.Fatalf("cutoff rate out of range: %f", r)
+	}
+	t.Logf("TT stats: %+v hitRate=%.3f cutoffRate=%.3f", s, s.HitRate(), s.CutoffRate())
 }

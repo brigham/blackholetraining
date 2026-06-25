@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React from 'react';
 import {Board} from './black_hole_game';
 import type {Hint} from './useSolverHints';
 import './BlackHole.css';
@@ -9,12 +9,13 @@ interface BlackHoleGameProps {
     setBoard: React.Dispatch<React.SetStateAction<Board>>;
     playerNames: [string, string];
     showUndoButton?: boolean;
+    /** The human's player number (1 or 2), or undefined when both sides are human. */
+    humanPlayer?: 1 | 2;
     hints?: Map<string, Hint>;
     canPlay?: boolean;
 }
 
-const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNames, showUndoButton, hints, canPlay = true}) => {
-    const [history, setHistory] = useState<Board[]>([]);
+const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNames, showUndoButton, humanPlayer, hints, canPlay = true}) => {
     const getPlayer1Name = () => `${playerNames[0]} (Red)`;
     const getPlayer2Name = () => `${playerNames[1]} (Blue)`;
 
@@ -26,9 +27,7 @@ const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNam
         }
 
         try {
-            const newBoard = board.play(row, col);
-            setBoard(newBoard);
-            setHistory([...history, newBoard]);
+            setBoard(board.play(row, col));
         } catch (error) {
             console.error("Error making a move:", error);
             // Optionally, display an error to the user
@@ -37,17 +36,22 @@ const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNam
 
     const handleRestart = () => {
         setBoard(new Board(board.rows));
-        setHistory([]);
     };
 
     const handleUndo = () => {
-        if (history.length > 1) {
-            const newBoard = history[history.length - 2];
-            setBoard(newBoard);
-            setHistory(history.slice(0, -1));
-        } else {
-            handleRestart();
+        if (board.filled === 0) {
+            return;
         }
+        // Always retract the latest ply. When there's an AI opponent, keep
+        // retracting until it's the human's turn again, so undo never leaves the
+        // AI to move (which would make it immediately replay).
+        let target = board.undoMove();
+        if (humanPlayer !== undefined) {
+            while (target.filled > 0 && (target.nextMove() > 0 ? 1 : 2) !== humanPlayer) {
+                target = target.undoMove();
+            }
+        }
+        setBoard(target);
     }
 
     const scores: { player1: number, player2: number } | null = (() => {
@@ -104,7 +108,7 @@ const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNam
                 )}
             </div>
             {showUndoButton &&
-                <><button onClick={handleUndo}>Undo</button></>}
+                <><button onClick={handleUndo} disabled={!canPlay || board.filled === 0}>Undo</button></>}
             <BoardView board={board} onCellClick={handleCellClick} hints={hints} canPlay={canPlay}/>
         </>
     );

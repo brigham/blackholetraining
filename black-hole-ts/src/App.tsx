@@ -109,6 +109,7 @@ function App() {
                 <section id="center">
                     <BlackHoleGame board={board} setBoard={setBoard} playerNames={derivedPlayerNames}
                                    showUndoButton={allowUndo && aiPlayers.length < 2}
+                                   humanPlayer={aiPlayers.length === 1 ? (aiPlayers[0] === 1 ? 2 : 1) : undefined}
                                    hints={hints}
                                    canPlay={canPlay}
                     />

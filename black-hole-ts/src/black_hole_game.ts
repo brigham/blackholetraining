@@ -117,6 +117,35 @@ export class Board {
         return this._cells[row][col];
     }
 
+    /**
+     * Returns the board with the most recently placed piece removed (a no-op on
+     * an empty board). Move order is recoverable from the piece magnitudes —
+     * players alternate +1, -1, +2, -2, … — so the piece placed last is the one
+     * whose ply index is `filled - 1`. This lets undo reconstruct earlier
+     * positions from the board alone, with no separate move-history stack to
+     * drift out of sync.
+     */
+    public undoMove(): Board {
+        if (this._filled === 0) {
+            return this;
+        }
+        const lastPly = this._filled - 1;
+        const magnitude = Math.floor(lastPly / 2) + 1;
+        const lastValue = lastPly % 2 === 0 ? magnitude : -magnitude;
+
+        const cells = this._cells.map((row) => [...row]);
+        for (let row = 0; row < cells.length; row++) {
+            for (let col = 0; col <= row; col++) {
+                if (cells[row][col] === lastValue) {
+                    cells[row][col] = 0;
+                    return new Board(this.rows, cells, this._filled - 1, this._sparse_scoring);
+                }
+            }
+        }
+        // The board is inconsistent with its filled count; leave it unchanged.
+        return this;
+    }
+
     public isGameOver(): boolean {
         return this._filled >= this.cellCount - 1;
     }

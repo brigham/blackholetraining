@@ -9,7 +9,7 @@ export type Hint = "W" | "D" | "L";
 // count: on the 5-row board we allow up to 10 empty cells (move 6 onwards),
 // and on the 6-row board we allow up to 14 empty cells (move 8 onwards) since
 // the solver is fast enough.
-export const HINT_MAX_EMPTY = 8;
+export const HINT_MAX_EMPTY = 4;
 
 /** Cell key matching BoardView's `${row}-${col}` convention. */
 function cellKey(row: number, col: number): string {

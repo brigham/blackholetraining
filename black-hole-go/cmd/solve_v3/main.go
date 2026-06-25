@@ -77,6 +77,10 @@ func main() {
 			fmt.Printf("\n--- Progress Report V3 (%s elapsed) ---\n", elapsed.Round(time.Second))
 			fmt.Printf("Total Nodes: %d (%.2fM n/s)\n", nodes, nps)
 
+			tt := blackhole.GetTTStats()
+			fmt.Printf("TT: %d probes, %d hits (%.1f%%), %d cutoffs (%.1f%%), %d stores\n",
+				tt.Probes, tt.Hits, tt.HitRate()*100, tt.Cutoffs, tt.CutoffRate()*100, tt.Stores)
+
 			deepest := 0
 			for i := len(nodesAtDepth) - 1; i >= 0; i-- {
 				if nodesAtDepth[i] > 0 {

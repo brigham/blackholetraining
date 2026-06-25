@@ -20,6 +20,11 @@ interface ResultMessage {
     score?: number;
     moves?: MoveScore[];
     fromBook?: boolean;
+    // Time-limit outcome flags from a live solve (absent for book hits/evaluate):
+    // limitAborted = hard limitSeconds timeout, score may be suboptimal;
+    // earlyCutoff = stopped on a W/D/L cutoff, result is trustworthy.
+    limitAborted?: boolean;
+    earlyCutoff?: boolean;
     error?: string;
 }
 interface ReadyMessage {
@@ -39,6 +44,10 @@ export interface SolverMoveResult {
     move: [number, number];
     source: SolverMoveSource;
     score?: number;
+    /** Hard limitSeconds timeout fired mid-search; score may be suboptimal. */
+    limitAborted?: boolean;
+    /** Search stopped on a W/D/L cutoff; the move is trustworthy. */
+    earlyCutoff?: boolean;
 }
 
 export interface SolverLimits {
@@ -178,6 +187,8 @@ export async function getSolverMoveResult(board: Board, limits?: SolverLimits): 
         move: rowColFromIndex(result.move),
         source: result.fromBook ? "book" : "minmax",
         score: result.score,
+        limitAborted: result.limitAborted,
+        earlyCutoff: result.earlyCutoff,
     };
 }
 
