@@ -388,4 +388,27 @@ func TestTTStatsCounters(t *testing.T) {
 		t.Fatalf("cutoff rate out of range: %f", r)
 	}
 	t.Logf("TT stats: %+v hitRate=%.3f cutoffRate=%.3f", s, s.HitRate(), s.CutoffRate())
+
+	// The per-depth breakdown must sum back to the aggregate, and each ply must
+	// honor the same cutoffs <= hits <= probes invariant.
+	byDepth := GetTTStatsByDepth()
+	if len(byDepth) == 0 {
+		t.Fatal("expected per-depth TT stats, got none")
+	}
+	var sum TTStats
+	for _, d := range byDepth {
+		if d.Probes == 0 {
+			t.Errorf("ply %d reported with zero probes", d.Depth)
+		}
+		if d.Hits > d.Probes || d.Cutoffs > d.Hits {
+			t.Errorf("ply %d violates cutoffs<=hits<=probes: %+v", d.Depth, d.TTStats)
+		}
+		sum.Probes += d.Probes
+		sum.Hits += d.Hits
+		sum.Cutoffs += d.Cutoffs
+		sum.Stores += d.Stores
+	}
+	if sum != s {
+		t.Fatalf("per-depth sum %+v != aggregate %+v", sum, s)
+	}
 }

@@ -321,6 +321,11 @@ while true; do
                        ((s % 60) | floor | tostring) + "s")
                     end;
                   def mps(n): if n == null then "n/a" else ((n / 1000000 * 100 | round / 100 | tostring) + "M/s") end;
+                  def pct(x): if x == null then "n/a" else ((x * 1000 | round / 10 | tostring) + "%") end;
+                  def compact_pct_map(m):
+                    if m == null or (m | length) == 0 then "n/a"
+                    else m | to_entries | sort_by(.key | tonumber) | map(.key + ":" + pct(.value)) | join(" ")
+                    end;
                   def compact_map(m):
                     if m == null or (m | length) == 0 then "{}"
                     else m | to_entries | sort_by(.key | tonumber) | map(.key + ":" + (.value | tostring)) | join(" ")
@@ -337,6 +342,8 @@ while true; do
                   "",
                   "Search",
                   "  Nodes: \(.search.nodes // 0)    Lifetime: \(mps(.search.nodes_per_sec))    Recent: \(mps(.search.interval_nodes_per_sec))",
+                  "  TT: probes \(.search.tt.probes // 0)    hit \(pct(.search.tt.hit_rate))    cutoff \(pct(.search.tt.cutoff_rate))    stores \(.search.tt.stores // 0)",
+                  "  TT hit by ply: \(compact_pct_map(.search.tt.hit_rate_by_ply))",
                   "  Depth: \(depth_profile)",
                   "",
                   "Memory / TT",

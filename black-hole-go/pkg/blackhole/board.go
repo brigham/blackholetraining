@@ -25,14 +25,24 @@ type MutableBoard struct {
 	localNodesAtDepth [CellCount + 1]uint64
 
 	// TT counters are accumulated locally for the same reason as the node
-	// counters above and flushed in the same bulk pass. ttProbes counts probe
-	// attempts (TT reads after the game-over check), ttHits counts probes whose
-	// slot held our position's hash, and ttCutoffs counts probes that produced an
-	// early return. ttStores counts TT writes.
-	localTTProbes  uint64
-	localTTHits    uint64
-	localTTCutoffs uint64
-	localTTStores  uint64
+	// counters above and flushed in the same bulk pass, indexed by depth
+	// (b.filled at the probing/storing node). Probes counts probe attempts (TT
+	// reads after the game-over check), Hits counts probes whose slot held our
+	// position's hash, Cutoffs counts probes that produced an early return, and
+	// Stores counts TT writes. Array-of-structs (rather than four separate
+	// arrays) keeps a depth's four counters on one cache line, so a node touches
+	// a single line for all its TT increments.
+	localTTAtDepth [CellCount + 1]ttDepthCounters
+}
+
+// ttDepthCounters holds the transposition-table event counts for a single ply.
+// The fields are uint64 and 8-byte aligned, so their addresses are valid atomic
+// targets when flushed into the global per-depth table.
+type ttDepthCounters struct {
+	Probes  uint64
+	Hits    uint64
+	Cutoffs uint64
+	Stores  uint64
 }
 
 var neighbors [CellCount][MaxNeighbors]int8

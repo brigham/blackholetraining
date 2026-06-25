@@ -78,6 +78,10 @@ type ttSearchStats struct {
 	Cutoffs    uint64  `json:"cutoffs"`
 	CutoffRate float64 `json:"cutoff_rate"`
 	Stores     uint64  `json:"stores"`
+	// Per-ply hit and cutoff rates, keyed by ply, for plies with at least one
+	// probe. Lets a watcher see where in the tree the table is paying off.
+	HitRateByPly    map[int]float64 `json:"hit_rate_by_ply"`
+	CutoffRateByPly map[int]float64 `json:"cutoff_rate_by_ply"`
 }
 
 type depthCount struct {
@@ -377,6 +381,13 @@ func (s *statusTracker) snapshot() runStatus {
 	runtime.ReadMemStats(&mem)
 	tt := blackhole.GetTTShardStats()
 	ttSearch := blackhole.GetTTStats()
+	ttByPly := blackhole.GetTTStatsByDepth()
+	hitRateByPly := make(map[int]float64, len(ttByPly))
+	cutoffRateByPly := make(map[int]float64, len(ttByPly))
+	for _, d := range ttByPly {
+		hitRateByPly[d.Depth] = d.HitRate()
+		cutoffRateByPly[d.Depth] = d.CutoffRate()
+	}
 	depthMap := make(map[int]uint64)
 	depthProfile := make([]depthCount, 0, len(nodesAtDepth))
 	for depth, count := range nodesAtDepth {
@@ -414,12 +425,14 @@ func (s *statusTracker) snapshot() runStatus {
 			NodesAtDepth:     depthMap,
 			DepthProfile:     depthProfile,
 			TT: ttSearchStats{
-				Probes:     ttSearch.Probes,
-				Hits:       ttSearch.Hits,
-				HitRate:    ttSearch.HitRate(),
-				Cutoffs:    ttSearch.Cutoffs,
-				CutoffRate: ttSearch.CutoffRate(),
-				Stores:     ttSearch.Stores,
+				Probes:          ttSearch.Probes,
+				Hits:            ttSearch.Hits,
+				HitRate:         ttSearch.HitRate(),
+				Cutoffs:         ttSearch.Cutoffs,
+				CutoffRate:      ttSearch.CutoffRate(),
+				Stores:          ttSearch.Stores,
+				HitRateByPly:    hitRateByPly,
+				CutoffRateByPly: cutoffRateByPly,
 			},
 		},
 		Memory: memoryStatus{

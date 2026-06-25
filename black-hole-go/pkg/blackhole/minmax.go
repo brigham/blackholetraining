@@ -34,17 +34,16 @@ const ImpossibleScore = ScoreLimit
 var Nodes uint64
 var NodesAtDepth [CellCount + 1]uint64
 
-// Transposition table effectiveness counters. Like Nodes, these are written
-// only through atomic adds from flushNodes (per-worker locals are accumulated
-// lock-free during the search), so they never contend on a hot cache line.
-//   TTProbes  - probe attempts (TT reads reached after the game-over check)
-//   TTHits    - probes whose slot held an entry for this exact position
-//   TTCutoffs - probes that returned a usable score without further search
-//   TTStores  - TT writes
-var TTProbes uint64
-var TTHits uint64
-var TTCutoffs uint64
-var TTStores uint64
+// Transposition table effectiveness counters, broken down by depth (ply). Like
+// NodesAtDepth, these are written only through atomic adds from flushNodes
+// (per-worker locals are accumulated lock-free during the search), so they
+// never contend on a hot cache line. Per slot:
+//   Probes  - probe attempts (TT reads reached after the game-over check)
+//   Hits    - probes whose slot held an entry for this exact position
+//   Cutoffs - probes that returned a usable score without further search
+//   Stores  - TT writes
+// Whole-run totals are derived by summing across depths (see GetTTStats).
+var TTAtDepth [CellCount + 1]ttDepthCounters
 
 type NodeType int8
 
@@ -207,21 +206,25 @@ func (b *MutableBoard) flushNodes() {
 			b.localNodesAtDepth[i] = 0
 		}
 	}
-	if b.localTTProbes != 0 {
-		atomic.AddUint64(&TTProbes, b.localTTProbes)
-		b.localTTProbes = 0
-	}
-	if b.localTTHits != 0 {
-		atomic.AddUint64(&TTHits, b.localTTHits)
-		b.localTTHits = 0
-	}
-	if b.localTTCutoffs != 0 {
-		atomic.AddUint64(&TTCutoffs, b.localTTCutoffs)
-		b.localTTCutoffs = 0
-	}
-	if b.localTTStores != 0 {
-		atomic.AddUint64(&TTStores, b.localTTStores)
-		b.localTTStores = 0
+	for i := range b.localTTAtDepth {
+		c := &b.localTTAtDepth[i]
+		if c.Probes == 0 && c.Stores == 0 {
+			continue
+		}
+		g := &TTAtDepth[i]
+		if c.Probes != 0 {
+			atomic.AddUint64(&g.Probes, c.Probes)
+		}
+		if c.Hits != 0 {
+			atomic.AddUint64(&g.Hits, c.Hits)
+		}
+		if c.Cutoffs != 0 {
+			atomic.AddUint64(&g.Cutoffs, c.Cutoffs)
+		}
+		if c.Stores != 0 {
+			atomic.AddUint64(&g.Stores, c.Stores)
+		}
+		*c = ttDepthCounters{}
 	}
 }
 
@@ -258,10 +261,11 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool,
 	idx := ttIndex(hash)
 
 	// Lockless TT read.
-	b.localTTProbes++
+	ttCounters := &b.localTTAtDepth[b.filled]
+	ttCounters.Probes++
 	ttMove := int8(-1)
 	if entry, ok := ttLoad(idx); ok && entry.Hash == hash {
-		b.localTTHits++
+		ttCounters.Hits++
 		// Only trust the stored move from fail-high (Beta) entries, where it
 		// genuinely caused a cutoff. Exact entries return early below, and a
 		// fail-low (Alpha) entry's "best" move is just the least-bad of moves
@@ -270,15 +274,15 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool,
 			ttMove = entry.BestMove
 		}
 		if entry.Type == Exact {
-			b.localTTCutoffs++
+			ttCounters.Cutoffs++
 			return int(entry.Score), false
 		}
 		if entry.Type == Alpha && int(entry.Score) <= alpha {
-			b.localTTCutoffs++
+			ttCounters.Cutoffs++
 			return int(entry.Score), false
 		}
 		if entry.Type == Beta && int(entry.Score) >= beta {
-			b.localTTCutoffs++
+			ttCounters.Cutoffs++
 			return int(entry.Score), false
 		}
 	}
@@ -392,7 +396,7 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool,
 		BestMove: bestMove,
 		Type:     entryType,
 	})
-	b.localTTStores++
+	ttCounters.Stores++
 	TTShardGeneration[ttShardForIndex(idx)].Add(1)
 
 	return resScore, false
@@ -983,10 +987,12 @@ func ResetStats() {
 	for i := range NodesAtDepth {
 		atomic.StoreUint64(&NodesAtDepth[i], 0)
 	}
-	atomic.StoreUint64(&TTProbes, 0)
-	atomic.StoreUint64(&TTHits, 0)
-	atomic.StoreUint64(&TTCutoffs, 0)
-	atomic.StoreUint64(&TTStores, 0)
+	for i := range TTAtDepth {
+		atomic.StoreUint64(&TTAtDepth[i].Probes, 0)
+		atomic.StoreUint64(&TTAtDepth[i].Hits, 0)
+		atomic.StoreUint64(&TTAtDepth[i].Cutoffs, 0)
+		atomic.StoreUint64(&TTAtDepth[i].Stores, 0)
+	}
 }
 
 func GetStats() (uint64, [CellCount + 1]uint64) {
@@ -1021,14 +1027,43 @@ func (s TTStats) CutoffRate() float64 {
 	return float64(s.Cutoffs) / float64(s.Probes)
 }
 
-// GetTTStats returns a snapshot of the global TT counters. Counts already
-// flushed from per-worker locals are reflected; in-flight locals (at most one
-// nodeFlushInterval's worth per worker) are not, which is fine for reporting.
+// TTDepthStats pairs a ply with its TT counters.
+type TTDepthStats struct {
+	Depth int
+	TTStats
+}
+
+// GetTTStats returns a whole-run snapshot of the TT counters, summed across all
+// depths. Counts already flushed from per-worker locals are reflected; in-flight
+// locals (at most one nodeFlushInterval's worth per worker) are not, which is
+// fine for reporting.
 func GetTTStats() TTStats {
-	return TTStats{
-		Probes:  atomic.LoadUint64(&TTProbes),
-		Hits:    atomic.LoadUint64(&TTHits),
-		Cutoffs: atomic.LoadUint64(&TTCutoffs),
-		Stores:  atomic.LoadUint64(&TTStores),
+	var total TTStats
+	for i := range TTAtDepth {
+		total.Probes += atomic.LoadUint64(&TTAtDepth[i].Probes)
+		total.Hits += atomic.LoadUint64(&TTAtDepth[i].Hits)
+		total.Cutoffs += atomic.LoadUint64(&TTAtDepth[i].Cutoffs)
+		total.Stores += atomic.LoadUint64(&TTAtDepth[i].Stores)
 	}
+	return total
+}
+
+// GetTTStatsByDepth returns a snapshot of the TT counters for every ply that has
+// recorded at least one probe, ordered by depth. The same lock-free caveat as
+// GetTTStats applies.
+func GetTTStatsByDepth() []TTDepthStats {
+	out := make([]TTDepthStats, 0, len(TTAtDepth))
+	for i := range TTAtDepth {
+		s := TTStats{
+			Probes:  atomic.LoadUint64(&TTAtDepth[i].Probes),
+			Hits:    atomic.LoadUint64(&TTAtDepth[i].Hits),
+			Cutoffs: atomic.LoadUint64(&TTAtDepth[i].Cutoffs),
+			Stores:  atomic.LoadUint64(&TTAtDepth[i].Stores),
+		}
+		if s.Probes == 0 {
+			continue
+		}
+		out = append(out, TTDepthStats{Depth: i, TTStats: s})
+	}
+	return out
 }
