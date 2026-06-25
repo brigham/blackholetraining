@@ -39,6 +39,23 @@ To use a different project or a deeper book:
 GCP_PROJECT_ID=blackhole BOOK_DEPTH=5 ./scripts/deploy_gcp.sh
 ```
 
+To ask Compute Engine Capacity Advisor for the current best Spot zone in a
+region before deploying:
+
+```bash
+GCP_REGION=us-central1 ./scripts/recommend_gcp_spot_zone.sh
+```
+
+Then deploy with the recommended zone:
+
+```bash
+GCP_ZONE=us-central1-c ./scripts/deploy_gcp.sh
+```
+
+Set `SPOT_CAPACITY_OUTPUT=export` to print only an `export GCP_ZONE=...` line,
+or `SPOT_CAPACITY_OUTPUT=json` to inspect all returned zone candidates. The
+advisor result is a real-time hint, not a capacity guarantee.
+
 Useful overrides:
 
 ```bash
@@ -91,10 +108,17 @@ setting they were created with; use `TERMINATED_INSTANCE_ACTION=recreate` if you
 need to apply a changed notice duration. Set `SPOT_PREEMPTION_NOTICE_DURATION=`
 to create VMs without the beta-only flag.
 
-Before preserving VM artifacts back to GCS, `gcp_sync_artifacts.sh` validates
-JSON and JSONL artifacts and skips corrupt files instead of uploading them over
-the bucket copy. The solver also validates JSON/JSONL payloads before its own
-GCS uploads.
+Before preserving VM artifacts back to GCS, `gcp_sync_artifacts.sh` compares the
+local `status_v3.json.updated_at` timestamp with the bucket's `status_v3.json`.
+It uploads from the VM only when the VM status is at least as new as the bucket
+status, or when the bucket has no status yet. This prevents an older preserved
+boot disk in another zone from overwriting newer bucket artifacts when switching
+zones. Set `ALLOW_STALE_VM_ARTIFACT_UPLOAD=1` only for a deliberate manual
+recovery where the VM disk is known to be the source of truth.
+
+The helper also validates JSON and JSONL artifacts and skips corrupt files
+instead of uploading them over the bucket copy. The solver also validates
+JSON/JSONL payloads before its own GCS uploads.
 
 `TT_BITS` controls the in-memory transposition table size as `2^TT_BITS`
 entries. The default full game value is `28`; the `smallgame` build defaults to

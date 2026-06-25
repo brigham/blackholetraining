@@ -413,15 +413,11 @@ if [ -n "$RUNNING_PIDS" ]; then
     done
 fi
 
-# Always push any on-VM artifacts up to GCS before the restore below. By this
-# point no solver is running (we either stopped it above or none was running),
-# so the VM's files are static and as fresh as anything that exists. Doing this
-# unconditionally guarantees the bucket is at-least-as-new as the VM, so the
-# GCS->VM restore can never overwrite a newer on-VM file with an older bucket
-# copy. This matters most when no solver was running (crash, or a preserved-disk
-# preemption with TERMINATED_INSTANCE_ACTION=start), where the running-job
-# branch above -- and its re-upload -- is skipped entirely.
-echo "Preserving any newer on-VM artifacts to GCS before restoring..."
+# Push on-VM artifacts up to GCS before the restore below only when the VM's
+# status heartbeat proves they are not older than the bucket. This preserves a
+# same-zone preempted disk without letting an older disk from another zone
+# clobber newer bucket artifacts when operators bounce between zones.
+echo "Preserving any non-stale on-VM artifacts to GCS before restoring..."
 gcloud compute ssh "$INSTANCE_NAME" --project="$PROJECT_ID" --zone="$ZONE" --command "cd ~ && GCS_BUCKET=$BUCKET_NAME BOOK_FILE=$BOOK_FILE STATUS_FILE=$STATUS_FILE TT_FILE=$TT_FILE TT_SHARDS_DIR=$TT_SHARDS_DIR ./gcp_sync_artifacts.sh"
 
 echo "--- 4. Initializing Files and Resuming from GCS ---"
