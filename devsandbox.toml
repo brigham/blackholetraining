@@ -1,0 +1,27 @@
+# Dev sandbox config — blackholetraining (polyglot monorepo).
+# Shared tooling: ~/Development/devsandbox. See CONTAINER.md.
+
+stack = "multi"      # TS subprojects + Python ML package + Go
+memory = "8g"        # torch/sb3 training + a dev server + an agent
+cpus = 4
+
+# Installed inside the container on first boot (cwd = /work). Re-run: ./dev deps
+deps = [
+  "cd black-hole-ts && npm ci",
+  "cd black-hole-ts/server && npm ci",
+  "cd black-hole-board && npm ci",
+  "cd black-hole-py && uv sync --frozen",   # uses uv.lock + .python-version (3.13)
+]
+
+# Native in-VM volumes (slow small-file I/O off the bind mount; per-worktree).
+volumes = [
+  "black-hole-ts/node_modules",
+  "black-hole-ts/server/node_modules",
+  "black-hole-board/node_modules",
+  "black-hole-py/.venv",
+  "go-cache:/home/node/go",          # Go module + build cache
+]
+
+[dev]
+cmd = "cd black-hole-ts && npm run dev"   # vite --host 0.0.0.0
+port = 5173

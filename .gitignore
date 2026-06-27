@@ -1,0 +1,5 @@
+# Dev sandbox persisted home (agent logins/history) — never commit.
+.devsandbox/home/
+
+# macOS
+.DS_Store

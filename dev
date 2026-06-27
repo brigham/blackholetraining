@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Thin wrapper → shared devsandbox CLI. Copy this to a project as `./dev`
+# (chmod +x). All real logic lives in the shared repo; this just points at it and
+# tells it which project we are. Override the shared location with DEVSANDBOX_HOME.
+set -euo pipefail
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DEVSANDBOX_HOME="${DEVSANDBOX_HOME:-$HOME/Development/devsandbox}"
+[ -x "$DEVSANDBOX_HOME/bin/dev" ] || {
+    echo "error: shared devsandbox CLI not found at $DEVSANDBOX_HOME/bin/dev" >&2
+    echo "       set DEVSANDBOX_HOME to your checkout of the devsandbox repo." >&2
+    exit 1
+}
+exec env DEVSANDBOX_PROJECT="$PROJECT_DIR" "$DEVSANDBOX_HOME/bin/dev" "$@"
