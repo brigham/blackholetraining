@@ -49,6 +49,11 @@ func main() {
 
 	flag.Parse()
 
+	// Default GCS bucket if empty based on project ID
+	if *bucket == "" && *project != "" {
+		*bucket = "black-hole-checkpoints-" + *project
+	}
+
 	// Default to reading from GCB environment variable if flag is unset
 	taskIdx := *taskIndexFlag
 	if taskIdx == -1 {
