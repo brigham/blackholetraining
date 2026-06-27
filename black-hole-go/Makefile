@@ -1,9 +1,9 @@
 GO ?= go
 BIN_DIR := bin
 
-NATIVE_CMDS := blackhole bookviz evaluate_position perf play solve solve_v2 solve_v3 test_neighbors
+NATIVE_CMDS := blackhole bookviz evaluate_position perf play solve solve_v2 solve_v3 solve_v4 test_neighbors
 
-.PHONY: all build help clean test wasm linux $(NATIVE_CMDS)
+.PHONY: all build help clean test wasm linux linux_v4 $(NATIVE_CMDS)
 
 all: build
 
@@ -20,6 +20,9 @@ wasm: | $(BIN_DIR)
 
 linux: | $(BIN_DIR)
 	GOOS=linux GOARCH=amd64 $(GO) build -o $(BIN_DIR)/solve_linux ./cmd/solve_v3
+
+linux_v4: | $(BIN_DIR)
+	GOOS=linux GOARCH=amd64 $(GO) build -o $(BIN_DIR)/solve_v4_linux ./cmd/solve_v4
 
 test:
 	$(GO) test ./...
