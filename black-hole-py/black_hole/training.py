@@ -1,9 +1,16 @@
 import copy
+import hashlib
+import importlib.metadata
 import io
 import json
 import os
+import platform
 import random
 import re
+import shlex
+import subprocess
+import sys
+import tomllib
 from argparse import BooleanOptionalAction, Namespace
 from collections import Counter
 from datetime import datetime, timezone
@@ -17,6 +24,9 @@ from stable_baselines3.common.callbacks import BaseCallback
 
 from black_hole import bots
 from black_hole.bots import convert_legacy_move
+
+
+PROVENANCE_SCHEMA_VERSION = 2
 
 
 class OpponentPoolManager(gym.Wrapper):
@@ -70,6 +80,28 @@ def make_opponent_callback(all_opponents: list, fallback_fn: Callable) -> Callab
     return model_action_fn
 
 
+def get_effective_opponent_configuration(
+    args: Namespace,
+    default_heuristic_models: tuple[str, ...] = (),
+) -> dict:
+    """Resolve requested opponent arguments into the pool the trainer will actually use."""
+    model_paths = list(getattr(args, "opponent_models", []))
+    heuristic_specs = list(getattr(args, "heuristic_models", []))
+    if model_paths or heuristic_specs:
+        mode = "configured_pool"
+    elif default_heuristic_models and not getattr(args, "random_opponent", False):
+        mode = "default_heuristic_pool"
+        heuristic_specs = list(default_heuristic_models)
+    else:
+        mode = "random_fallback"
+
+    return {
+        "mode": mode,
+        "model_paths": model_paths,
+        "heuristic_specs": heuristic_specs,
+    }
+
+
 def add_common_train_args(parser) -> None:
     """Add the shared training CLI arguments to an ArgumentParser."""
     parser.add_argument("--opponent-models", type=str, nargs='+', default=[],
@@ -102,6 +134,8 @@ def add_common_train_args(parser) -> None:
     parser.add_argument("--regret-max-empties", type=int, default=12,
                         help="Max empty cells a position may have for on-the-fly exact solving "
                              "during regret shaping. Lower = faster but less coverage.")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="Random seed for the model, environments, and evaluation.")
 
 
 def parse_model_name(name: str):
@@ -131,11 +165,13 @@ def increment_subversion(s: str) -> str:
 
 def get_functional_args(args: Namespace) -> dict:
     """Extract arguments that affect model behavior/training."""
-    agent_path = Path(args.agent_model).resolve() if args.agent_model else None
-    
+    agent_model = getattr(args, "agent_model", None)
+    agent_path = Path(agent_model).resolve() if agent_model else None
+
     normalized_opponents = []
-    if args.opponent_models:
-        for p in args.opponent_models:
+    opponent_models = getattr(args, "opponent_models", [])
+    if opponent_models:
+        for p in opponent_models:
             p_path = Path(p).resolve()
             if agent_path and p_path == agent_path:
                 normalized_opponents.append("__SELF__")
@@ -144,14 +180,33 @@ def get_functional_args(args: Namespace) -> dict:
 
     return {
         "opponent_models": sorted(normalized_opponents),
-        "heuristic_models": sorted(args.heuristic_models) if args.heuristic_models else [],
-        "jiggle_steps": args.jiggle_steps,
+        "heuristic_models": sorted(getattr(args, "heuristic_models", [])),
+        "jiggle_steps": getattr(args, "jiggle_steps", None),
         "ent_coef": getattr(args, "ent_coef", None),
         "gamma": getattr(args, "gamma", None),
-        "forced_player": args.forced_player,
-        "sparse_scoring": args.sparse_scoring,
+        "forced_player": getattr(args, "forced_player", None),
+        "sparse_scoring": getattr(args, "sparse_scoring", None),
         "augment": getattr(args, "augment", None),
+        "total_timesteps": getattr(args, "total_timesteps", None),
+        "random_opponent": getattr(args, "random_opponent", None),
+        "regret_shaping": getattr(args, "regret_shaping", None),
+        "regret_max_empties": getattr(args, "regret_max_empties", None),
+        "seed": getattr(args, "seed", None),
+        "ladder_eval_depth": getattr(args, "ladder_eval_depth", None),
+        "ladder_eval_rounds": getattr(args, "ladder_eval_rounds", None),
+        "ladder_eval_freq": getattr(args, "ladder_eval_freq", None),
     }
+
+
+def _provenance_arg(provenance: dict, key: str):
+    """Read an argument from either version of the provenance schema."""
+    hyperparameters = provenance.get("hyperparameters", {})
+    if key in hyperparameters:
+        return hyperparameters[key]
+    arguments = provenance.get("arguments", {})
+    if key in arguments:
+        return arguments[key]
+    return provenance.get(key)
 
 
 def resolve_model_name(args: Namespace, default_base_name: str) -> str:
@@ -194,16 +249,11 @@ def resolve_model_name(args: Namespace, default_base_name: str) -> str:
             with open(parent_json, "r") as f:
                 parent_provenance = json.load(f)
 
-            parent_hparams = parent_provenance.get("hyperparameters", {})
             current_hparams = get_functional_args(args)
 
             is_same = True
             for k, v in current_hparams.items():
-                parent_val = parent_hparams.get(k)
-                if parent_val is None:
-                    parent_val = parent_provenance.get(k)
-
-                if parent_val != v:
+                if _provenance_arg(parent_provenance, k) != v:
                     is_same = False
                     break
 
@@ -224,11 +274,9 @@ def resolve_model_name(args: Namespace, default_base_name: str) -> str:
                 try:
                     with open(json_p, "r") as f:
                         prov = json.load(f)
-                    prov_hparams = prov.get("hyperparameters", {})
                     is_match = True
                     for k, v_curr in get_functional_args(args).items():
-                        prov_val = prov_hparams.get(k) or prov.get(k)
-                        if prov_val != v_curr:
+                        if _provenance_arg(prov, k) != v_curr:
                             is_match = False
                             break
                     if is_match:
@@ -262,6 +310,7 @@ class LadderEvalCallback(BaseCallback):
 
     def __init__(self, env_id: str, env_kwargs: dict, bot_depth: int = 6,
                  n_rounds: int = 30, freq: int = 50_000,
+                 seed: Optional[int] = None,
                  best_model_save_path: Optional[str] = None):
         super().__init__()
         self.env_id = env_id
@@ -269,6 +318,7 @@ class LadderEvalCallback(BaseCallback):
         self.bot_depth = bot_depth
         self.n_rounds = n_rounds
         self.freq = freq
+        self.seed = seed
         self.best_model_save_path = best_model_save_path
         self.best_margin = -float("inf")
         self._last_eval = 0
@@ -296,7 +346,7 @@ class LadderEvalCallback(BaseCallback):
         # episode_reward is the signed point margin from the agent's perspective (dense
         # scoring), so collecting it per episode gives a per-player-slot margin breakdown.
         margins = {1: [], 2: []}
-        obs, info = env.reset()
+        obs, info = env.reset(seed=self.seed)
         episode_reward = 0.0
         while wins + draws + losses < self.n_rounds:
             action_masks = env.action_masks()
@@ -359,6 +409,90 @@ class SelfPlaySnapshotCallback(BaseCallback):
         return True
 
 
+def _file_sha256(path: Path) -> Optional[str]:
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _run_git(*args: str) -> Optional[str]:
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=Path.cwd(),
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        return result.stdout.rstrip("\n")
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def capture_source_state() -> dict:
+    """Capture the repository revision and identify any unreproducible local changes."""
+    status = _run_git("status", "--porcelain=v1", "--untracked-files=all", "--", ".")
+    diff = _run_git("diff", "--binary", "HEAD", "--", ".")
+    return {
+        "git_commit": _run_git("rev-parse", "HEAD"),
+        "git_branch": _run_git("branch", "--show-current"),
+        "git_repository": _run_git("rev-parse", "--show-toplevel"),
+        "git_dirty": bool(status) if status is not None else None,
+        "git_status": status.splitlines() if status else [],
+        "git_diff_sha256": hashlib.sha256(diff.encode()).hexdigest() if diff is not None else None,
+        "files": {
+            name: _file_sha256(Path(name))
+            for name in ("pyproject.toml", "uv.lock")
+        },
+    }
+
+
+def capture_runtime() -> dict:
+    """Capture versions of the direct project dependencies."""
+    dependency_names = []
+    pyproject_path = Path("pyproject.toml")
+    if pyproject_path.is_file():
+        with pyproject_path.open("rb") as source:
+            dependencies = tomllib.load(source).get("project", {}).get("dependencies", [])
+        dependency_names = [
+            re.split(r"[<>=!~;\[]", spec, maxsplit=1)[0]
+            for spec in dependencies
+        ]
+
+    versions = {}
+    for name in dependency_names:
+        try:
+            versions[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            versions[name] = None
+
+    return {
+        "python": sys.version,
+        "platform": platform.platform(),
+        "dependencies": versions,
+    }
+
+
+def capture_invocation(argv: Optional[list[str]] = None) -> dict:
+    """Capture parsed process arguments and a canonical replayable command."""
+    process_argv = list(sys.argv if argv is None else argv)
+    executable_argv = [sys.executable, *process_argv]
+    return {
+        "argv": process_argv,
+        "python_original_argv": list(getattr(sys, "orig_argv", executable_argv)),
+        "executable": sys.executable,
+        "script": str(Path(process_argv[0]).resolve()) if process_argv else None,
+        "working_directory": str(Path.cwd()),
+        "canonical_command": shlex.join(executable_argv),
+        "recommended_replay_command": shlex.join(["uv", "run", *process_argv]),
+    }
+
+
 def save_provenance(
     model_name: str,
     args: Namespace,
@@ -367,6 +501,9 @@ def save_provenance(
     steps_trained: int,
     mean_reward: float,
     std_reward: float,
+    effective_opponents: Optional[dict] = None,
+    training_configuration: Optional[dict] = None,
+    argv: Optional[list[str]] = None,
 ) -> dict:
     """Write a sidecar JSON file to models/ recording how a model was produced.
 
@@ -375,6 +512,7 @@ def save_provenance(
     models_dir = Path("models")
     models_dir.mkdir(exist_ok=True)
     provenance = {
+        "schema_version": PROVENANCE_SCHEMA_VERSION,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "model_name": model_name,
         "env_id": env_id,
@@ -387,7 +525,13 @@ def save_provenance(
             "mean_reward": mean_reward,
             "std_reward": std_reward,
         },
+        "arguments": vars(args).copy(),
         "hyperparameters": get_functional_args(args),
+        "effective_opponents": effective_opponents,
+        "training_configuration": training_configuration,
+        "invocation": capture_invocation(argv),
+        "source": capture_source_state(),
+        "runtime": capture_runtime(),
     }
     out_path = models_dir / f"{model_name}.json"
     with open(out_path, "wt") as f:

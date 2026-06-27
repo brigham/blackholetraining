@@ -14,7 +14,7 @@ from stable_baselines3.common.monitor import Monitor
 from black_hole.training import (
     OpponentPoolManager, load_opponents, make_opponent_callback,
     add_common_train_args, setup_video_output, run_inference_loop, print_behaviors,
-    save_provenance, resolve_model_name,
+    save_provenance, resolve_model_name, get_effective_opponent_configuration,
 )
 
 
@@ -28,7 +28,9 @@ def main():
     model_name = resolve_model_name(args, "maskable_ppo_black_hole_model")
     print(f"Model will be saved as: {model_name}")
 
-    all_opponents = load_opponents(args.opponent_models, args.heuristic_models)
+    effective_opponents = get_effective_opponent_configuration(args)
+    all_opponents = load_opponents(
+        effective_opponents["model_paths"], effective_opponents["heuristic_specs"])
 
     def get_opponent_callback():
         return make_opponent_callback(all_opponents, get_opponent_action)
@@ -46,12 +48,13 @@ def main():
 
     if args.agent_model:
         print(f"Loading agent model from {args.agent_model} as a starting point...")
-        model = MaskablePPO.load(args.agent_model, env=env)
+        model = MaskablePPO.load(args.agent_model, env=env, seed=args.seed)
     else:
         model = MaskablePPO("MlpPolicy", env,
                             policy_kwargs=policy_kwargs,
                             ent_coef=args.ent_coef,
-                            gamma=args.gamma)
+                            gamma=args.gamma,
+                            seed=args.seed)
 
     if not args.skip_training:
         eval_env = gym.make("black_hole_env/BlackHoleEnv-v0", jiggle_steps=args.jiggle_steps,
@@ -61,6 +64,7 @@ def main():
         eval_env = OpponentWrapper(eval_env, get_opponent_callback(), forced_player=args.forced_player)
         eval_env = Monitor(eval_env)
         eval_env = AugmentationWrapper(eval_env)
+        eval_env.reset(seed=args.seed)
 
         eval_callback = MaskableEvalCallback(
             eval_env,
@@ -87,6 +91,16 @@ def main():
             steps_trained=args.total_timesteps,
             mean_reward=mean_reward,
             std_reward=std_reward,
+            effective_opponents=effective_opponents,
+            training_configuration={
+                "initialization": {
+                    "mode": "continued" if args.agent_model else "new",
+                    "parent_model": args.agent_model,
+                },
+                "n_envs": 1,
+                "policy_kwargs": policy_kwargs,
+                "eval": {"frequency": 20_000, "episodes": 30},
+            },
         )
 
         print_behaviors(stats_env)

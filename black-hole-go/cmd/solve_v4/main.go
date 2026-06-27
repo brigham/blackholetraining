@@ -28,6 +28,7 @@ type TaskResult struct {
 	TTCutoffs      uint64                `json:"tt_cutoffs"`
 	ElapsedSeconds float64               `json:"elapsed_seconds"`
 	Entries        []blackhole.BookEntry `json:"entries"`
+	Provenance     string                `json:"provenance,omitempty"`
 }
 
 func main() {
@@ -322,6 +323,7 @@ func runWorker(taskIdx, totalTasks int, bucket, localDir string, numWorkers int,
 		TTCutoffs:      tt.Cutoffs,
 		ElapsedSeconds: elapsed.Seconds(),
 		Entries:        bookEntries,
+		Provenance:     "go",
 	}
 
 	filename := fmt.Sprintf("task_%d.json", taskIdx)
@@ -584,13 +586,17 @@ func runStatus(bucket string, totalTasks int) {
 		return
 	}
 
-	var (
-		totalNodes   uint64
-		totalProbes  uint64
-		totalHits    uint64
-		totalCutoffs uint64
-		totalElapsed float64
-	)
+	type ProvStats struct {
+		Count        int
+		TotalNodes   uint64
+		TotalProbes  uint64
+		TotalHits    uint64
+		TotalCutoffs uint64
+		TotalElapsed float64
+	}
+
+	statsMap := make(map[string]*ProvStats)
+	var parsedCount int
 
 	for _, f := range files {
 		if !strings.HasPrefix(f.Name(), "task_") || !strings.HasSuffix(f.Name(), ".json") {
@@ -604,26 +610,43 @@ func runStatus(bucket string, totalTasks int) {
 
 		var res TaskResult
 		if err := json.Unmarshal(data, &res); err == nil {
-			totalNodes += res.Nodes
-			totalProbes += res.TTProbes
-			totalHits += res.TTHits
-			totalCutoffs += res.TTCutoffs
-			totalElapsed += res.ElapsedSeconds
+			p := res.Provenance
+			if p == "" {
+				p = "go"
+			}
+			s, ok := statsMap[p]
+			if !ok {
+				s = &ProvStats{}
+				statsMap[p] = s
+			}
+			s.Count++
+			s.TotalNodes += res.Nodes
+			s.TotalProbes += res.TTProbes
+			s.TotalHits += res.TTHits
+			s.TotalCutoffs += res.TTCutoffs
+			s.TotalElapsed += res.ElapsedSeconds
+			parsedCount++
 		}
 	}
 
-	avgElapsed := totalElapsed / float64(completedCount)
-
-	fmt.Printf("Total Nodes Searched: %d\n", totalNodes)
-	fmt.Printf("Aggregated TT Probes: %d\n", totalProbes)
-	if totalProbes > 0 {
-		fmt.Printf("Aggregated TT Hit Rate: %.1f%% (Hits: %d)\n", float64(totalHits)*100.0/float64(totalProbes), totalHits)
-		fmt.Printf("Aggregated TT Cutoff Rate: %.1f%% (Cutoffs: %d)\n", float64(totalCutoffs)*100.0/float64(totalProbes), totalCutoffs)
-	}
-	fmt.Printf("Average Task Duration: %s\n", time.Duration(avgElapsed*float64(time.Second)).Round(time.Second))
-	if completedCount < totalTasks {
-		// Calculate a highly simplified VM fleet capacity estimate
-		fmt.Printf("Estimated Single-Thread Core-Hours Remaining: %.1f hours\n", (float64(totalTasks-completedCount)*avgElapsed)/3600.0)
+	if parsedCount > 0 {
+		var totalElapsed float64
+		for p, s := range statsMap {
+			avgElapsed := s.TotalElapsed / float64(s.Count)
+			totalElapsed += s.TotalElapsed
+			fmt.Printf("\n--- Provenance: %s ---\n", strings.ToUpper(p))
+			fmt.Printf("  Tasks Completed: %d\n", s.Count)
+			fmt.Printf("  Total Nodes Searched: %d\n", s.TotalNodes)
+			fmt.Printf("  Average Task Duration: %s\n", time.Duration(avgElapsed*float64(time.Second)).Round(time.Second))
+			if s.TotalProbes > 0 {
+				fmt.Printf("  Aggregated TT Hit Rate: %.1f%% (Hits: %d)\n", float64(s.TotalHits)*100.0/float64(s.TotalProbes), s.TotalHits)
+				fmt.Printf("  Aggregated TT Cutoff Rate: %.1f%% (Cutoffs: %d)\n", float64(s.TotalCutoffs)*100.0/float64(s.TotalProbes), s.TotalCutoffs)
+			}
+		}
+		if completedCount < totalTasks {
+			overallAvgElapsed := totalElapsed / float64(parsedCount)
+			fmt.Printf("\nEstimated Single-Thread Core-Hours Remaining: %.1f hours\n", (float64(totalTasks-completedCount)*overallAvgElapsed)/3600.0)
+		}
 	}
 }
 

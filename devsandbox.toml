@@ -1,7 +1,9 @@
 # Dev sandbox config — blackholetraining (polyglot monorepo).
 # Shared tooling: ~/Development/devsandbox. See CONTAINER.md.
 
-stack = "multi"      # TS subprojects + Python ML package + Go
+# Node is always in the base (the agents are npm packages); add Go + Python + Rust.
+# Rust has no crate yet — the toolchain is here so it's ready when one lands.
+toolchains = ["go", "python", "rust"]
 memory = "8g"        # torch/sb3 training + a dev server + an agent
 cpus = 4
 
@@ -19,7 +21,8 @@ volumes = [
   "black-hole-ts/server/node_modules",
   "black-hole-board/node_modules",
   "black-hole-py/.venv",
-  "go-cache:/home/node/go",          # Go module + build cache
+  "go-cache:/home/node/go",                 # Go module + build cache
+  "cargo-registry:/usr/local/cargo/registry",  # Rust crate cache (ready for when a crate lands)
 ]
 
 [dev]

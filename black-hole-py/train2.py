@@ -22,9 +22,15 @@ from black_hole.training import (
     OpponentPoolManager, load_opponents, make_opponent_callback,
     add_common_train_args, setup_video_output, run_inference_loop, save_provenance,
     resolve_model_name, SelfPlaySnapshotCallback, LadderEvalCallback,
+    get_effective_opponent_configuration,
 )
 
 N_ENVS = 8
+DEFAULT_HEURISTIC_MODELS = (
+    "SmartEdgeHuggerBot",
+    "EvenSmarterEdgeHuggerBot",
+    "FairAndBalancedEdgeHuggerBot",
+)
 
 
 def maybe_regret_shaping(env, args):
@@ -89,15 +95,13 @@ def main():
         save_code=True,
     )
 
-    all_opponents = load_opponents(args.opponent_models, args.heuristic_models,
-                                   expected_obs_shape=(26, 6, 6))
-
-    # 3.1: Default to heuristic pool when no opponents given and --random-opponent not set.
-    if not all_opponents and not args.random_opponent:
-        all_opponents = load_opponents(
-            [],
-            ["SmartEdgeHuggerBot", "EvenSmarterEdgeHuggerBot", "FairAndBalancedEdgeHuggerBot"],
-        )
+    effective_opponents = get_effective_opponent_configuration(
+        args, DEFAULT_HEURISTIC_MODELS)
+    all_opponents = load_opponents(
+        effective_opponents["model_paths"],
+        effective_opponents["heuristic_specs"],
+        expected_obs_shape=(26, 6, 6),
+    )
 
     env = SubprocVecEnv([build_env_fn(all_opponents, args)] * N_ENVS)
 
@@ -110,7 +114,7 @@ def main():
     if args.agent_model:
         print(f"Loading agent model from {args.agent_model} as a starting point...")
         model = MaskablePPO.load(args.agent_model, env=env,
-                                 tensorboard_log="./logs/tensorboard/")
+                                 tensorboard_log="./logs/tensorboard/", seed=args.seed)
     else:
         model = MaskablePPO("CnnPolicy", env,
                             policy_kwargs=policy_kwargs,
@@ -119,6 +123,7 @@ def main():
                             gamma=args.gamma,
                             batch_size=64,
                             n_steps=2048,
+                            seed=args.seed,
                             tensorboard_log="./logs/tensorboard/")
 
     if not args.skip_training:
@@ -136,6 +141,7 @@ def main():
             forced_player=args.forced_player,
         )
         eval_env = Monitor(eval_env)
+        eval_env.reset(seed=args.seed)
 
         # Logs the reward curve vs the stationary heuristic pool, but no longer selects the
         # best model — that is owned by the ladder eval below (a stronger, stationary signal).
@@ -157,6 +163,7 @@ def main():
             bot_depth=args.ladder_eval_depth,
             n_rounds=args.ladder_eval_rounds,
             freq=args.ladder_eval_freq,
+            seed=args.seed,
             best_model_save_path="./logs/best_model2/",
         )
         wandb_callback = WandbCallback(verbose=1)
@@ -177,6 +184,33 @@ def main():
             steps_trained=args.total_timesteps,
             mean_reward=mean_reward,
             std_reward=std_reward,
+            effective_opponents={
+                **effective_opponents,
+                "self_play": {"snapshot_frequency": 100_000, "max_snapshots": 5},
+            },
+            training_configuration={
+                "initialization": {
+                    "mode": "continued" if args.agent_model else "new",
+                    "parent_model": args.agent_model,
+                },
+                "n_envs": N_ENVS,
+                "policy_kwargs": {
+                    "features_extractor_class": "black_hole.cnn.BlackHoleCNN",
+                    "features_extractor_kwargs": {"features_dim": 256},
+                    "net_arch": {"pi": [64], "vf": [64]},
+                },
+                "new_model_ppo_defaults": {
+                    "learning_rate": 3e-4,
+                    "batch_size": 64,
+                    "n_steps": 2048,
+                },
+                "eval": {"frequency": 20_000, "episodes": 30},
+                "ladder_eval": {
+                    "depth": args.ladder_eval_depth,
+                    "rounds": args.ladder_eval_rounds,
+                    "frequency": args.ladder_eval_freq,
+                },
+            },
         )
 
         # Record parent lineage in W&B so the artifact graph mirrors `parent_model`.

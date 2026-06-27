@@ -83,6 +83,8 @@ pub struct TaskResult {
     pub tt_cutoffs: u64,
     pub elapsed_seconds: f64,
     pub entries: Vec<BookEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<String>,
 }
 
 fn main() {
@@ -425,6 +427,7 @@ fn run_worker(
         tt_cutoffs: cutoffs,
         elapsed_seconds: elapsed.as_secs_f64(),
         entries: final_entries,
+        provenance: Some("rust".to_string()),
     };
 
     let filename = format!("task_{}.json", task_idx);
@@ -713,12 +716,19 @@ fn run_status(bucket: &str, total_tasks: usize) {
         .status();
 
     let entries = std::fs::read_dir(local_cache).unwrap();
-    let mut total_nodes = 0u64;
-    let mut total_probes = 0u64;
-    let mut total_hits = 0u64;
-    let mut total_cutoffs = 0u64;
-    let mut total_elapsed = 0.0f64;
     let mut parsed_count = 0;
+
+    #[derive(Default)]
+    struct ProvStats {
+        count: usize,
+        total_nodes: u64,
+        total_probes: u64,
+        total_hits: u64,
+        total_cutoffs: u64,
+        total_elapsed: f64,
+    }
+
+    let mut stats_map: HashMap<String, ProvStats> = HashMap::new();
 
     for entry in entries {
         let entry = entry.unwrap();
@@ -730,29 +740,38 @@ fn run_status(bucket: &str, total_tasks: usize) {
 
         if let Ok(data) = std::fs::read_to_string(&path) {
             if let Ok(res) = serde_json::from_str::<TaskResult>(&data) {
-                total_nodes += res.nodes;
-                total_probes += res.tt_probes;
-                total_hits += res.tt_hits;
-                total_cutoffs += res.tt_cutoffs;
-                total_elapsed += res.elapsed_seconds;
+                let p = res.provenance.clone().unwrap_or_else(|| "go".to_string());
+                let entry = stats_map.entry(p).or_default();
+                entry.count += 1;
+                entry.total_nodes += res.nodes;
+                entry.total_probes += res.tt_probes;
+                entry.total_hits += res.tt_hits;
+                entry.total_cutoffs += res.tt_cutoffs;
+                entry.total_elapsed += res.elapsed_seconds;
                 parsed_count += 1;
             }
         }
     }
 
     if parsed_count > 0 {
-        let avg_elapsed = total_elapsed / (parsed_count as f64);
-        println!("Total Nodes Searched: {}", total_nodes);
-        println!("Aggregated TT Probes: {}", total_probes);
-        if total_probes > 0 {
-            println!("Aggregated TT Hit Rate: {:.1}% (Hits: {})", (total_hits as f64 * 100.0) / (total_probes as f64), total_hits);
-            println!("Aggregated TT Cutoff Rate: {:.1}% (Cutoffs: {})", (total_cutoffs as f64 * 100.0) / (total_probes as f64), total_cutoffs);
+        let mut total_elapsed = 0.0;
+        for (p, s) in stats_map {
+            let avg_elapsed = s.total_elapsed / (s.count as f64);
+            total_elapsed += s.total_elapsed;
+            println!("\n--- Provenance: {} ---", p.to_uppercase());
+            println!("  Tasks Completed: {}", s.count);
+            println!("  Total Nodes Searched: {}", s.total_nodes);
+            if s.total_probes > 0 {
+                println!("  Aggregated TT Hit Rate: {:.1}% (Hits: {})", (s.total_hits as f64 * 100.0) / (s.total_probes as f64), s.total_hits);
+                println!("  Aggregated TT Cutoff Rate: {:.1}% (Cutoffs: {})", (s.total_cutoffs as f64 * 100.0) / (s.total_probes as f64), s.total_cutoffs);
+            }
+            let avg_dur = std::time::Duration::from_secs_f64(avg_elapsed);
+            println!("  Average Task Duration: {:?}", avg_dur);
         }
-        let avg_dur = std::time::Duration::from_secs_f64(avg_elapsed);
-        println!("Average Task Duration: {:?}", avg_dur);
         if completed_count < total_tasks {
-            let remaining_sec = (total_tasks - completed_count) as f64 * avg_elapsed;
-            println!("Estimated Single-Thread Core-Hours Remaining: {:.1} hours", remaining_sec / 3600.0);
+            let overall_avg_elapsed = total_elapsed / (parsed_count as f64);
+            let remaining_sec = (total_tasks - completed_count) as f64 * overall_avg_elapsed;
+            println!("\nEstimated Single-Thread Core-Hours Remaining: {:.1} hours", remaining_sec / 3600.0);
         }
     }
 }
