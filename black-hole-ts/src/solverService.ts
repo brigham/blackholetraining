@@ -159,7 +159,7 @@ function cellsOf(board: Board): number[] {
 }
 
 /** Send one request to the board's worker and await its result. */
-async function request(board: Board, type: "solve" | "book" | "evaluate", limits?: SolverLimits): Promise<ResultMessage> {
+async function request(board: Board, type: "solve" | "book" | "evaluate" | "bookEvaluate", limits?: SolverLimits): Promise<ResultMessage> {
     const handle = getHandle(board.rows);
     await handle.ready;
     const cells = cellsOf(board);
@@ -227,6 +227,30 @@ export async function getSolverMoveScores(
 ): Promise<{ row: number; col: number; score: number }[]> {
     const result = await request(board, "evaluate");
     return (result.moves ?? []).map(({ move, score }) => {
+        const [row, col] = rowColFromIndex(move);
+        return { row, col, score };
+    });
+}
+
+/**
+ * Evaluates every legal move using only the opening book — no live solving.
+ * Each book entry stores the perfect-play score of every legal move at that
+ * position, so this is a single book lookup of the current position (vs. a full
+ * solve per move for the live evaluator). It lets the hint overlay turn on as
+ * early as the book reaches, rather than only near the endgame.
+ *
+ * Returns one entry per legal move (P1-positive scores), or null on a book miss
+ * (position outside the book's ply range / uncovered) so the caller can fall
+ * back to the live evaluator.
+ */
+export async function getBookMoveScores(
+    board: Board,
+): Promise<{ row: number; col: number; score: number }[] | null> {
+    const result = await request(board, "bookEvaluate");
+    if (!result.fromBook || !result.moves) {
+        return null;
+    }
+    return result.moves.map(({ move, score }) => {
         const [row, col] = rowColFromIndex(move);
         return { row, col, score };
     });

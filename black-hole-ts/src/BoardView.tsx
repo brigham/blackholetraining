@@ -7,10 +7,11 @@ interface BoardViewProps {
     board: Board;
     onCellClick: (row: number, col: number) => void;
     hints?: Map<string, Hint>;
+    showHintValues?: boolean;
     canPlay?: boolean;
 }
 
-const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, canPlay = true }) => {
+const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, showHintValues = false, canPlay = true }) => {
     let blackHoleRow = -1;
     let blackHoleCol = -1;
     const suckedInCells = new Set<string>();
@@ -64,7 +65,16 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, canPla
                 onClick={() => onCellClick(row, col)}
             >
                 {hint
-                    ? <span className={`hint hint-${hint.toLowerCase()}`}>{hint}</span>
+                    ? (
+                        <span className={`hint hint-${hint.result.toLowerCase()}`}>
+                            <span className="hint-result">{hint.result}</span>
+                            {showHintValues && hint.result !== "D" && (
+                                <span className="hint-value">
+                                    {hint.value > 0 ? `+${hint.value}` : hint.value}
+                                </span>
+                            )}
+                        </span>
+                    )
                     : displayValue}
             </div>
         );

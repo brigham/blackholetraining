@@ -12,10 +12,12 @@ interface BlackHoleGameProps {
     /** The human's player number (1 or 2), or undefined when both sides are human. */
     humanPlayer?: 1 | 2;
     hints?: Map<string, Hint>;
+    /** Show the perfect-play margin beneath each W/L hint. */
+    showHintValues?: boolean;
     canPlay?: boolean;
 }
 
-const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNames, showUndoButton, humanPlayer, hints, canPlay = true}) => {
+const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNames, showUndoButton, humanPlayer, hints, showHintValues, canPlay = true}) => {
     const getPlayer1Name = () => `${playerNames[0]} (Red)`;
     const getPlayer2Name = () => `${playerNames[1]} (Blue)`;
 
@@ -109,7 +111,7 @@ const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNam
             </div>
             {showUndoButton &&
                 <><button onClick={handleUndo} disabled={!canPlay || board.filled === 0}>Undo</button></>}
-            <BoardView board={board} onCellClick={handleCellClick} hints={hints} canPlay={canPlay}/>
+            <BoardView board={board} onCellClick={handleCellClick} hints={hints} showHintValues={showHintValues} canPlay={canPlay}/>
         </>
     );
 };

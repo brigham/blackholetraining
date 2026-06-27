@@ -9,6 +9,7 @@
 type SolveResult = { move: number; score?: number; error?: string; fromBook?: boolean; limitAborted?: boolean; earlyCutoff?: boolean };
 type MoveScore = { move: number; score: number };
 type EvaluateResult = { moves?: MoveScore[]; error?: string };
+type BookEvaluateResult = { moves?: MoveScore[]; fromBook?: boolean; error?: string };
 type BookHashResult = { hash?: string; error?: string };
 type LoadBookResult = { ok?: boolean; error?: string };
 type BookShard = { path: string; entries: number; bytes: number };
@@ -23,11 +24,13 @@ interface InitMessage { type: "init"; baseUrl: string; rows: number }
 interface SolveMessage { type: "solve"; id: number; cells: number[]; limits?: { winSeconds?: number; drawSeconds?: number; limitSeconds?: number } }
 interface BookMessage { type: "book"; id: number; cells: number[] }
 interface EvaluateMessage { type: "evaluate"; id: number; cells: number[] }
-type InMessage = InitMessage | SolveMessage | BookMessage | EvaluateMessage;
+interface BookEvaluateMessage { type: "bookEvaluate"; id: number; cells: number[] }
+type InMessage = InitMessage | SolveMessage | BookMessage | EvaluateMessage | BookEvaluateMessage;
 
 // The Go runtime registers these on the global scope once main() starts.
 declare const blackHoleSolve: (cells: number[], limits?: { winSeconds?: number; drawSeconds?: number; limitSeconds?: number }) => SolveResult;
 declare const blackHoleBookMove: (cells: number[]) => SolveResult;
+declare const blackHoleBookEvaluate: (cells: number[]) => BookEvaluateResult;
 declare const blackHoleEvaluateMoves: (cells: number[]) => EvaluateResult;
 declare const blackHoleLoadBook: (jsonl: string) => LoadBookResult;
 declare const blackHoleBookHash: (cells: number[]) => BookHashResult;
@@ -234,6 +237,19 @@ self.onmessage = (event: MessageEvent<InMessage>) => {
         const run = ready ?? Promise.reject(new Error("solver not initialized"));
         run.then(() => {
             const result = blackHoleEvaluateMoves(msg.cells);
+            self.postMessage({ type: "result", id: msg.id, move: -1, ...result });
+        }).catch((err: unknown) => {
+            self.postMessage({ type: "result", id: msg.id, move: -1, error: String(err) });
+        });
+        return;
+    }
+    if (msg.type === "bookEvaluate") {
+        const run = ready ?? Promise.reject(new Error("solver not initialized"));
+        run.then(async () => {
+            const loaded = await loadSolver6BookShard(msg.cells);
+            const result = loaded
+                ? blackHoleBookEvaluate(msg.cells)
+                : { moves: [], fromBook: false };
             self.postMessage({ type: "result", id: msg.id, move: -1, ...result });
         }).catch((err: unknown) => {
             self.postMessage({ type: "result", id: msg.id, move: -1, error: String(err) });

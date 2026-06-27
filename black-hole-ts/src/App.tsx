@@ -26,6 +26,7 @@ function App() {
     const [useBookOpponent, setUseBookOpponent] = useState(false);
     const [allowUndo, setAllowUndo] = useState(false);
     const [showHints, setShowHints] = useState(false);
+    const [showHintValues, setShowHintValues] = useState(false);
 
     const {
         needRefresh: [needRefresh],
@@ -111,6 +112,7 @@ function App() {
                                    showUndoButton={allowUndo && aiPlayers.length < 2}
                                    humanPlayer={aiPlayers.length === 1 ? (aiPlayers[0] === 1 ? 2 : 1) : undefined}
                                    hints={hints}
+                                   showHintValues={showHintValues}
                                    canPlay={canPlay}
                     />
                 </section>
@@ -217,10 +219,21 @@ function App() {
                                     onClick={() => setShowHints(false)}
                             >Hints Off</button>
                         </div>
+                        {showHints && (
+                            <div className="button-group">
+                                <button className={showHintValues ? "selected" : ""}
+                                        onClick={() => setShowHintValues(true)}
+                                >Margins On</button>
+                                <button className={!showHintValues ? "selected" : ""}
+                                        onClick={() => setShowHintValues(false)}
+                                >Margins Off</button>
+                            </div>
+                        )}
                         <p className="data-notice">
                             Hints mark each cell <strong>W</strong>/<strong>D</strong>/<strong>L</strong> for
                             win/draw/loss under perfect play. They appear in the late game (the endgame on the
-                            standard board), where the solver is fast enough.
+                            standard board), where the solver is fast enough. Turn on margins to also show the
+                            winning/losing point spread under each <strong>W</strong>/<strong>L</strong>.
                         </p>
                     </div>
                 </section>

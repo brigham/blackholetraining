@@ -33,6 +33,7 @@ func main() {
 	js.Global().Set("blackHoleLoadBook", js.FuncOf(loadBook))
 	js.Global().Set("blackHoleBookHash", js.FuncOf(bookHash))
 	js.Global().Set("blackHoleBookMove", js.FuncOf(bookMove))
+	js.Global().Set("blackHoleBookEvaluate", js.FuncOf(bookEvaluate))
 	js.Global().Set("blackHoleSolve", js.FuncOf(solve))
 	js.Global().Set("blackHoleEvaluateMoves", js.FuncOf(evaluateMoves))
 	// Keep the Go runtime alive so the exported functions stay callable.
@@ -92,6 +93,44 @@ func bookMove(_ js.Value, args []js.Value) any {
 		return map[string]any{"move": int(entry.BestMove), "score": entry.Score, "fromBook": true}
 	}
 	return map[string]any{"move": -1, "fromBook": false}
+}
+
+// bookEvaluate returns the per-move perfect-play scores stored in the opening
+// book for the given position, for the W/D/L hint overlay. Unlike
+// evaluateMoves it never solves live: it answers only from the book, so it is
+// instant but applies only to positions the book covers (within its ply range).
+//
+//	blackHoleBookEvaluate(cells number[]) -> {moves: [{move, score}], fromBook}
+//
+// Move indices in the result are oriented to the given board (Lookup undoes the
+// canonical-hash symmetry); scores are P1-positive. On a book miss it returns
+// {moves: [], fromBook: false}.
+func bookEvaluate(_ js.Value, args []js.Value) any {
+	if len(args) < 1 {
+		return map[string]any{"moves": []any{}, "fromBook": false, "error": "blackHoleBookEvaluate requires a cells array"}
+	}
+	cells := args[0]
+	n := cells.Length()
+	if n != blackhole.CellCount {
+		return map[string]any{"moves": []any{}, "fromBook": false, "error": "expected " + itoa(blackhole.CellCount) + " cells, got " + itoa(n)}
+	}
+
+	board, err := boardFromCells(cells)
+	if err != nil {
+		return map[string]any{"moves": []any{}, "fromBook": false, "error": err.Error()}
+	}
+	if book == nil || board.IsGameOver() {
+		return map[string]any{"moves": []any{}, "fromBook": false}
+	}
+	entry, ok := book.Lookup(board)
+	if !ok {
+		return map[string]any{"moves": []any{}, "fromBook": false}
+	}
+	moves := make([]any, len(entry.Moves))
+	for i, ms := range entry.Moves {
+		moves[i] = map[string]any{"move": int(ms.Move), "score": ms.Score}
+	}
+	return map[string]any{"moves": moves, "fromBook": true}
 }
 
 func solve(_ js.Value, args []js.Value) any {
