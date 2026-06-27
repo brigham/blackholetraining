@@ -31,14 +31,22 @@ type TaskResult struct {
 }
 
 func main() {
-	mode := flag.String("mode", "count", "execution mode: count, worker, compile, status")
+	mode := flag.String("mode", "count", "execution mode: count, worker, compile, status, deploy")
 	taskIndexFlag := flag.Int("task-index", -1, "task index (default reads BATCH_TASK_INDEX env var)")
-	totalTasks := flag.Int("total-tasks", 2000, "total number of partition tasks")
+	totalTasks := flag.Int("total-tasks", 10173, "total number of partition tasks")
 	bucket := flag.String("bucket", "", "GCS bucket name for syncs")
 	localOutput := flag.String("local-output", "", "directory for local outputs (instead of GCS)")
 	outputFile := flag.String("output", "book_v4.jsonl", "output file name for compile mode")
 	workers := flag.Int("workers", 0, "number of worker threads; 0 defaults to CPU count")
 	winLoss := flag.Bool("win-loss", false, "solve for Win/Loss/Draw instead of exact score margin")
+
+	// Deploy-specific flags
+	project := flag.String("project", "your-gcp-project", "GCP project ID")
+	region := flag.String("region", "us-central1", "GCP region")
+	parallelism := flag.Int("parallelism", 10, "max VM instance parallelism limit")
+	runTasks := flag.Int("run-tasks", -1, "number of tasks to run (defaults to total-tasks)")
+	machineType := flag.String("machine-type", "e2-standard-8", "GCE machine type for workers")
+
 	flag.Parse()
 
 	// Default to reading from GCB environment variable if flag is unset
@@ -60,6 +68,8 @@ func main() {
 		runCompile(*bucket, *outputFile, *winLoss)
 	case "status":
 		runStatus(*bucket, *totalTasks)
+	case "deploy":
+		runDeploy(*project, *region, *bucket, *machineType, *totalTasks, *runTasks, *parallelism, *winLoss)
 	default:
 		fmt.Printf("Unknown mode: %s\n", *mode)
 		os.Exit(1)
@@ -760,4 +770,124 @@ func gcsFileExistsFallback(bucket, path string) bool {
 	}
 	fallbackCmd := exec.Command("gsutil", "ls", dest)
 	return fallbackCmd.Run() == nil
+}
+
+func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks, parallelism int, winLoss bool) {
+	if bucket == "" {
+		fmt.Println("Error: --bucket is required for deployment")
+		os.Exit(1)
+	}
+	if runTasks == -1 {
+		runTasks = totalTasks
+	}
+
+	fmt.Println("=== 1. Building solve_v4 for Linux (amd64) ===")
+	buildCmd := exec.Command("go", "build", "-o", "bin/solve_v4_linux", "./cmd/solve_v4")
+	buildCmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64")
+	if output, err := buildCmd.CombinedOutput(); err != nil {
+		fmt.Printf("Build failed: %v\nOutput:\n%s\n", err, string(output))
+		os.Exit(1)
+	}
+	fmt.Println("Build successful: bin/solve_v4_linux")
+
+	fmt.Printf("=== 2. Uploading binary to GCS gs://%s/bin/solve_v4_linux ===\n", bucket)
+	if err := uploadToGCSFallback(bucket, "bin/solve_v4_linux", "bin/solve_v4_linux"); err != nil {
+		fmt.Printf("Failed to upload binary: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("Upload successful.")
+
+	fmt.Println("=== 3. Generating GCP Batch Job Config ===")
+	memoryMib := 32768
+	ttBits := 30
+
+	if strings.Contains(machineType, "highcpu-8") {
+		if strings.Contains(machineType, "c3-highcpu-8") {
+			memoryMib = 16384
+			ttBits = 29
+		} else {
+			memoryMib = 8192
+			ttBits = 28
+		}
+	}
+
+	scriptText := fmt.Sprintf(
+		"export TT_BITS=%d && TOKEN=$(curl -s -H \"Metadata-Flavor: Google\" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | python3 -c \"import sys, json; print(json.load(sys.stdin)['access_token'])\") && curl -s -H \"Authorization: Bearer $TOKEN\" -o /tmp/solve_v4 https://storage.googleapis.com/%s/bin/solve_v4_linux && chmod +x /tmp/solve_v4 && /tmp/solve_v4 --mode=worker --total-tasks=%d --bucket=%s --win-loss=%t",
+		ttBits, bucket, totalTasks, bucket, winLoss,
+	)
+
+	jobConfig := map[string]interface{}{
+		"taskGroups": []interface{}{
+			map[string]interface{}{
+				"taskCount":        strconv.Itoa(runTasks),
+				"parallelism":      strconv.Itoa(parallelism),
+				"taskCountPerNode": 1,
+				"taskSpec": map[string]interface{}{
+					"runnables": []interface{}{
+						map[string]interface{}{
+							"script": map[string]interface{}{
+								"text": scriptText,
+							},
+						},
+					},
+					"computeResource": map[string]interface{}{
+						"cpuMilli":  "8000",
+						"memoryMib": strconv.Itoa(memoryMib),
+					},
+					"maxRunDuration": "3600s",
+					"maxRetryCount":  3,
+				},
+			},
+		},
+		"allocationPolicy": map[string]interface{}{
+			"network": map[string]interface{}{
+				"networkInterfaces": []interface{}{
+					map[string]interface{}{
+						"network":             fmt.Sprintf("projects/%s/global/networks/default", project),
+						"subnetwork":          fmt.Sprintf("projects/%s/regions/%s/subnetworks/default", project, region),
+						"noExternalIpAddress": true,
+					},
+				},
+			},
+			"instances": []interface{}{
+				map[string]interface{}{
+					"policy": map[string]interface{}{
+						"machineType":       machineType,
+						"provisioningModel": "SPOT",
+					},
+				},
+			},
+		},
+		"logsPolicy": map[string]interface{}{
+			"destination": "CLOUD_LOGGING",
+		},
+	}
+
+	configBytes, err := json.MarshalIndent(jobConfig, "", "  ")
+	if err != nil {
+		fmt.Printf("Failed to marshal config: %v\n", err)
+		os.Exit(1)
+	}
+
+	jobName := fmt.Sprintf("black-hole-solve-v4-%s", time.Now().Format("20060102-150405"))
+	tmpFile := filepath.Join(os.TempDir(), fmt.Sprintf("%s.json", jobName))
+	if err := os.WriteFile(tmpFile, configBytes, 0644); err != nil {
+		fmt.Printf("Failed to write config file: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Config file generated at: %s\n", tmpFile)
+
+	fmt.Printf("=== 4. Submitting GCP Batch Job: %s ===\n", jobName)
+	submitCmd := exec.Command("gcloud", "batch", "jobs", "submit", jobName,
+		"--config="+tmpFile,
+		"--location="+region,
+		"--project="+project,
+	)
+	submitCmd.Stdout = os.Stdout
+	submitCmd.Stderr = os.Stderr
+	if err := submitCmd.Run(); err != nil {
+		fmt.Printf("Job submission failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("Job submitted successfully!")
 }

@@ -54,29 +54,34 @@ Rsyncs all chunk files from GCS, solves plies 0 to 4 bottom-up, validates that a
 ./bin/solve_v4 --mode=compile --bucket=my-bucket --output=book_v4.jsonl
 ```
 
+### 5. Deploy Mode (`--mode=deploy`)
+Natively compiles the solver for Linux (amd64), uploads it to your GCS bucket, generates a dynamically sized Batch configuration JSON, and submits the job to Google Cloud Batch.
+```bash
+# Submit a full job using C3 Spot instances and a 10-VM concurrency cap
+./bin/solve_v4 --mode=deploy --bucket=my-bucket --machine-type=c3-highcpu-8 --parallelism=10
+```
+
 ---
 
 ## Deployment & Runbook (GCP)
 
-We provide a deployment script at `scripts/deploy_v4_batch.sh` to automate the GCP Batch setup:
-
 ### Step 1: Submit the Job
-Run the deployment script from the repository root:
+Submit the job to GCP using the unified Go binary:
 ```bash
-./scripts/deploy_v4_batch.sh
+# Default run (10,173 tasks on e2-standard-8 Spot VMs with 10-VM concurrency)
+./bin/solve_v4 --mode=deploy --bucket=YOUR_BUCKET
+
+# Test run (run only first 100 tasks on c3-highcpu-8 Spot VMs)
+./bin/solve_v4 --mode=deploy --bucket=YOUR_BUCKET --run-tasks=100 --machine-type=c3-highcpu-8
 ```
-*Overrides can be passed directly as env vars:*
-```bash
-GCS_BUCKET=my-custom-bucket TOTAL_TASKS=5000 MACHINE_TYPE=c3-highcpu-8 ./scripts/deploy_v4_batch.sh
-```
-This script will build the Linux binary, upload it to your GCS bucket, and submit a Google Cloud Batch job. Batch will provision a dynamic fleet of Spot VMs, execute the tasks, and shut the VMs down automatically when done.
+This command builds the Linux binary, uploads it to GCS, and queues your job on Google Cloud Batch. Batch automatically provisions Spot VMs, processes your tasks, and shuts them down when done.
 
 ### Step 2: Monitor the Run
 - **GCP Console**: View task groups, running VMs, and task state in the Google Cloud Batch console.
 - **GCP Logging**: Search and filter live worker progress reports in the GCP Logs Explorer.
 - **Aggregator CLI**: Run the status command to see global progress:
   ```bash
-  ./bin/solve_v4 --mode=status --bucket=YOUR_BUCKET --total-tasks=2000
+  ./bin/solve_v4 --mode=status --bucket=YOUR_BUCKET --total-tasks=10173
   ```
 
 ### Step 3: Compile and Retrieve the Book
@@ -90,13 +95,16 @@ The compiled book will contain the complete solved game tree for plies 0 to 5.
 
 ## Configuration Variables & Flags
 
-| Flag / Env Var | Default | Description |
+| Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--mode` | `count` | Execution mode (`count`, `worker`, `compile`, `status`). |
+| `--mode` | `count` | Execution mode (`count`, `worker`, `compile`, `status`, `deploy`). |
 | `--task-index` | `-1` | Task ID to run. If `-1`, falls back to the `BATCH_TASK_INDEX` env var. |
-| `--total-tasks` | `10000` | The total number of partition tasks in the array job. Determines slice size. |
-| `RUN_TASKS` | `TOTAL_TASKS` | Environment variable to run only a subset of tasks (e.g., first 100) for testing. |
-| `PARALLELISM` | `10` | The maximum number of concurrent VM instances Batch is allowed to allocate. Caps quota usage. |
+| `--total-tasks` | `10173` | The total number of partition tasks in the array job. Determines slice size. |
+| `--run-tasks` | `-1` | Number of tasks to run (useful to set `100` for testing). Defaults to `--total-tasks`. |
+| `--parallelism` | `10` | The maximum number of concurrent VM instances Batch is allowed to allocate. |
+| `--machine-type` | `e2-standard-8` | GCE machine type to allocate (`e2-standard-8`, `c3-highcpu-8`, `n2d-highcpu-8`). |
+| `--project` | `your-gcp-project` | Google Cloud project ID for job submission. |
+| `--region` | `us-central1` | Google Cloud region for VM allocation. |
 | `--bucket` | `""` | The GCS bucket name to upload results to or download results from. |
 | `--local-output` | `""` | Directory to save task output JSON locally (disables GCS uploads). |
 | `--output` | `book_v4.jsonl` | Output file path for compile mode. |
