@@ -37,7 +37,7 @@ cat <<EOF > "${BATCH_CONFIG_FILE}"
         "runnables": [
           {
             "script": {
-              "text": "export TT_BITS=30 && gcloud storage cp gs://${BUCKET_NAME}/bin/solve_v4_linux /tmp/solve_v4 && chmod +x /tmp/solve_v4 && /tmp/solve_v4 --mode=worker --total-tasks=${TOTAL_TASKS} --bucket=${BUCKET_NAME} --win-loss=${WIN_LOSS}"
+              "text": "export TT_BITS=30 && TOKEN=\\$(curl -s -H \\\"Metadata-Flavor: Google\\\" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | grep -o '\\\"access_token\\\":\\\"[^\\\"]*' | cut -d'\\\"' -f4) && curl -s -H \\\"Authorization: Bearer \\\$TOKEN\\\" -o /tmp/solve_v4 https://storage.googleapis.com/${BUCKET_NAME}/bin/solve_v4_linux && chmod +x /tmp/solve_v4 && /tmp/solve_v4 --mode=worker --total-tasks=${TOTAL_TASKS} --bucket=${BUCKET_NAME} --win-loss=${WIN_LOSS}"
             }
           }
         ],

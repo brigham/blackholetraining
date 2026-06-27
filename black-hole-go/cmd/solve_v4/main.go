@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -632,10 +634,67 @@ func orderedMoves(b *blackhole.MutableBoard) []int8 {
 }
 
 func uploadToGCS(bucket, localFile, remotePath string) error {
+	client := &http.Client{Timeout: 10 * time.Second}
+	req, err := http.NewRequest("GET", "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token", nil)
+	if err != nil {
+		return uploadToGCSFallback(bucket, localFile, remotePath)
+	}
+	req.Header.Set("Metadata-Flavor", "Google")
+	resp, err := client.Do(req)
+	if err != nil {
+		return uploadToGCSFallback(bucket, localFile, remotePath)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return uploadToGCSFallback(bucket, localFile, remotePath)
+	}
+
+	var tokenResp struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err != nil {
+		return err
+	}
+
+	file, err := os.Open(localFile)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	fileInfo, err := file.Stat()
+	if err != nil {
+		return err
+	}
+
+	url := fmt.Sprintf("https://storage.googleapis.com/%s/%s", bucket, remotePath)
+	putReq, err := http.NewRequest("PUT", url, file)
+	if err != nil {
+		return err
+	}
+	putReq.Header.Set("Authorization", "Bearer "+tokenResp.AccessToken)
+	putReq.Header.Set("Content-Type", "application/json")
+	putReq.Header.Set("Content-Length", strconv.FormatInt(fileInfo.Size(), 10))
+
+	putResp, err := client.Do(putReq)
+	if err != nil {
+		return err
+	}
+	defer putResp.Body.Close()
+
+	if putResp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(putResp.Body)
+		return fmt.Errorf("GCS PUT upload returned status %d: %s", putResp.StatusCode, string(body))
+	}
+
+	return nil
+}
+
+func uploadToGCSFallback(bucket, localFile, remotePath string) error {
 	dest := fmt.Sprintf("gs://%s/%s", bucket, remotePath)
 	cmd := exec.Command("gcloud", "storage", "cp", localFile, dest)
 	if output, err := cmd.CombinedOutput(); err != nil {
-		// Fallback to gsutil
 		fallbackCmd := exec.Command("gsutil", "cp", localFile, dest)
 		if fbOutput, fbErr := fallbackCmd.CombinedOutput(); fbErr != nil {
 			return fmt.Errorf("upload failed: %v. Output: %s", fbErr, string(fbOutput))
@@ -654,12 +713,51 @@ func logJSON(data map[string]interface{}) {
 }
 
 func gcsFileExists(bucket, path string) bool {
+	client := &http.Client{Timeout: 5 * time.Second}
+	req, err := http.NewRequest("GET", "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token", nil)
+	if err != nil {
+		return gcsFileExistsFallback(bucket, path)
+	}
+	req.Header.Set("Metadata-Flavor", "Google")
+	resp, err := client.Do(req)
+	if err != nil {
+		return gcsFileExistsFallback(bucket, path)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return gcsFileExistsFallback(bucket, path)
+	}
+
+	var tokenResp struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err != nil {
+		return gcsFileExistsFallback(bucket, path)
+	}
+
+	url := fmt.Sprintf("https://storage.googleapis.com/%s/%s", bucket, path)
+	headReq, err := http.NewRequest("HEAD", url, nil)
+	if err != nil {
+		return false
+	}
+	headReq.Header.Set("Authorization", "Bearer "+tokenResp.AccessToken)
+
+	headResp, err := client.Do(headReq)
+	if err != nil {
+		return false
+	}
+	defer headResp.Body.Close()
+
+	return headResp.StatusCode == http.StatusOK
+}
+
+func gcsFileExistsFallback(bucket, path string) bool {
 	dest := fmt.Sprintf("gs://%s/%s", bucket, path)
 	cmd := exec.Command("gcloud", "storage", "ls", dest)
 	if err := cmd.Run(); err == nil {
 		return true
 	}
-	// Fallback to gsutil
 	fallbackCmd := exec.Command("gsutil", "ls", dest)
 	return fallbackCmd.Run() == nil
 }
