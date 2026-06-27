@@ -74,7 +74,8 @@ impl Board {
 
         // 2. Update neighbors and their safety
         let count = NEIGHBOR_COUNTS[u_idx] as usize;
-        let mut safe_neighbors = [0usize; 6];
+        let mut safe_neighbors_n_idx = [0usize; 6];
+        let mut safe_neighbors_val_idx = [0usize; 6];
         let mut safe_neighbors_count = 0;
 
         for i in 0..count {
@@ -85,7 +86,8 @@ impl Board {
                 let n_val = self.cells[n_idx];
                 if n_val != 0 {
                     self.score += n_val as i16;
-                    safe_neighbors[safe_neighbors_count] = n_idx;
+                    safe_neighbors_n_idx[safe_neighbors_count] = n_idx;
+                    safe_neighbors_val_idx[safe_neighbors_count] = val_to_zobrist_idx(n_val);
                     safe_neighbors_count += 1;
                 }
             }
@@ -116,9 +118,8 @@ impl Board {
 
             // Step 2 XOR (neighbors that became safe)
             for i in 0..safe_neighbors_count {
-                let n_idx = safe_neighbors[i];
-                let n_val = self.cells[n_idx];
-                let n_val_idx = val_to_zobrist_idx(n_val);
+                let n_idx = safe_neighbors_n_idx[i];
+                let n_val_idx = safe_neighbors_val_idx[i];
                 let mapped_n = SYM_MAPS[s][n_idx] as usize;
                 xor_val ^= SAFE_SWAP_TABLE[mapped_n][n_val_idx];
             }
@@ -145,7 +146,8 @@ impl Board {
 
         // 2. Revert neighbor safety
         let count = NEIGHBOR_COUNTS[u_idx] as usize;
-        let mut unsafe_neighbors = [0usize; 6];
+        let mut unsafe_neighbors_n_idx = [0usize; 6];
+        let mut unsafe_neighbors_val_idx = [0usize; 6];
         let mut unsafe_neighbors_count = 0;
 
         for i in 0..count {
@@ -154,7 +156,8 @@ impl Board {
                 let n_val = self.cells[n_idx];
                 if n_val != 0 {
                     self.score -= n_val as i16;
-                    unsafe_neighbors[unsafe_neighbors_count] = n_idx;
+                    unsafe_neighbors_n_idx[unsafe_neighbors_count] = n_idx;
+                    unsafe_neighbors_val_idx[unsafe_neighbors_count] = val_to_zobrist_idx(n_val);
                     unsafe_neighbors_count += 1;
                 }
             }
@@ -179,9 +182,8 @@ impl Board {
 
             // Revert neighbor safety (step 2)
             for i in 0..unsafe_neighbors_count {
-                let n_idx = unsafe_neighbors[i];
-                let n_val = self.cells[n_idx];
-                let n_val_idx = val_to_zobrist_idx(n_val);
+                let n_idx = unsafe_neighbors_n_idx[i];
+                let n_val_idx = unsafe_neighbors_val_idx[i];
                 let mapped_n = SYM_MAPS[s][n_idx] as usize;
                 xor_val ^= SAFE_SWAP_TABLE[mapped_n][n_val_idx];
             }

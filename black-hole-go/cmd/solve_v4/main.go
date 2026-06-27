@@ -924,10 +924,16 @@ func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks
 			},
 			"instances": []interface{}{
 				map[string]interface{}{
-					"policy": map[string]interface{}{
-						"machineType":       machineType,
-						"provisioningModel": "SPOT",
-					},
+					"policy": func() map[string]interface{} {
+						policy := map[string]interface{}{
+							"machineType":       machineType,
+							"provisioningModel": "SPOT",
+						}
+						if strings.Contains(machineType, "n2d-") {
+							policy["minCpuPlatform"] = "AMD Milan"
+						}
+						return policy
+					}(),
 				},
 			},
 		},
