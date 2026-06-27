@@ -12,6 +12,20 @@ PARALLELISM="${PARALLELISM:-10}"
 MACHINE_TYPE="${MACHINE_TYPE:-e2-standard-8}" # 8 vCPUs, 32 GB RAM
 WIN_LOSS="${WIN_LOSS:-false}"
 
+# Determine default memory and TT_BITS based on machine type
+if [[ "${MACHINE_TYPE}" == *"highcpu-8"* ]]; then
+	if [[ "${MACHINE_TYPE}" == "e2-highcpu-8" ]]; then
+		MEMORY_MIB="${MEMORY_MIB:-8192}"
+		TT_BITS="${TT_BITS:-28}"
+	else
+		MEMORY_MIB="${MEMORY_MIB:-16384}"
+		TT_BITS="${TT_BITS:-29}"
+	fi
+else
+	MEMORY_MIB="${MEMORY_MIB:-32768}"
+	TT_BITS="${TT_BITS:-30}"
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_DIR"
@@ -37,13 +51,13 @@ cat <<EOF > "${BATCH_CONFIG_FILE}"
         "runnables": [
           {
             "script": {
-              "text": "export TT_BITS=30 && TOKEN=\$(curl -s -H \\\"Metadata-Flavor: Google\\\" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | python3 -c \\\"import sys, json; print(json.load(sys.stdin)['access_token'])\\\") && curl -s -H \\\"Authorization: Bearer \$TOKEN\\\" -o /tmp/solve_v4 https://storage.googleapis.com/${BUCKET_NAME}/bin/solve_v4_linux && chmod +x /tmp/solve_v4 && /tmp/solve_v4 --mode=worker --total-tasks=${TOTAL_TASKS} --bucket=${BUCKET_NAME} --win-loss=${WIN_LOSS}"
+              "text": "export TT_BITS=${TT_BITS} && TOKEN=\$(curl -s -H \\"Metadata-Flavor: Google\\" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | python3 -c \\"import sys, json; print(json.load(sys.stdin)['access_token'])\\") && curl -s -H \\"Authorization: Bearer \$TOKEN\\" -o /tmp/solve_v4 https://storage.googleapis.com/${BUCKET_NAME}/bin/solve_v4_linux && chmod +x /tmp/solve_v4 && /tmp/solve_v4 --mode=worker --total-tasks=${TOTAL_TASKS} --bucket=${BUCKET_NAME} --win-loss=${WIN_LOSS}"
             }
           }
         ],
         "computeResource": {
           "cpuMilli": "8000",
-          "memoryMib": "32768"
+          "memoryMib": "${MEMORY_MIB}"
         },
         "maxRunDuration": "3600s",
         "maxRetryCount": 3
