@@ -27,12 +27,26 @@ from black_hole.training import (
 N_ENVS = 8
 
 
+def maybe_regret_shaping(env, args):
+    """Wrap the base env in regret shaping when --regret-shaping is set, else no-op.
+
+    Must be applied to the base single-move env before the opponent wrapper so
+    both players' moves are rescored. Imported lazily so the book/solver is only
+    touched when the flag is on.
+    """
+    if not getattr(args, "regret_shaping", False):
+        return env
+    from black_hole.regret_shaping import RegretShapingWrapper
+    return RegretShapingWrapper(env, max_solve_empties=args.regret_max_empties)
+
+
 def build_env_fn(all_opponents, args):
     """Return a factory that creates one fully-wrapped training env (for SubprocVecEnv)."""
     def env_fn():
         env = gym.make("black_hole_env/BlackHolePlaneEnv-v1",
                        jiggle_steps=args.jiggle_steps,
                        sparse_scoring=args.sparse_scoring)
+        env = maybe_regret_shaping(env, args)
         if all_opponents:
             env = OpponentPoolManager(env, all_opponents)
         env = PlaneOpponentWrapper(
@@ -113,6 +127,7 @@ def main():
         eval_env = gym.make("black_hole_env/BlackHolePlaneEnv-v1",
                             jiggle_steps=args.jiggle_steps,
                             sparse_scoring=args.sparse_scoring)
+        eval_env = maybe_regret_shaping(eval_env, args)
         if eval_opponents:
             eval_env = OpponentPoolManager(eval_env, eval_opponents)
         eval_env = PlaneOpponentWrapper(
@@ -186,6 +201,7 @@ def main():
                        render_mode="rgb_array",
                        jiggle_steps=args.jiggle_steps,
                        sparse_scoring=args.sparse_scoring)
+    inf_env = maybe_regret_shaping(inf_env, args)
     inf_env = RecordVideo(inf_env, video_path, episode_trigger=lambda x: True, fps=4)
     if all_opponents:
         inf_env = OpponentPoolManager(inf_env, all_opponents)

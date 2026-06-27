@@ -94,6 +94,14 @@ def add_common_train_args(parser) -> None:
                         help="Total environment steps to train for.")
     parser.add_argument("--random-opponent", action="store_true",
                         help="Use a pure random opponent instead of the default heuristic pool.")
+    parser.add_argument("--regret-shaping", action=BooleanOptionalAction, default=False,
+                        help="Replace the dense margin reward with regret shaping (reward = "
+                             "drop in exact minimax value vs perfect play) where the solver/book "
+                             "covers the position; falls back to dense margin elsewhere. Off by "
+                             "default: the per-step exact solve is expensive.")
+    parser.add_argument("--regret-max-empties", type=int, default=12,
+                        help="Max empty cells a position may have for on-the-fly exact solving "
+                             "during regret shaping. Lower = faster but less coverage.")
 
 
 def parse_model_name(name: str):

@@ -41,6 +41,8 @@ import json
 from pathlib import Path
 from typing import Optional
 
+import gymnasium
+
 from black_hole_env.envs.mutable_black_hole_game import Board
 from black_hole.minmax import maxmin, minmax
 
@@ -163,3 +165,43 @@ class RegretShaper:
         if regret is None:
             return None
         return -regret if regret else 0.0  # avoid -0.0 for an optimal move
+
+
+class RegretShapingWrapper(gymnasium.Wrapper):
+    """Replace the env's dense margin reward with potential-based regret shaping.
+
+    Wrap the *base* single-move env (inside any opponent wrapper) so every move --
+    agent's and opponent's -- is rescored. For a move s -> s' we emit the
+    P1-perspective potential difference
+
+        reward = V*(s') - V*(s)
+
+    in place of the banked-score delta. This is potential-based shaping: summed
+    over an episode it telescopes to (terminal margin - V*(root)), so the optimal
+    policy is unchanged, but every move now carries an optimality-aware signal.
+    Because it stays in P1 perspective, the downstream opponent wrapper's existing
+    sign-flip turns it into "-regret" for a P2 agent automatically.
+
+    When either endpoint is outside oracle coverage (the mid-opening band between
+    the book and the exact-solve budget), the move keeps the env's original dense
+    reward. Illegal-move sentinels (-100) are passed through untouched.
+    """
+
+    def __init__(self, env, shaper: Optional[RegretShaper] = None,
+                 max_solve_empties: int = DEFAULT_MAX_SOLVE_EMPTIES):
+        super().__init__(env)
+        self.shaper = shaper or RegretShaper(max_solve_empties=max_solve_empties)
+
+    def step(self, action):
+        # The board mutates in place, so capture V*(s) before stepping. (The
+        # solver restores the board, so this does not corrupt env state.)
+        board = self.env.unwrapped.board
+        v_before = self.shaper.optimal_value_p1(board)
+
+        obs, reward, terminated, truncated, info = self.env.step(action)
+
+        if reward != -100 and not truncated and v_before is not None:
+            v_after = self.shaper.optimal_value_p1(self.env.unwrapped.board)
+            if v_after is not None:
+                reward = float(v_after - v_before)
+        return obs, reward, terminated, truncated, info
