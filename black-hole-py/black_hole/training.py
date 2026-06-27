@@ -240,7 +240,12 @@ def resolve_model_name(args: Namespace, default_base_name: str) -> str:
 class LadderEvalCallback(BaseCallback):
     """Every `freq` steps, play `n_rounds` vs ParameterizableBot(depth=bot_depth) and log the
     result. When `best_model_save_path` is set, this callback owns best-model selection: it
-    saves `best_model.zip` whenever the ladder score (win + 0.5*draw rate) reaches a new high.
+    saves `best_model.zip` whenever the mean point margin reaches a new high.
+
+    Selection is on mean margin (signed point differential from the agent's perspective),
+    not win-rate. The agent plays P1/P2 50/50, and against a strong bot the P2 side is a
+    forced loss, so win-rate saturates and is blind to P2 quality. Mean margin keeps a
+    learnable signal on the losing side: "lose by 3 instead of 8" still moves the metric.
 
     Note: lower `bot_depth` = stronger opponent (minmax triggers when abs(next tile) >=
     bot_depth, and tiles only go to 10), so depth 6 solves from ~10 empty cells while depth 8
@@ -257,7 +262,7 @@ class LadderEvalCallback(BaseCallback):
         self.n_rounds = n_rounds
         self.freq = freq
         self.best_model_save_path = best_model_save_path
-        self.best_score = -float("inf")
+        self.best_margin = -float("inf")
         self._last_eval = 0
         if self.best_model_save_path is not None:
             os.makedirs(self.best_model_save_path, exist_ok=True)
@@ -280,14 +285,18 @@ class LadderEvalCallback(BaseCallback):
         env = PlaneOpponentWrapper(env, make_opponent_callback(opponents, get_plane_opponent_action))
 
         wins = draws = losses = 0
-        obs, _ = env.reset()
+        # episode_reward is the signed point margin from the agent's perspective (dense
+        # scoring), so collecting it per episode gives a per-player-slot margin breakdown.
+        margins = {1: [], 2: []}
+        obs, info = env.reset()
         episode_reward = 0.0
         while wins + draws + losses < self.n_rounds:
             action_masks = env.action_masks()
             action, _ = self.model.predict(obs, action_masks=action_masks, deterministic=True)
-            obs, reward, terminated, truncated, _ = env.step(action)
+            obs, reward, terminated, truncated, info = env.step(action)
             episode_reward += reward
             if terminated or truncated:
+                margins[info["agent_slot"]].append(episode_reward)
                 if episode_reward > 0:
                     wins += 1
                 elif episode_reward < 0:
@@ -295,22 +304,27 @@ class LadderEvalCallback(BaseCallback):
                 else:
                     draws += 1
                 episode_reward = 0.0
-                obs, _ = env.reset()
+                obs, info = env.reset()
         env.close()
 
         win_rate = wins / self.n_rounds
-        # Draws count as half so a drawing policy is preferred over a losing one.
-        score = (wins + 0.5 * draws) / self.n_rounds
+        all_margins = margins[1] + margins[2]
+        mean_margin = sum(all_margins) / len(all_margins)
+        p1_margin = sum(margins[1]) / len(margins[1]) if margins[1] else float("nan")
+        p2_margin = sum(margins[2]) / len(margins[2]) if margins[2] else float("nan")
         self.logger.record(f"eval/ladder_win_rate_depth{self.bot_depth}", win_rate)
-        self.logger.record(f"eval/ladder_score_depth{self.bot_depth}", score)
+        self.logger.record(f"eval/ladder_margin_depth{self.bot_depth}", mean_margin)
+        self.logger.record(f"eval/ladder_margin_p1_depth{self.bot_depth}", p1_margin)
+        self.logger.record(f"eval/ladder_margin_p2_depth{self.bot_depth}", p2_margin)
         print(f"Ladder eval (depth {self.bot_depth}, {self.n_rounds} rounds): "
-              f"{wins}W/{draws}D/{losses}L  win_rate={win_rate:.3f}  score={score:.3f}")
+              f"{wins}W/{draws}D/{losses}L  win_rate={win_rate:.3f}  "
+              f"margin={mean_margin:+.2f} (P1 {p1_margin:+.2f} / P2 {p2_margin:+.2f})")
 
-        if self.best_model_save_path is not None and score > self.best_score:
-            self.best_score = score
+        if self.best_model_save_path is not None and mean_margin > self.best_margin:
+            self.best_margin = mean_margin
             save_path = os.path.join(self.best_model_save_path, "best_model")
             self.model.save(save_path)
-            print(f"  New best ladder score {score:.3f} -> saved {save_path}.zip")
+            print(f"  New best ladder margin {mean_margin:+.2f} -> saved {save_path}.zip")
 
 
 class SelfPlaySnapshotCallback(BaseCallback):
