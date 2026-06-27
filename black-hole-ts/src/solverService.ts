@@ -233,6 +233,18 @@ export async function getSolverMoveScores(
 }
 
 /**
+ * Exact perfect-play value (P1-positive) of a single position — the child board
+ * reached after one move. Reads the book first, else solves live; returns the
+ * score for terminal positions too. Used to evaluate hint cells one at a time so
+ * the overlay can fill in incrementally instead of blocking on a single
+ * all-moves solve.
+ */
+export async function getPositionScore(board: Board): Promise<number | null> {
+    const result = await request(board, "solve");
+    return typeof result.score === "number" ? result.score : null;
+}
+
+/**
  * Evaluates every legal move using only the opening book — no live solving.
  * Each book entry stores the perfect-play score of every legal move at that
  * position, so this is a single book lookup of the current position (vs. a full

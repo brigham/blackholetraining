@@ -41,7 +41,7 @@ function App() {
     const sideToMove = board.nextMove() > 0 ? 1 : 2;
     const humanToMove = page === 'GAME' && !aiPlayers.includes(sideToMove);
     const canPlay = humanToMove && !board.isGameOver();
-    const hints = useSolverHints(board, showHints && humanToMove);
+    const {hints, pending: hintsPending} = useSolverHints(board, showHints && humanToMove);
 
     // On the small board the trained models don't apply; use the perfect solver.
     const opponent = useMemo<Opponent>(() => (
@@ -112,6 +112,7 @@ function App() {
                                    showUndoButton={allowUndo && aiPlayers.length < 2}
                                    humanPlayer={aiPlayers.length === 1 ? (aiPlayers[0] === 1 ? 2 : 1) : undefined}
                                    hints={hints}
+                                   hintsPending={hintsPending}
                                    showHintValues={showHintValues}
                                    canPlay={canPlay}
                     />

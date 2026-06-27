@@ -7,11 +7,12 @@ interface BoardViewProps {
     board: Board;
     onCellClick: (row: number, col: number) => void;
     hints?: Map<string, Hint>;
+    hintsPending?: boolean;
     showHintValues?: boolean;
     canPlay?: boolean;
 }
 
-const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, showHintValues = false, canPlay = true }) => {
+const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsPending = false, showHintValues = false, canPlay = true }) => {
     let blackHoleRow = -1;
     let blackHoleCol = -1;
     const suckedInCells = new Set<string>();
@@ -56,6 +57,9 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, showHi
         }
 
         const hint = !gameOver && value === 0 ? hints?.get(cellKey) : undefined;
+        // An empty cell still awaiting its score during a live search: show a
+        // placeholder so the user sees the overlay filling in cell by cell.
+        const hintPending = !gameOver && value === 0 && !hint && hintsPending;
 
         return (
             <div
@@ -75,7 +79,9 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, showHi
                             )}
                         </span>
                     )
-                    : displayValue}
+                    : hintPending
+                        ? <span className="hint hint-pending" aria-label="computing hint">·</span>
+                        : displayValue}
             </div>
         );
     };

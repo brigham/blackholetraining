@@ -101,6 +101,24 @@
 .hint-d { color: #b7950b; } /* amber: draw at best */
 .hint-l { color: #c0392b; } /* red: guaranteed loss */
 
+/* Placeholder shown on a cell whose hint is still being computed during a slow
+   live search; the overlay fills these in one by one as each cell resolves. */
+.cell .hint-pending {
+    font-size: 1.5rem;
+    font-weight: bold;
+    color: #95a5a6; /* grey: not yet known */
+    animation: hint-pending-pulse 1s ease-in-out infinite;
+}
+
+@keyframes hint-pending-pulse {
+    0%, 100% { opacity: 0.25; }
+    50% { opacity: 0.8; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cell .hint-pending { animation: none; opacity: 0.5; }
+}
+
 .cell.player1 {
     background-color: #e74c3c; /* Red for player 1 (positive values) */
 }
