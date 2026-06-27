@@ -47,6 +47,7 @@ func main() {
 	parallelism := flag.Int("parallelism", 10, "max VM instance parallelism limit")
 	runTasks := flag.Int("run-tasks", -1, "number of tasks to run (defaults to total-tasks)")
 	machineType := flag.String("machine-type", "e2-standard-8", "GCE machine type for workers")
+	deployRust := flag.Bool("rust", false, "deploy the Rust solver binary instead of Go")
 
 	flag.Parse()
 
@@ -75,7 +76,7 @@ func main() {
 	case "status":
 		runStatus(*bucket, *totalTasks)
 	case "deploy":
-		runDeploy(*project, *region, *bucket, *machineType, *totalTasks, *runTasks, *parallelism, *winLoss)
+		runDeploy(*project, *region, *bucket, *machineType, *totalTasks, *runTasks, *parallelism, *winLoss, *deployRust)
 	default:
 		fmt.Printf("Unknown mode: %s\n", *mode)
 		os.Exit(1)
@@ -800,7 +801,7 @@ func gcsFileExistsFallback(bucket, path string) bool {
 	return fallbackCmd.Run() == nil
 }
 
-func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks, parallelism int, winLoss bool) {
+func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks, parallelism int, winLoss, rust bool) {
 	if bucket == "" {
 		fmt.Println("Error: --bucket is required for deployment")
 		os.Exit(1)
@@ -809,14 +810,43 @@ func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks
 		runTasks = totalTasks
 	}
 
-	fmt.Println("=== 1. Building solve_v4 for Linux (amd64) ===")
-	buildCmd := exec.Command("go", "build", "-o", "bin/solve_v4_linux", "./cmd/solve_v4")
-	buildCmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64")
-	if output, err := buildCmd.CombinedOutput(); err != nil {
-		fmt.Printf("Build failed: %v\nOutput:\n%s\n", err, string(output))
-		os.Exit(1)
+	if rust {
+		fmt.Println("=== 1. Deploying Rust solver (pre-built) ===")
+		rustBinPath := "../black-hole-rust/target/x86_64-unknown-linux-musl/release/black-hole-rust"
+		if _, err := os.Stat(rustBinPath); os.IsNotExist(err) {
+			fmt.Printf("Error: Rust binary not found at %s\nPlease run 'cargo build --release --target x86_64-unknown-linux-musl' inside the dev container first.\n", rustBinPath)
+			os.Exit(1)
+		}
+		_ = os.MkdirAll("bin", 0755)
+		srcFile, err := os.Open(rustBinPath)
+		if err != nil {
+			fmt.Printf("Error opening Rust binary: %v\n", err)
+			os.Exit(1)
+		}
+		defer srcFile.Close()
+
+		destFile, err := os.OpenFile("bin/solve_v4_linux", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0755)
+		if err != nil {
+			fmt.Printf("Error creating destination binary: %v\n", err)
+			os.Exit(1)
+		}
+		defer destFile.Close()
+
+		if _, err := io.Copy(destFile, srcFile); err != nil {
+			fmt.Printf("Error copying Rust binary: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("Copied Rust binary successfully to bin/solve_v4_linux")
+	} else {
+		fmt.Println("=== 1. Building solve_v4 for Linux (amd64) ===")
+		buildCmd := exec.Command("go", "build", "-o", "bin/solve_v4_linux", "./cmd/solve_v4")
+		buildCmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64")
+		if output, err := buildCmd.CombinedOutput(); err != nil {
+			fmt.Printf("Build failed: %v\nOutput:\n%s\n", err, string(output))
+			os.Exit(1)
+		}
+		fmt.Println("Build successful: bin/solve_v4_linux")
 	}
-	fmt.Println("Build successful: bin/solve_v4_linux")
 
 	fmt.Printf("=== 2. Uploading binary to GCS gs://%s/bin/solve_v4_linux ===\n", bucket)
 	if err := uploadToGCSFallback(bucket, "bin/solve_v4_linux", "bin/solve_v4_linux"); err != nil {
