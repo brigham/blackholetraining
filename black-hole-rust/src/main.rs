@@ -12,7 +12,7 @@ use clap::Parser;
 use board::{Board, CELL_COUNT};
 use minimax::{
     TranspositionTable, SearchStats, evaluate_moves, reset_stats,
-    NODES, TT_PROBES_AT_DEPTH, TT_HITS_AT_DEPTH, TT_CUTOFFS_AT_DEPTH, MoveScore
+    NODES, NODES_AT_DEPTH, TT_PROBES_AT_DEPTH, TT_HITS_AT_DEPTH, TT_CUTOFFS_AT_DEPTH, MoveScore
 };
 
 #[derive(Parser, Debug)]
@@ -104,6 +104,9 @@ fn main() {
     }
 
     match args.mode.as_str() {
+        "debug" => {
+            run_debug();
+        }
         "count" => {
             let start = Instant::now();
             println!("Generating all canonical ply 5 states...");
@@ -393,9 +396,16 @@ fn run_worker(
     let mut hits = 0;
     let mut cutoffs = 0;
     for i in 0..22 {
-        probes += TT_PROBES_AT_DEPTH[i].load(Ordering::Relaxed);
-        hits += TT_HITS_AT_DEPTH[i].load(Ordering::Relaxed);
-        cutoffs += TT_CUTOFFS_AT_DEPTH[i].load(Ordering::Relaxed);
+        let p = TT_PROBES_AT_DEPTH[i].load(Ordering::Relaxed);
+        let h = TT_HITS_AT_DEPTH[i].load(Ordering::Relaxed);
+        let c = TT_CUTOFFS_AT_DEPTH[i].load(Ordering::Relaxed);
+        let n = NODES_AT_DEPTH[i].load(Ordering::Relaxed);
+        if p > 0 || n > 0 {
+            println!("Depth {}: Nodes={}, Probes={}, Hits={}, Cutoffs={}", i, n, p, h, c);
+        }
+        probes += p;
+        hits += h;
+        cutoffs += c;
     }
     let hit_rate = if probes > 0 { hits as f64 / probes as f64 } else { 0.0 };
 
@@ -801,7 +811,7 @@ fn run_deploy(
             "--release",
             "--target", "x86_64-unknown-linux-musl",
         ])
-        .env("RUSTFLAGS", "-C linker-flavor=ld.lld -C linker=rust-lld")
+        .env("RUSTFLAGS", "-C linker-flavor=ld.lld -C linker=rust-lld -C target-cpu=x86-64-v3")
         .status();
 
     match status {
@@ -1055,5 +1065,66 @@ fn log_json(val: &serde_json::Value) {
         println!("{}", json_str);
     } else {
         eprintln!("logging error: {:?}", val);
+    }
+}
+
+fn run_debug() {
+    let mut board = Board::new();
+    // Play 5 moves
+    board.play(4);
+    board.play(7);
+    board.play(8);
+    board.play(11);
+    board.play(12);
+
+    let tt = TranspositionTable::new(1024);
+    let mut stats = SearchStats::new();
+
+    println!("Initial stats: local_nodes={}, local_nodes_at_depth[6]={}", stats.local_nodes, stats.local_nodes_at_depth[6]);
+
+    let mut state = minimax::SearchState {
+        start_time: std::time::Instant::now(),
+        limits: minimax::SearchLimits { _win_seconds: 0.0, _draw_seconds: 0.0, limit_seconds: 0.0 },
+        aborted: false,
+    };
+    
+    // Play move 1 (ply 6) and run minimax
+    board.play(1);
+    let (score, aborted) = minimax::minimax(
+        &mut board,
+        -board::SCORE_LIMIT - 2,
+        board::SCORE_LIMIT + 2,
+        false, // child maximizing
+        false, // win_loss
+        &mut state,
+        &mut stats,
+        &tt
+    );
+    board.undo();
+
+    println!("Search result: score={}, aborted={}", score, aborted);
+    println!("After search (unflushed):");
+    println!("stats.local_nodes = {}", stats.local_nodes);
+    for i in 0..22 {
+        if stats.local_nodes_at_depth[i] > 0 || stats.local_tt_at_depth[i].probes > 0 {
+            println!("  Depth {}: local_nodes={}, probes={}, hits={}, cutoffs={}",
+                     i, stats.local_nodes_at_depth[i], stats.local_tt_at_depth[i].probes,
+                     stats.local_tt_at_depth[i].hits, stats.local_tt_at_depth[i].cutoffs);
+        }
+    }
+
+    stats.flush();
+
+    println!("After search (flushed):");
+    println!("NODES = {}", NODES.load(Ordering::Relaxed));
+    for i in 0..22 {
+        let n = NODES_AT_DEPTH[i].load(Ordering::Relaxed);
+        let p = TT_PROBES_AT_DEPTH[i].load(Ordering::Relaxed);
+        let h = TT_HITS_AT_DEPTH[i].load(Ordering::Relaxed);
+        let c = TT_CUTOFFS_AT_DEPTH[i].load(Ordering::Relaxed);
+        if n > 0 || p > 0 {
+            println!("  Depth {}: NODES_AT_DEPTH={}, PROBES={}, HITS={}, CUTOFFS={}",
+                     i, n, p, h, c);
+        }
     }
 }

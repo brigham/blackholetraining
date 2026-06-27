@@ -163,11 +163,10 @@ impl SearchStats {
     }
 
     pub fn flush(&mut self) {
-        if self.local_nodes == 0 {
-            return;
+        if self.local_nodes != 0 {
+            NODES.fetch_add(self.local_nodes, Ordering::Relaxed);
+            self.local_nodes = 0;
         }
-        NODES.fetch_add(self.local_nodes, Ordering::Relaxed);
-        self.local_nodes = 0;
 
         for i in 0..22 {
             if self.local_nodes_at_depth[i] != 0 {

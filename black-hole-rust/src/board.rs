@@ -59,132 +59,145 @@ impl Board {
     pub fn play(&mut self, idx: i8) {
         let u_idx = idx as usize;
 
-        // 1. XOR out old score
-        let h_score_old = ZOBRIST_SCORE_TABLE[score_to_zobrist_idx(self.score)];
-        for s in 0..SYMMETRY_COUNT {
-            self.hashes[s] ^= h_score_old;
-        }
-
+        let old_score = self.score;
         self.history[self.filled as usize] = idx;
         self.cells[u_idx] = self.next_move;
         self.filled += 1;
         self.mask &= !(1 << u_idx);
 
-        // 2. Handle new piece safety
+        // 1. Handle new piece safety
         let val_idx = val_to_zobrist_idx(self.next_move);
-        if self.open_count[u_idx] == 0 {
-            // Piece is safe immediately
+        let safe_immediately = self.open_count[u_idx] == 0;
+        if safe_immediately {
             self.score += self.next_move as i16;
-            for s in 0..SYMMETRY_COUNT {
-                let mapped = SYM_MAPS[s][u_idx] as usize;
-                self.hashes[s] ^= ZOBRIST_TABLE[mapped][SAFE_SENTINEL_IDX];
-            }
-        } else {
-            // Piece is still open
-            for s in 0..SYMMETRY_COUNT {
-                let mapped = SYM_MAPS[s][u_idx] as usize;
-                self.hashes[s] ^= ZOBRIST_TABLE[mapped][val_idx];
-            }
         }
 
-        // 3. Update neighbors and their safety
+        // 2. Update neighbors and their safety
         let count = NEIGHBOR_COUNTS[u_idx] as usize;
+        let mut safe_neighbors = [0usize; 6];
+        let mut safe_neighbors_count = 0;
+
         for i in 0..count {
             let n_idx = NEIGHBORS[u_idx][i] as usize;
             self.open_count[n_idx] -= 1;
 
             if self.open_count[n_idx] == 0 {
-                // Neighbor just became safe!
                 let n_val = self.cells[n_idx];
                 if n_val != 0 {
                     self.score += n_val as i16;
-                    let n_val_idx = val_to_zobrist_idx(n_val);
-                    for s in 0..SYMMETRY_COUNT {
-                        let mapped = SYM_MAPS[s][n_idx] as usize;
-                        self.hashes[s] ^= SAFE_SWAP_TABLE[mapped][n_val_idx];
-                    }
+                    safe_neighbors[safe_neighbors_count] = n_idx;
+                    safe_neighbors_count += 1;
                 }
             }
         }
 
-        // 4. Update next move
+        // 3. Update next move
         if self.next_move > 0 {
             self.next_move = -self.next_move;
         } else {
             self.next_move = -self.next_move + 1;
         }
 
-        // 5. XOR in new score
+        // 4. Update hashes in a single pass per symmetry
+        let h_score_old = ZOBRIST_SCORE_TABLE[score_to_zobrist_idx(old_score)];
         let h_score_new = ZOBRIST_SCORE_TABLE[score_to_zobrist_idx(self.score)];
+        let combined_score_xor = h_score_old ^ h_score_new;
+
         for s in 0..SYMMETRY_COUNT {
-            self.hashes[s] ^= h_score_new;
+            let mut xor_val = combined_score_xor;
+
+            // Step 1 XOR
+            let mapped_u = SYM_MAPS[s][u_idx] as usize;
+            if safe_immediately {
+                xor_val ^= ZOBRIST_TABLE[mapped_u][SAFE_SENTINEL_IDX];
+            } else {
+                xor_val ^= ZOBRIST_TABLE[mapped_u][val_idx];
+            }
+
+            // Step 2 XOR (neighbors that became safe)
+            for i in 0..safe_neighbors_count {
+                let n_idx = safe_neighbors[i];
+                let n_val = self.cells[n_idx];
+                let n_val_idx = val_to_zobrist_idx(n_val);
+                let mapped_n = SYM_MAPS[s][n_idx] as usize;
+                xor_val ^= SAFE_SWAP_TABLE[mapped_n][n_val_idx];
+            }
+
+            self.hashes[s] ^= xor_val;
         }
     }
 
     #[inline]
     pub fn undo(&mut self) {
-        // 1. XOR out old score
-        let h_score_old = ZOBRIST_SCORE_TABLE[score_to_zobrist_idx(self.score)];
-        for s in 0..SYMMETRY_COUNT {
-            self.hashes[s] ^= h_score_old;
-        }
+        let old_score = self.score;
 
         self.filled -= 1;
         let idx = self.history[self.filled as usize];
         let u_idx = idx as usize;
         self.mask |= 1 << u_idx;
 
-        // 2. Revert next move
+        // 1. Revert next move
         if self.next_move <= 0 {
             self.next_move = -self.next_move;
         } else {
             self.next_move = -(self.next_move - 1);
         }
 
-        // 3. Revert neighbor safety
+        // 2. Revert neighbor safety
         let count = NEIGHBOR_COUNTS[u_idx] as usize;
+        let mut unsafe_neighbors = [0usize; 6];
+        let mut unsafe_neighbors_count = 0;
+
         for i in 0..count {
             let n_idx = NEIGHBORS[u_idx][i] as usize;
             if self.open_count[n_idx] == 0 {
-                // Neighbor was safe, now becoming open
                 let n_val = self.cells[n_idx];
                 if n_val != 0 {
                     self.score -= n_val as i16;
-                    let n_val_idx = val_to_zobrist_idx(n_val);
-                    for s in 0..SYMMETRY_COUNT {
-                        let mapped = SYM_MAPS[s][n_idx] as usize;
-                        self.hashes[s] ^= SAFE_SWAP_TABLE[mapped][n_val_idx];
-                    }
+                    unsafe_neighbors[unsafe_neighbors_count] = n_idx;
+                    unsafe_neighbors_count += 1;
                 }
             }
             self.open_count[n_idx] += 1;
         }
 
-        // 4. Handle piece removal
+        // 3. Handle piece removal
         let cell_val = self.cells[u_idx];
         let val_idx = val_to_zobrist_idx(cell_val);
-        if self.open_count[u_idx] == 0 {
-            // Piece was safe
+        let safe_previously = self.open_count[u_idx] == 0;
+        if safe_previously {
             self.score -= cell_val as i16;
-            for s in 0..SYMMETRY_COUNT {
-                let mapped = SYM_MAPS[s][u_idx] as usize;
-                self.hashes[s] ^= ZOBRIST_TABLE[mapped][SAFE_SENTINEL_IDX];
+        }
+
+        // 4. Update hashes in a single pass per symmetry
+        let h_score_old = ZOBRIST_SCORE_TABLE[score_to_zobrist_idx(old_score)];
+        let h_score_new = ZOBRIST_SCORE_TABLE[score_to_zobrist_idx(self.score)];
+        let combined_score_xor = h_score_old ^ h_score_new;
+
+        for s in 0..SYMMETRY_COUNT {
+            let mut xor_val = combined_score_xor;
+
+            // Revert neighbor safety (step 2)
+            for i in 0..unsafe_neighbors_count {
+                let n_idx = unsafe_neighbors[i];
+                let n_val = self.cells[n_idx];
+                let n_val_idx = val_to_zobrist_idx(n_val);
+                let mapped_n = SYM_MAPS[s][n_idx] as usize;
+                xor_val ^= SAFE_SWAP_TABLE[mapped_n][n_val_idx];
             }
-        } else {
-            // Piece was open
-            for s in 0..SYMMETRY_COUNT {
-                let mapped = SYM_MAPS[s][u_idx] as usize;
-                self.hashes[s] ^= ZOBRIST_TABLE[mapped][val_idx];
+
+            // Revert piece removal (step 3)
+            let mapped_u = SYM_MAPS[s][u_idx] as usize;
+            if safe_previously {
+                xor_val ^= ZOBRIST_TABLE[mapped_u][SAFE_SENTINEL_IDX];
+            } else {
+                xor_val ^= ZOBRIST_TABLE[mapped_u][val_idx];
             }
+
+            self.hashes[s] ^= xor_val;
         }
 
         self.cells[u_idx] = 0;
-
-        // 5. XOR in new score
-        let h_score_new = ZOBRIST_SCORE_TABLE[score_to_zobrist_idx(self.score)];
-        for s in 0..SYMMETRY_COUNT {
-            self.hashes[s] ^= h_score_new;
-        }
     }
 
     #[inline(always)]
