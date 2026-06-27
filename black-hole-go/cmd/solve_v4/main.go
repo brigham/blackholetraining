@@ -808,7 +808,11 @@ func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks
 		os.Exit(1)
 	}
 	if runTasks == -1 {
-		runTasks = totalTasks
+		runTasks = totalTasks - taskOffset
+	}
+	if runTasks+taskOffset > totalTasks {
+		fmt.Printf("Error: --run-tasks (%d) + --task-offset (%d) cannot exceed --total-tasks (%d)\n", runTasks, taskOffset, totalTasks)
+		os.Exit(1)
 	}
 
 	if rust {
