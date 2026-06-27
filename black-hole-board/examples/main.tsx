@@ -1,0 +1,121 @@
+import React, { useMemo, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+    Board,
+    IllustrationBoard,
+    ScoringBoard,
+    TranspositionBoard,
+    type BoardTheme,
+    type ScoringBoardHandle,
+    type TranspositionBoardHandle,
+} from "../src/index";
+import "../src/themes.css";
+
+function makeBoard(): Board {
+    let b = new Board(6);
+    for (const [r, c] of [
+        [0, 0],
+        [2, 1],
+        [3, 3],
+        [1, 0],
+        [4, 2],
+        [5, 5],
+        [2, 0],
+        [3, 1],
+        [4, 4],
+    ] as const) {
+        b = b.play(r, c);
+    }
+    return b;
+}
+
+/** Intermediate position: dense up top (a cluster of safe pieces), scattered and
+ *  gappy below (pieces still in play), so banking shows a clear safe/unsafe mix. */
+function makeIntermediateBoard(): Board {
+    let b = new Board(6);
+    for (const [r, c] of [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [2, 0],
+        [2, 1],
+        [2, 2],
+        [3, 1],
+        [3, 2],
+        [4, 2],
+        [3, 0],
+        [4, 1],
+        [5, 4],
+        [4, 3],
+    ] as const) {
+        b = b.play(r, c);
+    }
+    return b;
+}
+
+function App() {
+    const [theme, setTheme] = useState<BoardTheme>("classic");
+    const [showSafe, setShowSafe] = useState(true);
+    const [rotateLabelMode, setRotateLabelMode] = useState<"synced" | "delayed">("synced");
+    const board = useMemo(makeBoard, []);
+    const fullBoard = useMemo(makeIntermediateBoard, []);
+    const ref = useRef<TranspositionBoardHandle>(null);
+    const scoreRef = useRef<ScoringBoardHandle>(null);
+
+    const btn = { padding: "6px 12px", margin: 4, cursor: "pointer" } as const;
+
+    return (
+        <div style={{ fontFamily: "system-ui", padding: 24, display: "flex", gap: 48, flexWrap: "wrap" }}>
+            <div>
+                <h3>TranspositionBoard (animated)</h3>
+                <TranspositionBoard
+                    ref={ref}
+                    board={board}
+                    theme={theme}
+                    showSafe={showSafe}
+                    rotateLabelMode={rotateLabelMode}
+                />
+                <div style={{ marginTop: 12 }}>
+                    <button style={btn} onClick={() => ref.current?.rotate("cw")}>Rotate CW</button>
+                    <button style={btn} onClick={() => ref.current?.rotate("ccw")}>Rotate CCW</button>
+                    <button style={btn} onClick={() => ref.current?.flip("i")}>Flip i</button>
+                    <button style={btn} onClick={() => ref.current?.flip("j")}>Flip j</button>
+                    <button style={btn} onClick={() => ref.current?.flip("k")}>Flip k</button>
+                    <button style={btn} onClick={() => ref.current?.reset()}>Reset</button>
+                </div>
+                <div style={{ marginTop: 12 }}>
+                    <button style={btn} onClick={() => setTheme((t) => (t === "classic" ? "handwriting" : "classic"))}>
+                        Theme: {theme}
+                    </button>
+                    <button style={btn} onClick={() => setShowSafe((s) => !s)}>
+                        showSafe: {String(showSafe)}
+                    </button>
+                    <button
+                        style={btn}
+                        onClick={() => setRotateLabelMode((m) => (m === "synced" ? "delayed" : "synced"))}
+                    >
+                        numbers: {rotateLabelMode}
+                    </button>
+                </div>
+            </div>
+            <div>
+                <h3>IllustrationBoard (static)</h3>
+                <IllustrationBoard board={board} theme={theme} showSafe={showSafe} />
+            </div>
+            <div>
+                <h3>ScoringBoard (play a move &rarr; locked pieces bank)</h3>
+                <ScoringBoard ref={scoreRef} board={fullBoard} theme={theme} />
+                <div style={{ marginTop: 8, maxWidth: 320, fontSize: 14, color: "#555" }}>
+                    Already-locked pieces start banked (dimmed). Click an empty cell to play a
+                    move; any piece that becomes surrounded flies into its total. (Try the empty
+                    cell just below the cluster.)
+                </div>
+                <div style={{ marginTop: 8 }}>
+                    <button style={btn} onClick={() => scoreRef.current?.reset()}>Reset</button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+createRoot(document.getElementById("root")!).render(<App />);

@@ -1,0 +1,232 @@
+/*
+ * Theme tokens for the illustration board. Geometry/animation never read these;
+ * skins only set colors, strokes, and fonts. A skin is selected by the
+ * `bhb-theme-<name>` class the renderer puts on the root <svg>.
+ *
+ * Every theme also responds to the OS light/dark preference.
+ */
+
+.bhb-board {
+    /* Layout-independent defaults; skins override the palette below. Font is
+     * set as discrete longhands (NOT the `font` shorthand) so a family-only
+     * value is valid. */
+    --bhb-cell-stroke-width: 0;
+    --bhb-cell-font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+    --bhb-cell-font-size: 1.5rem;
+    --bhb-cell-font-weight: 600;
+    --bhb-hand-font: "Patrick Hand", "Comic Sans MS", "Segoe Print", cursive;
+
+    display: block;
+    max-width: 100%;
+    height: auto;
+    user-select: none;
+}
+
+/* ---------- Classic skin (default): filled circles, game palette ---------- */
+.bhb-theme-classic {
+    --bhb-bg: transparent;
+    --bhb-empty: #ecf0f1;
+    --bhb-empty-stroke: transparent;
+    --bhb-player1: #e74c3c;
+    --bhb-player2: #3498db;
+    --bhb-piece-text: #ffffff;
+    --bhb-black-hole: #000000;
+    --bhb-safe-ring: #f1c40f;
+}
+
+@media (prefers-color-scheme: dark) {
+    .bhb-theme-classic {
+        --bhb-empty: #2a2d34;
+    }
+}
+
+/* ---------- Handwriting skin: notebook (light) / chalkboard (dark) -------- */
+/* Refined in the dedicated handwriting-theme task; this establishes the tokens
+ * so theme switching is already meaningful. */
+.bhb-theme-handwriting {
+    --bhb-bg: #fbfbf2; /* notebook paper */
+    --bhb-bg-overlay: url(#bhb-paper-lines); /* ruled lines */
+    --bhb-empty: transparent;
+    --bhb-empty-stroke: #b8c4d0;
+    --bhb-player1: #c0392b;
+    --bhb-player2: #2563c9;
+    --bhb-piece-text: currentColor;
+    --bhb-black-hole: #1a1a1a;
+    --bhb-safe-ring: #b7950b;
+    --bhb-cell-stroke-width: 2.2;
+    --bhb-cell-font-family: var(--bhb-hand-font);
+    --bhb-cell-font-size: 1.7rem;
+    --bhb-cell-font-weight: 700;
+}
+
+@media (prefers-color-scheme: dark) {
+    .bhb-theme-handwriting {
+        --bhb-bg: #14321f; /* chalkboard — no ruled lines */
+        --bhb-bg-overlay: transparent;
+        --bhb-empty-stroke: #6f8a78;
+        --bhb-player1: #ff8a7a;
+        --bhb-player2: #8ec5ff;
+        --bhb-black-hole: #000000;
+        --bhb-safe-ring: #ffe08a;
+    }
+}
+
+/* ---------- Shared cell rendering ---------- */
+.bhb-bg {
+    fill: var(--bhb-bg);
+}
+
+/* Theme-supplied decoration over the base background (ruled paper, etc.). */
+.bhb-bg-overlay {
+    fill: var(--bhb-bg-overlay, transparent);
+    pointer-events: none;
+}
+
+.bhb-cell-circle {
+    transition: opacity 0.3s ease, transform 0.3s ease;
+    stroke-width: var(--bhb-cell-stroke-width);
+}
+
+.bhb-cell-empty .bhb-cell-circle {
+    fill: var(--bhb-empty);
+    stroke: var(--bhb-empty-stroke);
+}
+
+.bhb-cell-player1 .bhb-cell-circle {
+    fill: var(--bhb-player1);
+}
+
+.bhb-cell-player2 .bhb-cell-circle {
+    fill: var(--bhb-player2);
+}
+
+.bhb-cell-black-hole .bhb-cell-circle {
+    fill: var(--bhb-black-hole);
+}
+
+.bhb-cell-sucked-in {
+    opacity: 0.25;
+}
+
+.bhb-cell-safe .bhb-cell-circle {
+    stroke: var(--bhb-safe-ring);
+    stroke-width: 4;
+}
+
+.bhb-cell-label {
+    font-family: var(--bhb-cell-font-family);
+    font-size: var(--bhb-cell-font-size);
+    font-weight: var(--bhb-cell-font-weight);
+    fill: var(--bhb-piece-text);
+    pointer-events: none;
+    dominant-baseline: central;
+    text-anchor: middle;
+}
+
+.bhb-cell-player1 .bhb-cell-label,
+.bhb-cell-player2 .bhb-cell-label {
+    fill: var(--bhb-piece-text);
+}
+
+/* Handwriting skin: a subtle turbulence wobble makes the pen outlines look
+ * hand-drawn. Applied to circles only, so the digits stay crisp/readable. */
+.bhb-theme-handwriting .bhb-cell-circle {
+    filter: url(#bhb-rough);
+}
+
+/* Handwriting skin: pieces are pen-OUTLINED circles (not solid discs) with the
+ * digit colored by player, so the number stays legible inside the outline. */
+.bhb-theme-handwriting .bhb-cell-player1 .bhb-cell-circle {
+    fill: transparent;
+    stroke: var(--bhb-player1);
+}
+
+.bhb-theme-handwriting .bhb-cell-player2 .bhb-cell-circle {
+    fill: transparent;
+    stroke: var(--bhb-player2);
+}
+
+.bhb-theme-handwriting .bhb-cell-player1 .bhb-cell-label {
+    fill: var(--bhb-player1);
+}
+
+.bhb-theme-handwriting .bhb-cell-player2 .bhb-cell-label {
+    fill: var(--bhb-player2);
+}
+
+.bhb-clickable {
+    cursor: pointer;
+}
+
+/* ---------- Scoring (ScoringBoard): banked pieces, fly tokens, totals -------- */
+.bhb-cell-banked .bhb-cell-circle {
+    opacity: 0.3;
+}
+
+.bhb-flying-token {
+    font-family: var(--bhb-cell-font-family);
+    font-size: var(--bhb-cell-font-size);
+    font-weight: 700;
+    dominant-baseline: central;
+    text-anchor: middle;
+}
+
+.bhb-flying-p1 {
+    fill: var(--bhb-player1);
+}
+
+.bhb-flying-p2 {
+    fill: var(--bhb-player2);
+}
+
+.bhb-score {
+    font-family: var(--bhb-cell-font-family);
+    font-size: 1.25rem;
+    font-weight: 700;
+    dominant-baseline: central;
+}
+
+.bhb-score-p1 {
+    fill: var(--bhb-player1);
+    text-anchor: start;
+}
+
+.bhb-score-p2 {
+    fill: var(--bhb-player2);
+    text-anchor: end;
+}
+
+/* ---------- 3D card flip (TranspositionBoard) ---------- */
+/* Block (like the idle <svg.bhb-board>) so swapping in this wrapper during a flip
+ * doesn't add an inline-block baseline strut, which read as a vertical jump. */
+.bhb-transposition {
+    display: block;
+    position: relative;
+}
+
+/* Fixed background behind the flipping card (so the paper/board doesn't flip). */
+.bhb-flip-bg {
+    position: absolute;
+    inset: 0;
+    display: block;
+    pointer-events: none;
+}
+
+.bhb-flip-card {
+    position: relative; /* stack above the absolute background */
+    transform-style: preserve-3d;
+    will-change: transform;
+}
+
+.bhb-flip-face {
+    backface-visibility: hidden;
+    /* Block, so the in-flow front face has no inline-SVG descender gap (which
+     * otherwise makes the board grow vertically only during the flip). */
+    display: block;
+}
+
+/* Front face is in flow (sizes the card); back face overlays it. */
+.bhb-flip-back {
+    position: absolute;
+    inset: 0;
+}

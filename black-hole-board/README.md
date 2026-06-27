@@ -1,0 +1,64 @@
+# @brigh-am/black-hole-board
+
+Reusable **Black Hole** board: the pure game data model plus React SVG
+illustration components. Designed to be shared by the game and by blog posts that
+illustrate game concepts — with **no AI, solver, or WASM** pulled in.
+
+## What's inside
+
+- **Pure data model** — `Board`, `around`, `isSafe`, scoring. Zero dependencies.
+  Import without React via the `/game` subpath.
+- **`<IllustrationBoard>`** — coordinate-based SVG renderer. Cells sit on a true
+  equilateral lattice, which keeps transposition (rotation/flip) animations
+  geometrically exact.
+- **Geometry + triangle symmetry helpers** — `transformBoard`, `transformCell`,
+  `symmetryMatrix`, `resolveLayout` (the D3 group on `(i,j,k)` coords).
+- **Themeable skins** — `classic` (default) and `handwriting` (notebook/chalkboard).
+  Skins only set colors/strokes/fonts; geometry and animation never read them.
+
+## Usage
+
+```tsx
+import { Board, IllustrationBoard } from "@brigh-am/black-hole-board";
+import "@brigh-am/black-hole-board/styles.css";
+
+let board = new Board(6);
+board = board.play(0, 0).play(2, 1).play(3, 3);
+
+<IllustrationBoard board={board} theme="classic" showSafe />;
+```
+
+Pure model only (no React):
+
+```ts
+import { Board, transformBoard } from "@brigh-am/black-hole-board/game";
+```
+
+`react` and `react-dom` are peer dependencies (>=18).
+
+## Theming
+
+Pass `theme="classic"` (default) or `theme="handwriting"`. Skins only set
+colors/strokes/fonts via CSS variables — geometry and animation are identical
+across themes. The handwriting skin draws ruled notebook paper (light) / plain
+chalkboard (dark) and gives outlines a hand-drawn wobble using a dependency-free
+SVG turbulence filter.
+
+The handwriting digits use whatever font you point `--bhb-hand-font` at (with a
+cursive fallback). To get a real handwriting face, load one in your site and set
+the token, e.g.:
+
+```css
+/* after @font-face / <link> for the font of your choice */
+.bhb-theme-handwriting { --bhb-hand-font: "Caveat", cursive; }
+```
+
+## Develop
+
+```sh
+npm run build      # bundle to dist/ (tsup)
+npm run dev        # watch
+npm run typecheck
+```
+
+Consumed locally via `file:` dependencies; not yet published to a registry.

@@ -1,0 +1,68 @@
+{
+  "name": "@brigh-am/black-hole-board",
+  "version": "0.1.0",
+  "description": "Reusable Black Hole board: pure game model + SVG illustration components (static stills, rotation/flip transposition animations, scoring visualization, themeable skins).",
+  "type": "module",
+  "author": "Brigham Brown <me@brighambrown.com>",
+  "license": "MIT",
+  "homepage": "https://github.com/brigham/blackholetraining/tree/main/black-hole-board#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/brigham/blackholetraining.git",
+    "directory": "black-hole-board"
+  },
+  "keywords": [
+    "black-hole",
+    "board-game",
+    "react",
+    "svg",
+    "visualization",
+    "animation"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": [
+    "*.css"
+  ],
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./game": {
+      "types": "./dist/game.d.ts",
+      "import": "./dist/game.js"
+    },
+    "./styles.css": "./dist/index.css"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit",
+    "playground": "vite --config examples/vite.config.ts",
+    "prepublishOnly": "npm run build"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "react-dom": ">=18"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "react": "^19.2.6",
+    "react-dom": "^19.2.6",
+    "tsup": "^8.5.0",
+    "typescript": "~6.0.2",
+    "vite": "^8.0.12",
+    "@vitejs/plugin-react": "^6.0.1"
+  }
+}
