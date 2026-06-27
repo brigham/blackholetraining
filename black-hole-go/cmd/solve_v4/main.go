@@ -869,9 +869,14 @@ func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks
 		}
 	}
 
+	winLossArg := ""
+	if winLoss {
+		winLossArg = " --win-loss"
+	}
+
 	scriptText := fmt.Sprintf(
-		"export TT_BITS=%d && TOKEN=$(curl -s -H \"Metadata-Flavor: Google\" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | python3 -c \"import sys, json; print(json.load(sys.stdin)['access_token'])\") && curl -s -H \"Authorization: Bearer $TOKEN\" -o /tmp/solve_v4 https://storage.googleapis.com/%s/bin/solve_v4_linux && chmod +x /tmp/solve_v4 && /tmp/solve_v4 --mode=worker --total-tasks=%d --bucket=%s --win-loss=%t",
-		ttBits, bucket, totalTasks, bucket, winLoss,
+		"export TT_BITS=%d && TOKEN=$(curl -s -H \"Metadata-Flavor: Google\" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | python3 -c \"import sys, json; print(json.load(sys.stdin)['access_token'])\") && curl -s -H \"Authorization: Bearer $TOKEN\" -o /tmp/solve_v4 https://storage.googleapis.com/%s/bin/solve_v4_linux && chmod +x /tmp/solve_v4 && /tmp/solve_v4 --mode=worker --total-tasks=%d --bucket=%s%s",
+		ttBits, bucket, totalTasks, bucket, winLossArg,
 	)
 
 	jobConfig := map[string]interface{}{
