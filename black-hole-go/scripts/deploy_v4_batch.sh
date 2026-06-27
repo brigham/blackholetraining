@@ -14,12 +14,12 @@ WIN_LOSS="${WIN_LOSS:-false}"
 
 # Determine default memory and TT_BITS based on machine type
 if [[ "${MACHINE_TYPE}" == *"highcpu-8"* ]]; then
-	if [[ "${MACHINE_TYPE}" == "e2-highcpu-8" ]]; then
-		MEMORY_MIB="${MEMORY_MIB:-8192}"
-		TT_BITS="${TT_BITS:-28}"
-	else
+	if [[ "${MACHINE_TYPE}" == *"c3-highcpu-8"* ]]; then
 		MEMORY_MIB="${MEMORY_MIB:-16384}"
 		TT_BITS="${TT_BITS:-29}"
+	else
+		MEMORY_MIB="${MEMORY_MIB:-8192}"
+		TT_BITS="${TT_BITS:-28}"
 	fi
 else
 	MEMORY_MIB="${MEMORY_MIB:-32768}"
