@@ -48,6 +48,7 @@ func main() {
 	runTasks := flag.Int("run-tasks", -1, "number of tasks to run (defaults to total-tasks)")
 	machineType := flag.String("machine-type", "e2-standard-8", "GCE machine type for workers")
 	deployRust := flag.Bool("rust", false, "deploy the Rust solver binary instead of Go")
+	taskOffset := flag.Int("task-offset", 0, "offset for starting task index on GCP Batch array")
 
 	flag.Parse()
 
@@ -76,7 +77,7 @@ func main() {
 	case "status":
 		runStatus(*bucket, *totalTasks)
 	case "deploy":
-		runDeploy(*project, *region, *bucket, *machineType, *totalTasks, *runTasks, *parallelism, *winLoss, *deployRust)
+		runDeploy(*project, *region, *bucket, *machineType, *totalTasks, *runTasks, *parallelism, *winLoss, *deployRust, *taskOffset)
 	default:
 		fmt.Printf("Unknown mode: %s\n", *mode)
 		os.Exit(1)
@@ -801,7 +802,7 @@ func gcsFileExistsFallback(bucket, path string) bool {
 	return fallbackCmd.Run() == nil
 }
 
-func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks, parallelism int, winLoss, rust bool) {
+func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks, parallelism int, winLoss, rust bool, taskOffset int) {
 	if bucket == "" {
 		fmt.Println("Error: --bucket is required for deployment")
 		os.Exit(1)
@@ -874,9 +875,14 @@ func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks
 		winLossArg = " --win-loss"
 	}
 
+	taskIndexArg := "$BATCH_TASK_INDEX"
+	if taskOffset > 0 {
+		taskIndexArg = fmt.Sprintf("$(($BATCH_TASK_INDEX + %d))", taskOffset)
+	}
+
 	scriptText := fmt.Sprintf(
-		"export TT_BITS=%d && TOKEN=$(curl -s -H \"Metadata-Flavor: Google\" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | python3 -c \"import sys, json; print(json.load(sys.stdin)['access_token'])\") && curl -s -H \"Authorization: Bearer $TOKEN\" -o /tmp/solve_v4 https://storage.googleapis.com/%s/bin/solve_v4_linux && chmod +x /tmp/solve_v4 && /tmp/solve_v4 --mode=worker --total-tasks=%d --bucket=%s%s",
-		ttBits, bucket, totalTasks, bucket, winLossArg,
+		"export TT_BITS=%d && TOKEN=$(curl -s -H \"Metadata-Flavor: Google\" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | python3 -c \"import sys, json; print(json.load(sys.stdin)['access_token'])\") && curl -s -H \"Authorization: Bearer $TOKEN\" -o /tmp/solve_v4 https://storage.googleapis.com/%s/bin/solve_v4_linux && chmod +x /tmp/solve_v4 && /tmp/solve_v4 --mode=worker --task-index=%s --total-tasks=%d --bucket=%s%s",
+		ttBits, bucket, taskIndexArg, totalTasks, bucket, winLossArg,
 	)
 
 	jobConfig := map[string]interface{}{
