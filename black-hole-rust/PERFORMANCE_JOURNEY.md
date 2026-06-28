@@ -31,6 +31,11 @@ To compare algorithms under clean conditions, we timed the evaluation of exactly
 * **Idea**: The solver cloned the entire list of tasks/states for each worker thread, creating unnecessary memory allocations and copying.
 * **Implementation**: Wrapped the task state vector in an `Arc` so that all threads cheaply clone a reference pointer instead of copying the underlying memory.
 
+### D. Nested Cutoff and Bound Updates
+* **Idea**: The `beta <= alpha` cutoff check and `alpha`/`beta` updates were performed on every single loop iteration. Since `alpha`/`beta` only change when `best_score` improves, we can nest these updates and the cutoff check inside the `if score > best_score` (maximizing) or `if score < best_score` (minimizing) blocks.
+* **Implementation**: Modified `minimax` loops in `minimax.rs` to only perform updates and cutoff checks when `best_score` is actually updated.
+* **Result**: Reduced instruction overhead and branch checks inside the minimax loops for all non-improving moves.
+
 ---
 
 ## 2. What Didn't Work
