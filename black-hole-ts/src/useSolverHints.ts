@@ -100,7 +100,10 @@ export function useSolverHints(board: Board, enabled: boolean): HintState {
         };
     }, [board.rows]);
 
-    const maxEmpty = board.rows === 6 ? 15 : HINT_MAX_EMPTY;
+    // 16 empties = ply 5 on the 6-row board, the deepest the opening book
+    // reaches. Allowing the live solver there means a ply-5 book miss (the book
+    // is partial at that ply) still produces hints instead of nothing.
+    const maxEmpty = board.rows === 6 ? 16 : HINT_MAX_EMPTY;
     const liveOk = board.cellCount - board.filled <= maxEmpty;
     // Each book entry holds the per-move scores for its own position, so the
     // book covers this position's hints when its ply is within the book's range.
