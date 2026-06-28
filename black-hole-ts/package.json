@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "build:solver": "bash scripts/build-solver.sh",
     "book:download": "bash scripts/download-book.sh",
+    "analyze:solver6-shards": "node scripts/analyze-solver6-shards.mjs",
     "split:solver6-book": "node scripts/split-solver6-book.mjs",
     "deploy": "node scripts/deploy-webdav.mjs",
     "lint": "eslint .",

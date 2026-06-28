@@ -67,7 +67,8 @@ book here:
 artifacts/solver6_book.jsonl
 ```
 
-Then split it into hash-prefix shards under `public/books/solver6/`:
+Then split it into shards keyed by the final three hash characters (`[13:16]`)
+under `public/books/solver6/`:
 
 ```sh
 npm run split:solver6-book -- --force
@@ -75,8 +76,8 @@ npm run split:solver6-book -- --force
 
 The splitter writes:
 
-- `public/books/solver6/manifest.json`
-- `public/books/solver6/<prefix>.jsonl`
+- `public/books/solver6/manifest-v2.json`
+- `public/books/solver6/v2-<hash-slice>.jsonl`
 
 The manifest includes `minPly` and `maxPly`. The UI uses that range for the
 partial-book opponent: it plays random moves before the covered range, book moves
@@ -85,7 +86,7 @@ when available, and exact minmax after the book's max ply.
 Useful splitter options:
 
 ```sh
-npm run split:solver6-book -- --input artifacts/solver6_book.jsonl --out public/books/solver6 --prefix-length 3 --force
+npm run split:solver6-book -- --input artifacts/solver6_book.jsonl --out public/books/solver6 --slice-length 3 --force
 ```
 
 ## Verification

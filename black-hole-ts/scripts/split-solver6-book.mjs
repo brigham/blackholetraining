@@ -7,11 +7,13 @@ import path from 'node:path';
 const DEFAULT_INPUT = 'artifacts/solver6_book.jsonl';
 const DEFAULT_RESULTS = 'artifacts/solver6_results';
 const DEFAULT_OUTPUT = 'public/books/solver6';
-const DEFAULT_PREFIX_LENGTH = 3;
+const DEFAULT_SLICE_LENGTH = 3;
+const MANIFEST_NAME = 'manifest-v2.json';
+const SHARD_VERSION_PREFIX = 'v2-';
 
 function usage() {
   console.log(`Usage:
-  node scripts/split-solver6-book.mjs [--input <file>] [--results <dir>] [--out <dir>] [--prefix-length <n>] [--force]
+  node scripts/split-solver6-book.mjs [--input <file>] [--results <dir>] [--out <dir>] [--slice-length <n>] [--slice-start <n>] [--force]
 
 The base book (--input) is complete through ply 4. The ply-5 layer is merged in
 from the per-task JSON files (task_*.json) under --results, each produced by
@@ -22,7 +24,8 @@ Defaults:
   --input ${DEFAULT_INPUT}
   --results ${DEFAULT_RESULTS}
   --out ${DEFAULT_OUTPUT}
-  --prefix-length ${DEFAULT_PREFIX_LENGTH}
+  --slice-length ${DEFAULT_SLICE_LENGTH}
+  --slice-start 13 (defaults to the suffix: 16 - slice length)
 `);
 }
 
@@ -31,7 +34,8 @@ function parseArgs(argv) {
     input: DEFAULT_INPUT,
     results: DEFAULT_RESULTS,
     out: DEFAULT_OUTPUT,
-    prefixLength: DEFAULT_PREFIX_LENGTH,
+    sliceLength: DEFAULT_SLICE_LENGTH,
+    sliceStart: null,
     force: false,
   };
 
@@ -45,7 +49,7 @@ function parseArgs(argv) {
       options.force = true;
       continue;
     }
-    if (arg === '--input' || arg === '--results' || arg === '--out' || arg === '--prefix-length') {
+    if (arg === '--input' || arg === '--results' || arg === '--out' || arg === '--slice-length' || arg === '--slice-start' || arg === '--prefix-length') {
       const value = argv[i + 1];
       if (!value) {
         throw new Error(`missing value for ${arg}`);
@@ -54,14 +58,19 @@ function parseArgs(argv) {
       if (arg === '--input') options.input = value;
       if (arg === '--results') options.results = value;
       if (arg === '--out') options.out = value;
-      if (arg === '--prefix-length') options.prefixLength = Number(value);
+      if (arg === '--slice-length' || arg === '--prefix-length') options.sliceLength = Number(value);
+      if (arg === '--slice-start') options.sliceStart = Number(value);
       continue;
     }
     throw new Error(`unknown argument: ${arg}`);
   }
 
-  if (!Number.isInteger(options.prefixLength) || options.prefixLength < 1 || options.prefixLength > 16) {
-    throw new Error('--prefix-length must be an integer from 1 to 16');
+  if (!Number.isInteger(options.sliceLength) || options.sliceLength < 1 || options.sliceLength > 16) {
+    throw new Error('--slice-length must be an integer from 1 to 16');
+  }
+  options.sliceStart ??= 16 - options.sliceLength;
+  if (!Number.isInteger(options.sliceStart) || options.sliceStart < 0 || options.sliceStart + options.sliceLength > 16) {
+    throw new Error('--slice-start must be a non-negative integer whose slice fits within a 16-character hash');
   }
 
   return options;
@@ -88,9 +97,9 @@ async function ensureCleanOutputDir(outDir, force) {
   await mkdir(outDir, { recursive: true });
 }
 
-function validateEntry(entry, where, prefixLength) {
-  if (typeof entry.hash !== 'string' || !/^[0-9a-f]+$/i.test(entry.hash) || entry.hash.length < prefixLength) {
-    throw new Error(`${where}: missing ${prefixLength}-character hex hash`);
+function validateEntry(entry, where, sliceStart, sliceLength) {
+  if (typeof entry.hash !== 'string' || !/^[0-9a-f]{16}$/i.test(entry.hash)) {
+    throw new Error(`${where}: expected a 16-character hex hash`);
   }
 
   if (!Number.isInteger(entry.ply) || entry.ply < 0) {
@@ -99,12 +108,12 @@ function validateEntry(entry, where, prefixLength) {
 
   return {
     hash: entry.hash.toLowerCase(),
-    prefix: entry.hash.slice(0, prefixLength).toLowerCase(),
+    shardKey: entry.hash.slice(sliceStart, sliceStart + sliceLength).toLowerCase(),
     ply: entry.ply,
   };
 }
 
-function parseBookLine(line, lineNumber, prefixLength) {
+function parseBookLine(line, lineNumber, sliceStart, sliceLength) {
   let entry;
   try {
     entry = JSON.parse(line);
@@ -112,7 +121,7 @@ function parseBookLine(line, lineNumber, prefixLength) {
     throw new Error(`line ${lineNumber}: invalid JSON: ${error instanceof Error ? error.message : String(error)}`);
   }
 
-  return validateEntry(entry, `line ${lineNumber}`, prefixLength);
+  return validateEntry(entry, `line ${lineNumber}`, sliceStart, sliceLength);
 }
 
 function closeStream(stream) {
@@ -124,8 +133,9 @@ function closeStream(stream) {
   });
 }
 
-async function writeShard(prefix, lines, outDir) {
-  const filePath = path.join(outDir, `${prefix}.jsonl`);
+async function writeShard(shardKey, lines, outDir) {
+  const shardName = `${SHARD_VERSION_PREFIX}${shardKey}.jsonl`;
+  const filePath = path.join(outDir, shardName);
   const stream = createWriteStream(filePath, { encoding: 'utf8' });
   let bytes = 0;
 
@@ -139,7 +149,7 @@ async function writeShard(prefix, lines, outDir) {
 
   await closeStream(stream);
   return {
-    path: `${prefix}.jsonl`,
+    path: shardName,
     entries: lines.length,
     bytes,
   };
@@ -150,7 +160,7 @@ async function writeShard(prefix, lines, outDir) {
 // same shape as the base book's JSONL lines. The set is partial — only the task
 // files present in `resultsDir` are merged — so this is a no-op when the
 // directory is missing or empty (book stays ply 0-4). Returns the count added.
-async function mergeResults(resultsDir, prefixLength, addEntry) {
+async function mergeResults(resultsDir, sliceStart, sliceLength, addEntry) {
   const dir = path.resolve(resultsDir);
   const dirStat = await stat(dir).catch(() => null);
   if (!dirStat || !dirStat.isDirectory()) {
@@ -177,8 +187,8 @@ async function mergeResults(resultsDir, prefixLength, addEntry) {
       throw new Error(`${name}: missing "entries" array`);
     }
     entries.forEach((entry, idx) => {
-      const { hash, prefix, ply } = validateEntry(entry, `${name} entry ${idx}`, prefixLength);
-      if (addEntry(hash, prefix, ply, JSON.stringify(entry))) {
+      const { hash, shardKey, ply } = validateEntry(entry, `${name} entry ${idx}`, sliceStart, sliceLength);
+      if (addEntry(hash, shardKey, ply, JSON.stringify(entry))) {
         added += 1;
       }
     });
@@ -200,18 +210,18 @@ async function main() {
   // Add one already-serialized JSONL entry to its shard, ignoring duplicate
   // hashes. The base book (ply 0-4) is loaded first and wins over any later
   // ply-5 entry that somehow shares a hash.
-  function addEntry(hash, prefix, ply, line) {
+  function addEntry(hash, shardKey, ply, line) {
     if (seen.has(hash)) {
       return false;
     }
     seen.add(hash);
     plyRange.min = plyRange.min === null ? ply : Math.min(plyRange.min, ply);
     plyRange.max = plyRange.max === null ? ply : Math.max(plyRange.max, ply);
-    const lines = buckets.get(prefix);
+    const lines = buckets.get(shardKey);
     if (lines) {
       lines.push(line);
     } else {
-      buckets.set(prefix, [line]);
+      buckets.set(shardKey, [line]);
     }
     return true;
   }
@@ -227,8 +237,8 @@ async function main() {
     if (!line.trim()) {
       continue;
     }
-    const { hash, prefix, ply } = parseBookLine(line, lineNumber, options.prefixLength);
-    addEntry(hash, prefix, ply, line);
+    const { hash, shardKey, ply } = parseBookLine(line, lineNumber, options.sliceStart, options.sliceLength);
+    addEntry(hash, shardKey, ply, line);
   }
 
   // The base book is complete through this ply; the ply-5 layer merged below is
@@ -237,24 +247,25 @@ async function main() {
   // depth, while hints can use the full maxPly (which includes the partial ply).
   const completeMaxPly = plyRange.max;
 
-  const ply5Added = await mergeResults(options.results, options.prefixLength, addEntry);
+  const ply5Added = await mergeResults(options.results, options.sliceStart, options.sliceLength, addEntry);
   let minPly = plyRange.min;
   let maxPly = plyRange.max;
 
   const shards = {};
   let totalBytes = 0;
   let totalEntries = 0;
-  for (const prefix of [...buckets.keys()].sort()) {
-    const shard = await writeShard(prefix, buckets.get(prefix), outDir);
-    shards[prefix] = shard;
+  for (const shardKey of [...buckets.keys()].sort()) {
+    const shard = await writeShard(shardKey, buckets.get(shardKey), outDir);
+    shards[shardKey] = shard;
     totalBytes += shard.bytes;
     totalEntries += shard.entries;
   }
 
   const manifest = {
-    version: 1,
+    version: 2,
     format: 'jsonl',
-    prefixLength: options.prefixLength,
+    hashSliceStart: options.sliceStart,
+    hashSliceLength: options.sliceLength,
     totalEntries,
     totalBytes,
     minPly,
@@ -262,7 +273,7 @@ async function main() {
     completeMaxPly,
     shards,
   };
-  await writeFile(path.join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  await writeFile(path.join(outDir, MANIFEST_NAME), `${JSON.stringify(manifest, null, 2)}\n`);
 
   console.log(`Wrote ${Object.keys(shards).length} shard(s), ${totalEntries} entries (${ply5Added} merged from ply-5 task results; complete through ply ${completeMaxPly}, partial to ply ${maxPly}) to ${path.relative(process.cwd(), outDir)}`);
 }

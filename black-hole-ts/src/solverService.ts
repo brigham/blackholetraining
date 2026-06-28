@@ -121,7 +121,7 @@ export function getSolverReady(board: Board): Promise<void> {
 
 export function getSolver6BookDepth(): Promise<BookDepth | null> {
     if (!solver6BookDepth) {
-        solver6BookDepth = fetch(`${base}books/solver6/manifest.json`)
+        solver6BookDepth = fetch(`${base}books/solver6/manifest-v2.json`)
             .then(async response => {
                 if (!response.ok) {
                     return null;

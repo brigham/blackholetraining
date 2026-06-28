@@ -68,8 +68,13 @@ export default defineConfig({
             urlPattern: ({ url }) => url.pathname.includes('/books/solver6/'),
             handler: 'CacheFirst',
             options: {
-              cacheName: 'solver6-book-shards',
+              // Bump when the manifest's shard-key contract changes. Version 2
+              // uses hash[13:16], so v1 prefix shards must never satisfy it.
+              cacheName: 'solver6-book-shards-v2',
               expiration: {
+                // One manifest plus all 16^3 possible three-character shards.
+                // If hashSliceLength changes, bump the manifest/cache version
+                // and update this limit to at least 1 + 16^hashSliceLength.
                 maxEntries: 4097,
               },
             },

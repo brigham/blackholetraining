@@ -16,7 +16,8 @@ type BookShard = { path: string; entries: number; bytes: number };
 type BookManifest = {
     version: number;
     format: "jsonl";
-    prefixLength: number;
+    hashSliceStart: number;
+    hashSliceLength: number;
     shards: Record<string, BookShard>;
 };
 
@@ -35,12 +36,13 @@ declare const blackHoleEvaluateMoves: (cells: number[]) => EvaluateResult;
 declare const blackHoleLoadBook: (jsonl: string) => LoadBookResult;
 declare const blackHoleBookHash: (cells: number[]) => BookHashResult;
 
-// 5-row loads the smallgame book eagerly; 6-row loads hash-prefix book shards
+// 5-row loads the smallgame book eagerly; 6-row loads hash-slice book shards
 // lazily and falls back to live solving when no shard is available.
 const SMALL_BOARD_ROWS = 5;
 const DEFAULT_BOARD_ROWS = 6;
 const SAFARI_SOLVER_TT_BITS = "20";
 const SOLVER6_BOOK_DIR = "books/solver6";
+const SOLVER6_BOOK_MANIFEST = "manifest-v2.json";
 
 let ready: Promise<void> | null = null;
 let workerRows = DEFAULT_BOARD_ROWS;
@@ -137,12 +139,20 @@ async function getSolver6BookManifest(): Promise<BookManifest | null> {
     if (!solver6BookManifest) {
         solver6BookManifest = (async () => {
             try {
-                const res = await fetch(`${workerBaseUrl}${SOLVER6_BOOK_DIR}/manifest.json`);
+                const res = await fetch(`${workerBaseUrl}${SOLVER6_BOOK_DIR}/${SOLVER6_BOOK_MANIFEST}`);
                 if (!res.ok) {
                     return null;
                 }
                 const manifest = await res.json() as BookManifest;
-                if (manifest.version !== 1 || manifest.format !== "jsonl" || !Number.isInteger(manifest.prefixLength)) {
+                if (
+                    manifest.version !== 2 ||
+                    manifest.format !== "jsonl" ||
+                    !Number.isInteger(manifest.hashSliceStart) ||
+                    !Number.isInteger(manifest.hashSliceLength) ||
+                    manifest.hashSliceStart < 0 ||
+                    manifest.hashSliceLength < 1 ||
+                    manifest.hashSliceStart + manifest.hashSliceLength > 16
+                ) {
                     return null;
                 }
                 return manifest;
@@ -169,12 +179,14 @@ async function loadSolver6BookShard(cells: number[]): Promise<boolean> {
         return false;
     }
 
-    const prefix = hashResult.hash.slice(0, manifest.prefixLength).toLowerCase();
-    if (prefix === loadedSolver6Shard) {
+    const shardKey = hashResult.hash
+        .slice(manifest.hashSliceStart, manifest.hashSliceStart + manifest.hashSliceLength)
+        .toLowerCase();
+    if (shardKey === loadedSolver6Shard) {
         return true;
     }
 
-    const shard = manifest.shards[prefix];
+    const shard = manifest.shards[shardKey];
     if (!shard) {
         loadedSolver6Shard = null;
         return false;
@@ -191,7 +203,7 @@ async function loadSolver6BookShard(cells: number[]): Promise<boolean> {
             loadedSolver6Shard = null;
             return false;
         }
-        loadedSolver6Shard = prefix;
+        loadedSolver6Shard = shardKey;
         return true;
     } catch {
         loadedSolver6Shard = null;
