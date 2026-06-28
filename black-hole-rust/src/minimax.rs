@@ -243,9 +243,9 @@ pub fn minimax(
                 state.aborted = true;
             }
         }
-    }
-    if stats.local_nodes >= 2_000_000 {
-        stats.flush();
+        if stats.local_nodes >= 2_000_000 {
+            stats.flush();
+        }
     }
     if state.aborted {
         return (0, true);
@@ -331,12 +331,12 @@ pub fn minimax(
                 if score > best_score {
                     best_score = score;
                     best_move = i;
-                }
-                if best_score > alpha {
-                    alpha = best_score;
-                }
-                if beta <= alpha {
-                    break;
+                    if best_score > alpha {
+                        alpha = best_score;
+                        if beta <= alpha {
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -376,12 +376,12 @@ pub fn minimax(
                 if score < best_score {
                     best_score = score;
                     best_move = i;
-                }
-                if best_score < beta {
-                    beta = best_score;
-                }
-                if beta <= alpha {
-                    break;
+                    if best_score < beta {
+                        beta = best_score;
+                        if beta <= alpha {
+                            break;
+                        }
+                    }
                 }
             }
         }
