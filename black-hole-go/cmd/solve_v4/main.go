@@ -955,6 +955,19 @@ func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks
 						if strings.Contains(machineType, "n2d-") {
 							policy["minCpuPlatform"] = "AMD Milan"
 						}
+						// Boot disks default to pd-balanced, which is SSD-backed and
+						// counts against the small SSD_TOTAL_GB quota (500GB/region).
+						// At high parallelism that caps us at ~16 VMs. Use pd-standard
+						// (HDD, billed to the roomy DISKS_TOTAL_GB quota) where the
+						// machine family allows it; c3/c4 require an SSD-class boot disk.
+						bootDiskType := "pd-standard"
+						if strings.Contains(machineType, "c3-") || strings.Contains(machineType, "c4-") {
+							bootDiskType = "pd-balanced"
+						}
+						policy["bootDisk"] = map[string]interface{}{
+							"type":   bootDiskType,
+							"sizeGb": "30",
+						}
 						return policy
 					}(),
 				},
