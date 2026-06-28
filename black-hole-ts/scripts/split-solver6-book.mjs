@@ -231,6 +231,12 @@ async function main() {
     addEntry(hash, prefix, ply, line);
   }
 
+  // The base book is complete through this ply; the ply-5 layer merged below is
+  // partial. Consumers that need an exact (not partial) frontier — the AI's
+  // live-solver cutoff and the early-ply book-backed bridge — must key off this
+  // depth, while hints can use the full maxPly (which includes the partial ply).
+  const completeMaxPly = plyRange.max;
+
   const ply5Added = await mergeResults(options.results, options.prefixLength, addEntry);
   let minPly = plyRange.min;
   let maxPly = plyRange.max;
@@ -253,11 +259,12 @@ async function main() {
     totalBytes,
     minPly,
     maxPly,
+    completeMaxPly,
     shards,
   };
   await writeFile(path.join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 
-  console.log(`Wrote ${Object.keys(shards).length} shard(s), ${totalEntries} entries (${ply5Added} merged from ply-5 task results, plies ${minPly}-${maxPly}) to ${path.relative(process.cwd(), outDir)}`);
+  console.log(`Wrote ${Object.keys(shards).length} shard(s), ${totalEntries} entries (${ply5Added} merged from ply-5 task results; complete through ply ${completeMaxPly}, partial to ply ${maxPly}) to ${path.relative(process.cwd(), outDir)}`);
 }
 
 main().catch((error) => {

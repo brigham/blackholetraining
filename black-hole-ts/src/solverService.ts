@@ -37,7 +37,10 @@ export type SolverMoveSource = "book" | "minmax";
 
 export interface BookDepth {
     minPly: number;
+    /** Deepest ply with any book coverage (may be partial at this ply). */
     maxPly: number;
+    /** Deepest ply the book covers completely; <= maxPly when the top ply is partial. */
+    completeMaxPly: number;
 }
 
 export interface SolverMoveResult {
@@ -123,13 +126,18 @@ export function getSolver6BookDepth(): Promise<BookDepth | null> {
                 if (!response.ok) {
                     return null;
                 }
-                const manifest = await response.json() as { minPly?: unknown; maxPly?: unknown };
+                const manifest = await response.json() as { minPly?: unknown; maxPly?: unknown; completeMaxPly?: unknown };
                 const minPly = manifest.minPly;
                 const maxPly = manifest.maxPly;
                 if (!Number.isInteger(minPly) || !Number.isInteger(maxPly)) {
                     return null;
                 }
-                return { minPly: minPly as number, maxPly: maxPly as number };
+                // Older manifests predate the partial top ply: treat the whole
+                // book as complete.
+                const completeMaxPly = Number.isInteger(manifest.completeMaxPly)
+                    ? manifest.completeMaxPly as number
+                    : maxPly as number;
+                return { minPly: minPly as number, maxPly: maxPly as number, completeMaxPly };
             })
             .catch(() => null);
     }

@@ -88,17 +88,23 @@ async function chooseAIMove(
     }
 
     const depth = await getSolver6BookDepth();
-    if (depth && board.filled > depth.maxPly) {
+    // Use completeMaxPly, not maxPly: the top book ply can be partial, so a
+    // direct miss there (handled above) must fall through to the live solver
+    // rather than be treated as in-book. Beyond the fully-covered frontier the
+    // solver is the only correct source.
+    if (depth && board.filled > depth.completeMaxPly) {
         const result = await getSolverMoveResult(board, limits);
         return result ? { move: result.move, source: result.source, score: result.score, limitAborted: result.limitAborted, earlyCutoff: result.earlyCutoff } : null;
     }
 
     // TEMPORARY (early-ply book bridge): until the book covers plies below
     // maxPly, derive opening moves by backing book scores up a shallow minimax
-    // instead of playing random. Remove this block and bookBackedOpening.ts once
-    // the early plies land in the book (expected 2026-06-25).
+    // instead of playing random. Leaves must sit on the fully-covered frontier
+    // (completeMaxPly) or the bridge's all-or-nothing rule collapses against the
+    // partial top ply. Remove this block and bookBackedOpening.ts once the early
+    // plies land in the book (expected 2026-06-25).
     if (depth) {
-        const backed = await getBookBackedMoveResult(board, depth.maxPly);
+        const backed = await getBookBackedMoveResult(board, depth.completeMaxPly);
         if (backed) {
             return { move: backed.move, source: backed.source, score: backed.score };
         }
