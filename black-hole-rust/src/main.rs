@@ -275,7 +275,7 @@ fn run_worker(
     reset_stats();
 
     let next_job = Arc::new(AtomicUsize::new(0));
-    let book_entries = Arc::new(Mutex::new(vec![None; num_positions]));
+    let task_states_arc = Arc::new(task_states.to_vec());
     let completed = Arc::new(AtomicUsize::new(0));
     let last_report = Arc::new(Mutex::new(Instant::now()));
     let report_period = std::time::Duration::from_secs(15);
@@ -283,14 +283,14 @@ fn run_worker(
     let mut handles = Vec::with_capacity(workers_count);
 
     for _ in 0..workers_count {
-        let task_states = task_states.to_vec();
+        let task_states = Arc::clone(&task_states_arc);
         let next_job = Arc::clone(&next_job);
-        let book_entries = Arc::clone(&book_entries);
         let completed = Arc::clone(&completed);
         let last_report = Arc::clone(&last_report);
         let tt = Arc::clone(&tt);
 
         let handle = std::thread::spawn(move || {
+            let mut local_results = Vec::new();
             let mut worker_board;
             let mut stats = SearchStats::new();
 
@@ -344,10 +344,7 @@ fn run_worker(
                     use_win_loss: win_loss,
                 };
 
-                {
-                    let mut lock = book_entries.lock().unwrap();
-                    lock[j_idx] = Some(entry);
-                }
+                local_results.push((j_idx, entry));
 
                 let compl = completed.fetch_add(1, Ordering::SeqCst) + 1;
                 let total_nodes = NODES.load(Ordering::Relaxed);
@@ -386,13 +383,19 @@ fn run_worker(
                 }
             }
             stats.flush();
+            local_results
         });
         handles.push(handle);
     }
 
+    let mut final_entries_opt = vec![None; num_positions];
     for h in handles {
-        h.join().unwrap();
+        let local_results = h.join().unwrap();
+        for (j_idx, entry) in local_results {
+            final_entries_opt[j_idx] = Some(entry);
+        }
     }
+    let final_entries = final_entries_opt.into_iter().map(|e| e.unwrap()).collect::<Vec<_>>();
 
     let elapsed = start_time.elapsed();
     let total_nodes = NODES.load(Ordering::Relaxed);
@@ -430,8 +433,6 @@ fn run_worker(
         "tt_hits": hits,
         "tt_hit_rate": hit_rate
     }));
-
-    let final_entries = book_entries.lock().unwrap().iter().map(|e| e.clone().unwrap()).collect::<Vec<_>>();
 
     let result = TaskResult {
         task_index: task_idx_usize,
