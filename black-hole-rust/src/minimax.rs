@@ -21,10 +21,20 @@ const TT_TYPE_SHIFT: u32 = 8;
 const TT_MOVE_SHIFT: u32 = 10;
 const TT_TAG_SHIFT: u32 = 15;
 
+const STATIC_MOVE_MASKS: [u32; 21] = {
+    let mut masks = [0u32; 21];
+    let mut idx = 0;
+    while idx < 21 {
+        masks[idx] = 1 << crate::tables::STATIC_MOVE_ORDER[idx];
+        idx += 1;
+    }
+    masks
+};
+
 pub struct TranspositionTable {
     table: Vec<AtomicU64>,
     index_bits: u32,
-    size: usize,
+    mask: u64,
 }
 
 impl TranspositionTable {
@@ -34,17 +44,23 @@ impl TranspositionTable {
         for _ in 0..size {
             table.push(AtomicU64::new(0));
         }
+        let mask = size as u64 - 1;
         Self {
             table,
             index_bits,
-            size,
+            mask,
         }
     }
 
     #[inline]
-    pub fn load(&self, idx: usize) -> Option<TTEntry> {
+    pub fn load(&self, idx: usize, hash: u64) -> Option<TTEntry> {
         let w = self.table[idx].load(Ordering::Relaxed);
         if w == 0 {
+            return None;
+        }
+        let tag = hash >> self.index_bits;
+        let stored_tag = w >> TT_TAG_SHIFT;
+        if stored_tag != tag {
             return None;
         }
         let score = w as u8 as i8;
@@ -56,7 +72,6 @@ impl TranspositionTable {
             _ => return None,
         };
         let best_move = ((w >> TT_MOVE_SHIFT) & 0x1f) as u8 as i8 - 1;
-        let hash = ((w >> TT_TAG_SHIFT) << self.index_bits) | (idx as u64);
         Some(TTEntry {
             hash,
             score,
@@ -79,7 +94,7 @@ impl TranspositionTable {
 
     #[inline(always)]
     pub fn index(&self, hash: u64) -> usize {
-        (hash % self.size as u64) as usize
+        (hash & self.mask) as usize
     }
 }
 
@@ -220,13 +235,15 @@ pub fn minimax(
     let filled = b.filled as usize;
     stats.local_nodes_at_depth[filled] += 1;
 
-    if stats.local_nodes >= 4096 {
-        stats.flush();
+    if stats.local_nodes & 4095 == 0 {
         if state.limits.limit_seconds > 0.0 && !state.aborted {
             if state.start_time.elapsed().as_secs_f64() > state.limits.limit_seconds {
                 state.aborted = true;
             }
         }
+    }
+    if stats.local_nodes >= 2_000_000 {
+        stats.flush();
     }
     if state.aborted {
         return (0, true);
@@ -252,24 +269,22 @@ pub fn minimax(
     stats.local_tt_at_depth[filled].probes += 1;
     let mut tt_move = -1i8;
 
-    if let Some(entry) = tt.load(idx) {
-        if entry.hash == hash {
-            stats.local_tt_at_depth[filled].hits += 1;
-            if entry.entry_type == NodeType::Beta {
-                tt_move = entry.best_move;
-            }
-            if entry.entry_type == NodeType::Exact {
-                stats.local_tt_at_depth[filled].cutoffs += 1;
-                return (entry.score as i16, false);
-            }
-            if entry.entry_type == NodeType::Alpha && (entry.score as i16) <= alpha {
-                stats.local_tt_at_depth[filled].cutoffs += 1;
-                return (entry.score as i16, false);
-            }
-            if entry.entry_type == NodeType::Beta && (entry.score as i16) >= beta {
-                stats.local_tt_at_depth[filled].cutoffs += 1;
-                return (entry.score as i16, false);
-            }
+    if let Some(entry) = tt.load(idx, hash) {
+        stats.local_tt_at_depth[filled].hits += 1;
+        if entry.entry_type == NodeType::Beta {
+            tt_move = entry.best_move;
+        }
+        if entry.entry_type == NodeType::Exact {
+            stats.local_tt_at_depth[filled].cutoffs += 1;
+            return (entry.score as i16, false);
+        }
+        if entry.entry_type == NodeType::Alpha && (entry.score as i16) <= alpha {
+            stats.local_tt_at_depth[filled].cutoffs += 1;
+            return (entry.score as i16, false);
+        }
+        if entry.entry_type == NodeType::Beta && (entry.score as i16) >= beta {
+            stats.local_tt_at_depth[filled].cutoffs += 1;
+            return (entry.score as i16, false);
         }
     }
 
@@ -296,8 +311,13 @@ pub fn minimax(
         }
 
         if beta > alpha {
-            for &i in &crate::tables::STATIC_MOVE_ORDER {
-                if i == tt_move || (mask & (1 << i)) == 0 {
+            for loop_idx in 0..21 {
+                let i = crate::tables::STATIC_MOVE_ORDER[loop_idx];
+                if i == tt_move {
+                    continue;
+                }
+                let move_mask = STATIC_MOVE_MASKS[loop_idx];
+                if (mask & move_mask) == 0 {
                     continue;
                 }
                 b.play(i);
@@ -336,8 +356,13 @@ pub fn minimax(
         }
 
         if beta > alpha {
-            for &i in &crate::tables::STATIC_MOVE_ORDER {
-                if i == tt_move || (mask & (1 << i)) == 0 {
+            for loop_idx in 0..21 {
+                let i = crate::tables::STATIC_MOVE_ORDER[loop_idx];
+                if i == tt_move {
+                    continue;
+                }
+                let move_mask = STATIC_MOVE_MASKS[loop_idx];
+                if (mask & move_mask) == 0 {
                     continue;
                 }
                 b.play(i);
@@ -443,8 +468,10 @@ pub fn evaluate_moves(
     let mask = b.mask;
     let mut out = Vec::with_capacity(21);
 
-    for &i in &crate::tables::STATIC_MOVE_ORDER {
-        if (mask & (1 << i)) == 0 {
+    for loop_idx in 0..21 {
+        let i = crate::tables::STATIC_MOVE_ORDER[loop_idx];
+        let move_mask = STATIC_MOVE_MASKS[loop_idx];
+        if (mask & move_mask) == 0 {
             continue;
         }
         b.play(i);
