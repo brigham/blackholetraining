@@ -20,6 +20,8 @@ import (
 	"github.com/brigham/blackholetraining/black-hole-go/pkg/blackhole"
 )
 
+var gitCommit = "unknown"
+
 type TaskResult struct {
 	TaskIndex      int                   `json:"task_index"`
 	Nodes          uint64                `json:"nodes"`
@@ -29,6 +31,7 @@ type TaskResult struct {
 	ElapsedSeconds float64               `json:"elapsed_seconds"`
 	Entries        []blackhole.BookEntry `json:"entries"`
 	Provenance     string                `json:"provenance,omitempty"`
+	Commit         string                `json:"commit,omitempty"`
 }
 
 func main() {
@@ -326,6 +329,7 @@ func runWorker(taskIdx, totalTasks int, bucket, localDir string, numWorkers int,
 		ElapsedSeconds: elapsed.Seconds(),
 		Entries:        bookEntries,
 		Provenance:     "go",
+		Commit:         gitCommit,
 	}
 
 	filename := fmt.Sprintf("task_%d.json", taskIdx)
@@ -595,6 +599,7 @@ func runStatus(bucket string, totalTasks int) {
 		TotalHits    uint64
 		TotalCutoffs uint64
 		TotalElapsed float64
+		Commits      map[string]int
 	}
 
 	statsMap := make(map[string]*ProvStats)
@@ -616,9 +621,13 @@ func runStatus(bucket string, totalTasks int) {
 			if p == "" {
 				p = "go"
 			}
+			c := res.Commit
+			if c == "" {
+				c = "unknown"
+			}
 			s, ok := statsMap[p]
 			if !ok {
-				s = &ProvStats{}
+				s = &ProvStats{Commits: make(map[string]int)}
 				statsMap[p] = s
 			}
 			s.Count++
@@ -627,6 +636,7 @@ func runStatus(bucket string, totalTasks int) {
 			s.TotalHits += res.TTHits
 			s.TotalCutoffs += res.TTCutoffs
 			s.TotalElapsed += res.ElapsedSeconds
+			s.Commits[c]++
 			parsedCount++
 		}
 	}
@@ -638,6 +648,12 @@ func runStatus(bucket string, totalTasks int) {
 			totalElapsed += s.TotalElapsed
 			fmt.Printf("\n--- Provenance: %s ---\n", strings.ToUpper(p))
 			fmt.Printf("  Tasks Completed: %d\n", s.Count)
+			var commitList []string
+			for commitHash, count := range s.Commits {
+				commitList = append(commitList, fmt.Sprintf("%s (%d tasks)", commitHash, count))
+			}
+			sort.Strings(commitList)
+			fmt.Printf("  Commits: %s\n", strings.Join(commitList, ", "))
 			fmt.Printf("  Total Nodes Searched: %d\n", s.TotalNodes)
 			fmt.Printf("  Average Task Duration: %s\n", time.Duration(avgElapsed*float64(time.Second)).Round(time.Second))
 			if s.TotalProbes > 0 {
@@ -844,7 +860,14 @@ func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks
 		fmt.Println("Copied Rust binary successfully to bin/solve_v4_linux")
 	} else {
 		fmt.Println("=== 1. Building solve_v4 for Linux (amd64) ===")
-		buildCmd := exec.Command("go", "build", "-o", "bin/solve_v4_linux", "./cmd/solve_v4")
+		gitCmd := exec.Command("git", "rev-parse", "--short", "HEAD")
+		var hash string
+		if out, err := gitCmd.Output(); err == nil {
+			hash = strings.TrimSpace(string(out))
+		} else {
+			hash = "unknown"
+		}
+		buildCmd := exec.Command("go", "build", "-ldflags", fmt.Sprintf("-X main.gitCommit=%s", hash), "-o", "bin/solve_v4_linux", "./cmd/solve_v4")
 		buildCmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64")
 		if output, err := buildCmd.CombinedOutput(); err != nil {
 			fmt.Printf("Build failed: %v\nOutput:\n%s\n", err, string(output))

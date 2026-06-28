@@ -9,11 +9,14 @@ all: build
 
 build: $(NATIVE_CMDS)
 
+GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+LDFLAGS := -X main.gitCommit=$(GIT_COMMIT)
+
 $(BIN_DIR):
 	mkdir -p $(BIN_DIR)
 
 $(NATIVE_CMDS): | $(BIN_DIR)
-	$(GO) build -o $(BIN_DIR)/$@ ./cmd/$@
+	$(GO) build -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$@ ./cmd/$@
 
 wasm: | $(BIN_DIR)
 	GOOS=js GOARCH=wasm $(GO) build -tags smallgame -o $(BIN_DIR)/solver.wasm ./cmd/wasm

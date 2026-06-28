@@ -15,6 +15,8 @@ use minimax::{
     NODES, NODES_AT_DEPTH, TT_PROBES_AT_DEPTH, TT_HITS_AT_DEPTH, TT_CUTOFFS_AT_DEPTH, MoveScore
 };
 
+const GIT_COMMIT: &str = env!("GIT_COMMIT");
+
 #[derive(Parser, Debug)]
 #[command(name = "solve_v4", about = "Black Hole Opening Book Solver")]
 struct Args {
@@ -85,6 +87,8 @@ pub struct TaskResult {
     pub entries: Vec<BookEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provenance: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }
 
 fn main() {
@@ -438,6 +442,7 @@ fn run_worker(
         elapsed_seconds: elapsed.as_secs_f64(),
         entries: final_entries,
         provenance: Some("rust".to_string()),
+        commit: Some(GIT_COMMIT.to_string()),
     };
 
     let filename = format!("task_{}.json", task_idx);
@@ -728,7 +733,6 @@ fn run_status(bucket: &str, total_tasks: usize) {
     let entries = std::fs::read_dir(local_cache).unwrap();
     let mut parsed_count = 0;
 
-    #[derive(Default)]
     struct ProvStats {
         count: usize,
         total_nodes: u64,
@@ -736,6 +740,21 @@ fn run_status(bucket: &str, total_tasks: usize) {
         total_hits: u64,
         total_cutoffs: u64,
         total_elapsed: f64,
+        commits: HashMap<String, usize>,
+    }
+
+    impl Default for ProvStats {
+        fn default() -> Self {
+            Self {
+                count: 0,
+                total_nodes: 0,
+                total_probes: 0,
+                total_hits: 0,
+                total_cutoffs: 0,
+                total_elapsed: 0.0,
+                commits: HashMap::new(),
+            }
+        }
     }
 
     let mut stats_map: HashMap<String, ProvStats> = HashMap::new();
@@ -751,6 +770,7 @@ fn run_status(bucket: &str, total_tasks: usize) {
         if let Ok(data) = std::fs::read_to_string(&path) {
             if let Ok(res) = serde_json::from_str::<TaskResult>(&data) {
                 let p = res.provenance.clone().unwrap_or_else(|| "go".to_string());
+                let c = res.commit.clone().unwrap_or_else(|| "unknown".to_string());
                 let entry = stats_map.entry(p).or_default();
                 entry.count += 1;
                 entry.total_nodes += res.nodes;
@@ -758,6 +778,7 @@ fn run_status(bucket: &str, total_tasks: usize) {
                 entry.total_hits += res.tt_hits;
                 entry.total_cutoffs += res.tt_cutoffs;
                 entry.total_elapsed += res.elapsed_seconds;
+                *entry.commits.entry(c).or_default() += 1;
                 parsed_count += 1;
             }
         }
@@ -770,6 +791,9 @@ fn run_status(bucket: &str, total_tasks: usize) {
             total_elapsed += s.total_elapsed;
             println!("\n--- Provenance: {} ---", p.to_uppercase());
             println!("  Tasks Completed: {}", s.count);
+            let mut commit_strs: Vec<String> = s.commits.iter().map(|(k, v)| format!("{} ({} tasks)", k, v)).collect();
+            commit_strs.sort();
+            println!("  Commits: {}", commit_strs.join(", "));
             println!("  Total Nodes Searched: {}", s.total_nodes);
             if s.total_probes > 0 {
                 println!("  Aggregated TT Hit Rate: {:.1}% (Hits: {})", (s.total_hits as f64 * 100.0) / (s.total_probes as f64), s.total_hits);
