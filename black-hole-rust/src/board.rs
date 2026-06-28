@@ -19,7 +19,6 @@ pub struct Board {
     pub score: i16,
     pub mask: u32,
     pub hashes: [u64; SYMMETRY_COUNT],
-    pub placed_neighbors_sum: [i16; CELL_COUNT],
 }
 
 #[inline(always)]
@@ -53,7 +52,6 @@ impl Board {
             score: 0,
             mask: (1 << CELL_COUNT) - 1,
             hashes,
-            placed_neighbors_sum: [0; CELL_COUNT],
         }
     }
 
@@ -88,7 +86,6 @@ impl Board {
             unsafe {
                 let ptr = self.open_count.get_unchecked_mut(n_idx);
                 *ptr -= 1;
-                *self.placed_neighbors_sum.get_unchecked_mut(n_idx) += self.next_move as i16;
 
                 if *ptr == 0 {
                     let n_val = *self.cells.get_unchecked(n_idx);
@@ -174,7 +171,6 @@ impl Board {
                     }
                 }
                 *self.open_count.get_unchecked_mut(n_idx) += 1;
-                *self.placed_neighbors_sum.get_unchecked_mut(n_idx) -= self.next_move as i16;
             }
         }
 
