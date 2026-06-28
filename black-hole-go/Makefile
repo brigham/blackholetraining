@@ -3,7 +3,7 @@ BIN_DIR := bin
 
 NATIVE_CMDS := blackhole bookviz evaluate_position perf play solve solve_v2 solve_v3 solve_v4 test_neighbors
 
-.PHONY: all build help clean test wasm linux linux_v4 $(NATIVE_CMDS)
+.PHONY: all build help clean test wasm linux linux_v4 deploy-v4 describe-v4 status-v4 $(NATIVE_CMDS)
 
 all: build
 
@@ -27,6 +27,15 @@ linux: | $(BIN_DIR)
 linux_v4: | $(BIN_DIR)
 	GOOS=linux GOARCH=amd64 $(GO) build -o $(BIN_DIR)/solve_v4_linux ./cmd/solve_v4
 
+deploy-v4: solve_v4
+	./scripts/deploy_v4.sh
+
+describe-v4:
+	./scripts/manage_v4.sh describe
+
+status-v4:
+	./scripts/manage_v4.sh status
+
 test:
 	$(GO) test ./...
 
@@ -40,5 +49,8 @@ help:
 	@printf '                      Build one native command into $(BIN_DIR)/\n'
 	@printf '  wasm                Build cmd/wasm into $(BIN_DIR)/solver.wasm\n'
 	@printf '  linux               Build cmd/solve_v3 for linux/amd64 into $(BIN_DIR)/solve_linux\n'
+	@printf '  deploy-v4           Build and deploy solve_v4 using scripts/solve_v4.env\n'
+	@printf '  describe-v4         Describe the configured GCP Batch job\n'
+	@printf '  status-v4           Show solve_v4 result progress for the configured bucket\n'
 	@printf '  test                Run go test ./...\n'
 	@printf '  clean               Remove $(BIN_DIR)/\n'

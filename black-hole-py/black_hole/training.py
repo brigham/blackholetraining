@@ -27,6 +27,7 @@ from black_hole.bots import convert_legacy_move
 
 
 PROVENANCE_SCHEMA_VERSION = 2
+PENDING_RUN_PATH = Path("models/pending_run.json")
 
 
 class OpponentPoolManager(gym.Wrapper):
@@ -557,6 +558,36 @@ def capture_invocation(argv: Optional[list[str]] = None) -> dict:
         "canonical_command": shlex.join(executable_argv),
         "recommended_replay_command": shlex.join(["uv", "run", *process_argv]),
     }
+
+
+def save_pending_invocation(
+    args: Namespace,
+    argv: Optional[list[str]] = None,
+    out_path: Optional[Path] = None,
+) -> Path:
+    """Atomically record a training command before long-running work begins."""
+    path = Path(out_path) if out_path is not None else PENDING_RUN_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pending = {
+        "schema_version": 1,
+        "status": "pending",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "arguments": vars(args).copy(),
+        "invocation": capture_invocation(argv),
+    }
+    temporary_path = path.with_suffix(path.suffix + ".tmp")
+    with temporary_path.open("w") as destination:
+        json.dump(pending, destination, indent=2)
+        destination.write("\n")
+    os.replace(temporary_path, path)
+    print(f"Pending invocation saved to {path}")
+    return path
+
+
+def clear_pending_invocation(path: Optional[Path] = None) -> None:
+    """Remove the write-ahead invocation after train2 exits successfully."""
+    pending_path = Path(path) if path is not None else PENDING_RUN_PATH
+    pending_path.unlink(missing_ok=True)
 
 
 def save_provenance(

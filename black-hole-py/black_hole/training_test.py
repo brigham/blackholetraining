@@ -139,6 +139,24 @@ def test_save_provenance_records_replay_information(tmp_path, monkeypatch):
     assert saved["runtime"]["python"] == "test"
 
 
+def test_pending_invocation_is_written_atomically_and_can_be_cleared(tmp_path):
+    path = tmp_path / "models" / "pending_run.json"
+    args = make_args(total_timesteps=123, seed=17)
+    argv = ["train2.py", "--total-timesteps", "123", "--seed", "17"]
+
+    saved_path = training.save_pending_invocation(args, argv=argv, out_path=path)
+
+    assert saved_path == path
+    saved = json.loads(path.read_text())
+    assert saved["status"] == "pending"
+    assert saved["arguments"]["total_timesteps"] == 123
+    assert saved["invocation"]["argv"] == argv
+    assert not path.with_suffix(".json.tmp").exists()
+
+    training.clear_pending_invocation(path)
+    assert not path.exists()
+
+
 def test_provenance_arg_preserves_false_values():
     provenance = {"hyperparameters": {"sparse_scoring": False}}
 

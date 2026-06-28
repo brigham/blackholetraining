@@ -31,3 +31,23 @@ cd black_hole_env
 pip install -e .
 ```
 
+## Replaying training runs
+
+`train2.py` records its command immediately in `models/pending_run.json`. The
+pending file remains after an interrupted run and is removed after a successful
+run; completed model JSON files retain the same invocation permanently.
+
+Replay the newest recorded command:
+
+```shell
+make train-last
+```
+
+Replay a particular model's command:
+
+```shell
+make replay-training MODEL=models/maskable_ppo_2_black_hole_model_v2aa.json
+```
+
+To inspect without executing, run
+`uv run scripts/replay_training.py --latest --print-only`.

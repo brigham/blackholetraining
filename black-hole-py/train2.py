@@ -21,7 +21,8 @@ from black_hole.training import (
     OpponentPoolManager, load_opponents, make_opponent_callback,
     add_common_train_args, setup_video_output, run_inference_loop, save_provenance,
     resolve_model_name, SelfPlaySnapshotCallback, LadderEvalCallback,
-    get_effective_opponent_configuration,
+    get_effective_opponent_configuration, save_pending_invocation,
+    clear_pending_invocation,
 )
 
 N_ENVS = 8
@@ -83,6 +84,8 @@ def main():
     args = parser.parse_args()
     if args.ladder_eval_rounds < 2 or args.ladder_eval_rounds % 2 != 0:
         parser.error("--ladder-eval-rounds must be a positive even number")
+
+    save_pending_invocation(args)
 
     model_name = resolve_model_name(args, "maskable_ppo_2_black_hole_model")
     print(f"Model will be saved as: {model_name}")
@@ -262,6 +265,7 @@ def main():
     run_inference_loop(inf_env, model, args)
 
     run.finish()
+    clear_pending_invocation()
 
 
 if __name__ == '__main__':

@@ -76,6 +76,23 @@ Submit the job to GCP using the unified Go binary:
 ```
 This command builds the Linux binary, uploads it to GCS, and queues your job on Google Cloud Batch. Batch automatically provisions Spot VMs, processes your tasks, and shuts them down when done.
 
+For a reproducible deployment, edit the committed configuration in
+`scripts/solve_v4.env`, commit it, and run:
+
+```bash
+make deploy-v4
+```
+
+Environment variables can temporarily override individual settings without
+editing the file, such as `SOLVE_V4_PARALLELISM=10 make deploy-v4`.
+
+The same configuration stores the current Batch job ID and result bucket:
+
+```bash
+make describe-v4
+make status-v4
+```
+
 ### Step 2: Monitor the Run
 - **GCP Console**: View task groups, running VMs, and task state in the Google Cloud Batch console.
 - **GCP Logging**: Search and filter live worker progress reports in the GCP Logs Explorer.
@@ -110,4 +127,3 @@ The compiled book will contain the complete solved game tree for plies 0 to 5.
 | `--output` | `book_v4.jsonl` | Output file path for compile mode. |
 | `--workers` | `0` | Number of concurrent local CPU threads to use. `0` defaults to `runtime.NumCPU()`. |
 | `--win-loss` | `false` | If true, solves for Win/Loss/Draw margin `[-1, 1]` instead of exact points. |
-
