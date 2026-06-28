@@ -1,5 +1,4 @@
 import argparse
-import os
 from datetime import datetime
 from pathlib import Path
 
@@ -78,10 +77,12 @@ def main():
                         help="ParameterizableBot starting_depth used for best-model selection "
                              "(lower = stronger; depth 6 solves from ~10 empty cells).")
     parser.add_argument("--ladder-eval-rounds", type=int, default=30,
-                        help="Rounds per ladder eval (higher = less noisy selection).")
+                        help="Even number of rounds per ladder eval; split equally between P1/P2.")
     parser.add_argument("--ladder-eval-freq", type=int, default=50_000,
                         help="Env steps between ladder evals / best-model checks.")
     args = parser.parse_args()
+    if args.ladder_eval_rounds < 2 or args.ladder_eval_rounds % 2 != 0:
+        parser.error("--ladder-eval-rounds must be a positive even number")
 
     model_name = resolve_model_name(args, "maskable_ppo_2_black_hole_model")
     print(f"Model will be saved as: {model_name}")
@@ -170,6 +171,15 @@ def main():
         callbacks = CallbackList([eval_callback, selfplay_callback, ladder_callback, wandb_callback])
 
         model.learn(args.total_timesteps, callback=callbacks)
+        if ladder_callback.best_model_saved:
+            model = MaskablePPO.load(
+                ladder_callback.saved_model_path,
+                env=env,
+                tensorboard_log="./logs/tensorboard/",
+                seed=args.seed,
+            )
+            print(f"Selected best ladder checkpoint from step "
+                  f"{ladder_callback.best_timestep} for final output.")
         model.save(f"models/{model_name}")
         print(f"Model saved successfully to models/{model_name}.zip")
 
@@ -209,6 +219,11 @@ def main():
                     "depth": args.ladder_eval_depth,
                     "rounds": args.ladder_eval_rounds,
                     "frequency": args.ladder_eval_freq,
+                    "selected_checkpoint_timestep": ladder_callback.best_timestep,
+                    "selected_rank": (
+                        list(ladder_callback.best_rank)
+                        if ladder_callback.best_model_saved else None
+                    ),
                 },
             },
         )
@@ -223,9 +238,8 @@ def main():
 
         artifact = wandb.Artifact(name=model_name, type="model", metadata=provenance)
         artifact.add_file(f"models/{model_name}.zip")
-        best_model_path = "logs/best_model2/best_model.zip"
-        if os.path.exists(best_model_path):
-            artifact.add_file(best_model_path, name="best_model.zip")
+        if ladder_callback.best_model_saved:
+            artifact.add_file(ladder_callback.saved_model_path, name="best_model.zip")
         run.log_artifact(artifact, aliases=["latest"])
 
     print("Starting inference loop...")
