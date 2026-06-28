@@ -112,7 +112,10 @@ const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNam
                 )}
             </div>
             {showUndoButton &&
-                <><button onClick={handleUndo} disabled={!canPlay || board.filled === 0}>Undo</button></>}
+                // canPlay is false once the game is over, but undo must still
+                // work then (taking back the final move); it's only unsafe
+                // mid-AI-turn, which game-over isn't.
+                <><button onClick={handleUndo} disabled={(!canPlay && !gameOver) || board.filled === 0}>Undo</button></>}
             <BoardView board={board} onCellClick={handleCellClick} hints={hints} hintsPending={hintsPending} showHintValues={showHintValues} canPlay={canPlay}/>
         </>
     );
