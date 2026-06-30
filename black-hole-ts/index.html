@@ -8,9 +8,77 @@
     <meta name="description" content="A strategic board game played against a reinforcement learning AI." />
     <meta name="theme-color" content="#000000" />
     <link rel="apple-touch-icon" href="/pwa-192x192.png" />
+    <style>
+      .pre-react-splash {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 1rem;
+        box-sizing: border-box;
+        min-height: 100vh;
+        min-height: 100svh;
+        padding: 2rem;
+        color: #08060d;
+        background: #fff;
+        font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+        text-align: center;
+      }
+
+      .pre-react-splash__logo {
+        width: 4rem;
+        height: 4rem;
+      }
+
+      .pre-react-splash__title {
+        margin: 0;
+        font-size: 2rem;
+        font-weight: 500;
+      }
+
+      .pre-react-splash__progress {
+        display: flex;
+        gap: 0.4rem;
+        color: #863bff;
+        font-size: 1.5rem;
+        line-height: 1;
+      }
+
+      .pre-react-splash__progress span {
+        animation: pre-react-pulse 1.2s ease-in-out infinite;
+      }
+
+      .pre-react-splash__progress span:nth-child(2) { animation-delay: 0.15s; }
+      .pre-react-splash__progress span:nth-child(3) { animation-delay: 0.3s; }
+
+      @keyframes pre-react-pulse {
+        0%, 100% { opacity: 0.2; }
+        50% { opacity: 1; }
+      }
+
+      @media (prefers-color-scheme: dark) {
+        .pre-react-splash {
+          color: #f3f4f6;
+          background: #16171d;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .pre-react-splash__progress span { animation: none; }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="pre-react-splash" role="status" aria-label="Loading Black Hole Game">
+        <img class="pre-react-splash__logo" src="/favicon.svg" alt="" />
+        <h1 class="pre-react-splash__title">Black Hole Game</h1>
+        <div class="pre-react-splash__progress" aria-hidden="true">
+          <span>·</span><span>·</span><span>·</span>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

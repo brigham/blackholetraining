@@ -69,13 +69,14 @@ function emptyCells(board: Board): [number, number][] {
 // Stable empty result so renders without hints don't churn referential identity.
 const EMPTY_HINTS: Map<string, Hint> = new Map();
 const IDLE: HintState = { hints: EMPTY_HINTS, pending: false };
+const WAITING: HintState = { hints: EMPTY_HINTS, pending: true };
 
 /**
  * Computes per-cell W/D/L hints for the side to move, using the opening book
  * where it covers the position and the perfect solver otherwise. Book results
  * arrive all at once; live solves fill in cell by cell, with `pending` true
- * until the last cell resolves. Returns IDLE while disabled, before either
- * source applies, or for a stale board.
+ * until the last cell resolves. Returns WAITING as soon as a source applies,
+ * before its first result arrives, and IDLE while disabled or unsupported.
  */
 export function useSolverHints(board: Board, enabled: boolean): HintState {
     // Results are tagged with the board they were computed for, so stale hints
@@ -139,6 +140,7 @@ export function useSolverHints(board: Board, enabled: boolean): HintState {
                 }
             }
             if (!liveOk) {
+                setResult({ board, state: IDLE });
                 return;
             }
 
@@ -188,6 +190,7 @@ export function useSolverHints(board: Board, enabled: boolean): HintState {
         run().catch((err) => {
             if (!cancelled) {
                 console.error("Failed to compute solver hints:", err);
+                setResult({ board, state: IDLE });
             }
         });
 
@@ -196,5 +199,8 @@ export function useSolverHints(board: Board, enabled: boolean): HintState {
         };
     }, [board, active, bookOk, liveOk]);
 
-    return active && result?.board === board ? result.state : IDLE;
+    if (!active) {
+        return IDLE;
+    }
+    return result?.board === board ? result.state : WAITING;
 }
