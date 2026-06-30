@@ -1,4 +1,4 @@
-import ort from "onnxruntime-web";
+import type {InferenceSession} from "onnxruntime-web";
 import {Board, around} from "./black_hole_game";
 import {MODEL_REGISTRY, type ModelArch, type ModelDifficulty} from "./modelRegistry";
 
@@ -9,18 +9,21 @@ import modelV12Url from "./models/maskable_ppo_black_hole_model_v12.ort?url";
 import modelV30Url from "./models/maskable_ppo_black_hole_model_v30.ort?url";
 import modelGen2Url from "./models/maskable_ppo_2_black_hole_model_v2aa.ort?url";
 
-// Use local WASM files for PWA offline support. 
-// Vite will serve these from the /onnx/ folder.
-// Note: vite-plugin-static-copy preserves the directory structure when pulling from node_modules.
-const base = import.meta.env.BASE_URL.endsWith('/') 
-    ? import.meta.env.BASE_URL 
-    : `${import.meta.env.BASE_URL}/`;
-const wasmPath = `${base}onnx/node_modules/onnxruntime-web/dist/`;
-ort.env.wasm.wasmPaths = wasmPath;
+type OrtRuntime = typeof import("onnxruntime-web/wasm");
+
+// ONNX Runtime is by far the largest JavaScript dependency in the app. Load
+// the CPU/WASM entry only when a model opponent is actually selected; solver,
+// opening-book, and two-player games do not need it.
+let runtimePromise: Promise<OrtRuntime> | null = null;
+
+function getRuntime(): Promise<OrtRuntime> {
+    runtimePromise ??= import("onnxruntime-web/wasm");
+    return runtimePromise;
+}
 
 // Use a module-level variable to hold the promise.
 // This ensures the loading process is only ever started once for the same model.
-let sessionPromise: Promise<ort.InferenceSession> | null = null;
+let sessionPromise: Promise<InferenceSession> | null = null;
 let currentModelPath: string | null = null;
 
 export interface ModelDetails {
@@ -68,15 +71,14 @@ export const MODELS: ModelDetails[] = MODEL_REGISTRY.map(model => {
  * @param modelPath The path to the model to load.
  * @returns A promise that resolves to the InferenceSession.
  */
-export function getModelSession(modelPath: string): Promise<ort.InferenceSession> {
+export function getModelSession(modelPath: string): Promise<InferenceSession> {
     if (sessionPromise && currentModelPath === modelPath) {
         return sessionPromise;
     }
     
     currentModelPath = modelPath;
-    sessionPromise = ort.InferenceSession.create(modelPath, {
-        executionProviders: ['cpu']
-    });
+    sessionPromise = getRuntime().then(({InferenceSession}) =>
+        InferenceSession.create(modelPath, {executionProviders: ['cpu']}));
     
     return sessionPromise;
 }
@@ -88,7 +90,10 @@ export function getModelSession(modelPath: string): Promise<ort.InferenceSession
  * @returns A promise that resolves to the chosen cell [row, col] or null if no move is possible.
  */
 export async function runInference(board: Board, model: ModelDetails): Promise<[number, number] | null> {
-    const session = await getModelSession(model.path);
+    const [runtime, session] = await Promise.all([
+        getRuntime(),
+        getModelSession(model.path),
+    ]);
 
     const handlers = ARCH_HANDLERS[model.arch];
     if (!handlers) {
@@ -96,7 +101,7 @@ export async function runInference(board: Board, model: ModelDetails): Promise<[
     }
 
     // 1. Prepare model input
-    const feeds = handlers.prepareInput(board);
+    const feeds = handlers.prepareInput(board, runtime);
 
     // 2. Run model
     const results = await session.run(feeds);
@@ -106,11 +111,11 @@ export async function runInference(board: Board, model: ModelDetails): Promise<[
 }
 
 interface ArchHandlers {
-    prepareInput: (board: Board) => ort.InferenceSession.OnnxValueMapType;
-    processOutput: (board: Board, results: ort.InferenceSession.ReturnType) => [number, number] | null;
+    prepareInput: (board: Board, runtime: OrtRuntime) => InferenceSession.OnnxValueMapType;
+    processOutput: (board: Board, results: InferenceSession.ReturnType) => [number, number] | null;
 }
 
-function cnnProcessOutput(board: Board, results: ort.InferenceSession.ReturnType): [number, number] | null {
+function cnnProcessOutput(board: Board, results: InferenceSession.ReturnType): [number, number] | null {
     const outputData = results.output.data as Float32Array;
     let bestMove: [number, number] | null = null;
     let maxLogit = -Infinity;
@@ -128,7 +133,7 @@ function cnnProcessOutput(board: Board, results: ort.InferenceSession.ReturnType
 
 const ARCH_HANDLERS: Record<ModelArch, ArchHandlers> = {
     'ARCH_128_x_128': {
-        prepareInput: (board: Board) => {
+        prepareInput: (board: Board, {Tensor}) => {
             // The model expects the board state from the perspective of the current player.
             // The AI (player -1 or 1) needs to see the board from its perspective.
             const sign = board.nextMove();
@@ -138,10 +143,10 @@ const ARCH_HANDLERS: Record<ModelArch, ArchHandlers> = {
                     values.push(sign * board.at(row, col));
                 }
             }
-            const inputTensor = new ort.Tensor('float32', Float32Array.from(values), [1, 21]);
+            const inputTensor = new Tensor('float32', Float32Array.from(values), [1, 21]);
             return {input: inputTensor};
         },
-        processOutput: (board: Board, results: ort.InferenceSession.ReturnType) => {
+        processOutput: (board: Board, results: InferenceSession.ReturnType) => {
             const outputData = results.output.data as Float32Array;
 
             let bestMove: [number, number] | null = null;
@@ -162,7 +167,7 @@ const ARCH_HANDLERS: Record<ModelArch, ArchHandlers> = {
         }
     },
     'ARCH_CNN_23_6_6': {
-        prepareInput: (board: Board) => {
+        prepareInput: (board: Board, {Tensor}) => {
             const result = new Float32Array(23 * 6 * 6);
             
             // Planes matching BlackHolePlaneEnv:
@@ -207,13 +212,13 @@ const ARCH_HANDLERS: Record<ModelArch, ArchHandlers> = {
                 }
             }
 
-            const inputTensor = new ort.Tensor('float32', result, [1, 23, 6, 6]);
+            const inputTensor = new Tensor('float32', result, [1, 23, 6, 6]);
             return {input: inputTensor};
         },
         processOutput: cnnProcessOutput,
     },
     'ARCH_CNN_26_6_6': {
-        prepareInput: (board: Board) => {
+        prepareInput: (board: Board, {Tensor}) => {
             const result = new Float32Array(26 * 6 * 6);
             const getIdx = (p: number, r: number, c: number) => p * 36 + r * 6 + c;
 
@@ -268,7 +273,7 @@ const ARCH_HANDLERS: Record<ModelArch, ArchHandlers> = {
                 }
             }
 
-            const inputTensor = new ort.Tensor('float32', result, [1, 26, 6, 6]);
+            const inputTensor = new Tensor('float32', result, [1, 26, 6, 6]);
             return {input: inputTensor};
         },
         processOutput: cnnProcessOutput,

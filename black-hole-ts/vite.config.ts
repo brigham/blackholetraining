@@ -1,8 +1,6 @@
-import { defineConfig, normalizePath } from 'vite'
+import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
-import { viteStaticCopy } from 'vite-plugin-static-copy'
-import path from 'node:path'
 import { execSync } from 'node:child_process'
 
 // Git short SHA so each telemetry record ties to the exact deployed build
@@ -23,14 +21,6 @@ export default defineConfig({
   },
   plugins: [
     react(),
-    viteStaticCopy({
-      targets: [
-        {
-          src: normalizePath(path.resolve(__dirname, 'node_modules/onnxruntime-web/dist/*.{wasm,mjs}')),
-          dest: 'onnx'
-        }
-      ]
-    }),
     VitePWA({
       registerType: 'prompt',
       includeAssets: ['favicon.svg', 'icons.svg', 'solver.wasm', 'wasm_exec.js', 'smallgame_book.jsonl'],
@@ -61,9 +51,23 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,ort,wasm,mjs,jsonl}'],
+        // Models and ONNX Runtime WASM are fetched and cached on first use.
+        // Solver assets listed in includeAssets remain explicitly precached.
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,jsonl}'],
         globIgnores: ['**/books/solver6/*.jsonl', '**/solver6_book.jsonl'],
         runtimeCaching: [
+          {
+            urlPattern: /\/blackhole\/.*\.(?:ort|wasm)$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'ai-runtime-v1',
+              expiration: {
+                // Four model files plus the ONNX Runtime WASM binary.
+                maxEntries: 5,
+                purgeOnQuotaError: true,
+              },
+            },
+          },
           {
             urlPattern: ({ url }) => url.pathname.includes('/books/solver6/'),
             handler: 'CacheFirst',
@@ -80,7 +84,7 @@ export default defineConfig({
             },
           },
         ],
-        // Increase maximum size for caching large model files and WASM (up to 30MB)
+        // Keep the explicitly precached solver WASM below Workbox's size cap.
         maximumFileSizeToCacheInBytes: 30 * 1024 * 1024,
       }
     })
