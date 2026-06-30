@@ -8,6 +8,7 @@ import Tutorial from "./Tutorial";
 import {type ModelDetails, type Opponent, MODELS} from "./modelService";
 import {buildGameRecord, submitLoss} from "./telemetry";
 import {useSolverHints} from "./useSolverHints";
+import {clearInProgressGame, loadInProgressGame, saveInProgressGame} from "./gamePersistence";
 
 type Page = 'SETUP' | 'TUTORIAL' | 'GAME';
 
@@ -16,17 +17,20 @@ type ConfigureOptions = { 'destination': Page };
 const SMALL_BOARD_ROWS = 5;
 
 function App() {
-    const [boardSize, setBoardSize] = useState<number>(DEFAULT_BOARD_ROWS);
-    const [board, setBoard] = useState(() => new Board(DEFAULT_BOARD_ROWS));
-    const [page, setPage] = useState<Page>('SETUP');
-    const [aiPlayers, setAiPlayers] = useState<(1 | 2)[]>([2]);
-    const [playerName, setPlayerName] = useState('Player');
-    const [sawTutorial, setSawTutorial] = useState(false);
-    const [selectedModel, setSelectedModel] = useState<ModelDetails>(MODELS.find(m => m.difficulty === 'experimental') || MODELS[0]);
-    const [useBookOpponent, setUseBookOpponent] = useState(false);
-    const [allowUndo, setAllowUndo] = useState(false);
-    const [showHints, setShowHints] = useState(false);
-    const [showHintValues, setShowHintValues] = useState(false);
+    const [restoredGame] = useState(loadInProgressGame);
+    const defaultModel = MODELS.find(m => m.difficulty === 'experimental') || MODELS[0];
+    const restoredModel = MODELS.find(model => model.id === restoredGame?.selectedModelId);
+    const [boardSize, setBoardSize] = useState<number>(restoredGame?.board.rows ?? DEFAULT_BOARD_ROWS);
+    const [board, setBoard] = useState(() => restoredGame?.board ?? new Board(DEFAULT_BOARD_ROWS));
+    const [page, setPage] = useState<Page>(restoredGame ? 'GAME' : 'SETUP');
+    const [aiPlayers, setAiPlayers] = useState<(1 | 2)[]>(restoredGame?.aiPlayers ?? [2]);
+    const [playerName, setPlayerName] = useState(restoredGame?.playerName ?? 'Player');
+    const [sawTutorial, setSawTutorial] = useState(Boolean(restoredGame));
+    const [selectedModel, setSelectedModel] = useState<ModelDetails>(restoredModel ?? defaultModel);
+    const [useBookOpponent, setUseBookOpponent] = useState(restoredGame?.useBookOpponent ?? false);
+    const [allowUndo, setAllowUndo] = useState(restoredGame?.allowUndo ?? false);
+    const [showHints, setShowHints] = useState(restoredGame?.showHints ?? false);
+    const [showHintValues, setShowHintValues] = useState(restoredGame?.showHintValues ?? false);
 
     const {
         needRefresh: [needRefresh],
@@ -63,6 +67,22 @@ function App() {
         }
         setBoard(new Board(boardSize));
     }
+
+    useEffect(() => {
+        if (page !== 'GAME' || board.filled === 0 || board.isGameOver()) {
+            clearInProgressGame();
+            return;
+        }
+        saveInProgressGame(board, {
+            aiPlayers,
+            playerName,
+            selectedModelId: selectedModel.id,
+            useBookOpponent,
+            allowUndo,
+            showHints,
+            showHintValues,
+        });
+    }, [board, page, aiPlayers, playerName, selectedModel, useBookOpponent, allowUndo, showHints, showHintValues]);
 
     // Record games where a human beats the model, to help find model weaknesses.
     // Guarded by board identity so each finished game is submitted at most once.
