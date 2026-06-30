@@ -4,8 +4,8 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const DEFAULT_INPUT = 'artifacts/solver6_book.jsonl';
-const DEFAULT_RESULTS = 'artifacts/solver6_results';
+const DEFAULT_INPUT = '../opening-book/book_v3.jsonl';
+const DEFAULT_RESULTS = '../opening-book/results';
 const DEFAULT_OUTPUT = 'public/books/solver6';
 const DEFAULT_SLICE_LENGTH = 3;
 const MANIFEST_NAME = 'manifest-v2.json';

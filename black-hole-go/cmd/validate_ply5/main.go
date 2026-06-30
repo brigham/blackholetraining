@@ -76,8 +76,8 @@ func newGroupStats() *groupStats {
 }
 
 func main() {
-	bookPath := flag.String("book", "../black-hole-ts/artifacts/solver6_book.jsonl", "solve_v3 ply 0..4 book (jsonl)")
-	resultsDir := flag.String("results", "../black-hole-ts/artifacts/solver6_results", "solve_v4 ply-5 task result dir")
+	bookPath := flag.String("book", "../opening-book/book_v3.jsonl", "solve_v3 ply 0..4 book (jsonl)")
+	resultsDir := flag.String("results", "../opening-book/results", "solve_v4 ply-5 task result dir")
 	maxMismatch := flag.Int("max-mismatch", 50, "max detail lines to print per category")
 	flag.Parse()
 

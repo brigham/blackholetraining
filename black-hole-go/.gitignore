@@ -14,7 +14,6 @@
 /bookviz
 
 # Solver output and checkpoints.
-/results/
 /*.log
 /tt*.bin
 /tt*.bin.tmp

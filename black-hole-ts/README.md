@@ -60,11 +60,17 @@ npm run build:solver -- --book
 
 ## 6-Row Opening Book
 
-The 6-row book is too large to serve as one raw JSONL file. Put the raw generated
-book here:
+The 6-row book is too large to serve as one raw JSONL file. Its canonical local
+copy is shared at the repository root:
 
 ```text
-artifacts/solver6_book.jsonl
+opening-book/book_v3.jsonl
+```
+
+Refresh the shared book and ply-5 task results from GCS with:
+
+```sh
+npm run book:download
 ```
 
 Then split it into shards keyed by the final three hash characters (`[13:16]`)
@@ -86,7 +92,7 @@ when available, and exact minmax after the book's max ply.
 Useful splitter options:
 
 ```sh
-npm run split:solver6-book -- --input artifacts/solver6_book.jsonl --out public/books/solver6 --slice-length 3 --force
+npm run split:solver6-book -- --input ../opening-book/book_v3.jsonl --results ../opening-book/results --out public/books/solver6 --slice-length 3 --force
 ```
 
 ## Verification

@@ -51,7 +51,7 @@ It outputs:
 ### 4. Compile Mode (`--mode=compile`)
 Rsyncs all chunk files from GCS, solves plies 0 to 4 bottom-up, validates that all 406,920 ply 5 entries are accounted for, and outputs the final sorted book.
 ```bash
-./bin/solve_v4 --mode=compile --bucket=my-bucket --output=book_v4.jsonl
+./bin/solve_v4 --mode=compile --bucket=my-bucket
 ```
 
 ### 5. Deploy Mode (`--mode=deploy`)
@@ -104,7 +104,7 @@ make status-v4
 ### Step 3: Compile and Retrieve the Book
 Once the Batch Job reports that all tasks are `SUCCEEDED`:
 ```bash
-./bin/solve_v4 --mode=compile --bucket=YOUR_BUCKET --output=book_v4.jsonl
+./bin/solve_v4 --mode=compile --bucket=YOUR_BUCKET
 ```
 The compiled book will contain the complete solved game tree for plies 0 to 5.
 
@@ -124,6 +124,7 @@ The compiled book will contain the complete solved game tree for plies 0 to 5.
 | `--region` | `us-central1` | Google Cloud region for VM allocation. |
 | `--bucket` | `""` | The GCS bucket name to upload results to or download results from. |
 | `--local-output` | `""` | Directory to save task output JSON locally (disables GCS uploads). |
-| `--output` | `book_v4.jsonl` | Output file path for compile mode. |
+| `--output` | `../opening-book/book_v4.jsonl` | Output file path for compile mode. |
+| `--results-dir` | `../opening-book/results` | Shared local task-result store used by compile mode. |
 | `--workers` | `0` | Number of concurrent local CPU threads to use. `0` defaults to `runtime.NumCPU()`. |
 | `--win-loss` | `false` | If true, solves for Win/Loss/Draw margin `[-1, 1]` instead of exact points. |

@@ -40,7 +40,8 @@ func main() {
 	totalTasks := flag.Int("total-tasks", 10173, "total number of partition tasks")
 	bucket := flag.String("bucket", "", "GCS bucket name for syncs")
 	localOutput := flag.String("local-output", "", "directory for local outputs (instead of GCS)")
-	outputFile := flag.String("output", "book_v4.jsonl", "output file name for compile mode")
+	outputFile := flag.String("output", "../opening-book/book_v4.jsonl", "output file name for compile mode")
+	resultsDir := flag.String("results-dir", "../opening-book/results", "local task-result store for compile mode")
 	workers := flag.Int("workers", 0, "number of worker threads; 0 defaults to CPU count")
 	winLoss := flag.Bool("win-loss", false, "solve for Win/Loss/Draw instead of exact score margin")
 
@@ -76,7 +77,7 @@ func main() {
 	case "worker":
 		runWorker(taskIdx, *totalTasks, *bucket, *localOutput, *workers, *winLoss)
 	case "compile":
-		runCompile(*bucket, *outputFile, *winLoss)
+		runCompile(*bucket, *resultsDir, *outputFile, *winLoss)
 	case "status":
 		runStatus(*bucket, *totalTasks)
 	case "deploy":
@@ -365,11 +366,11 @@ func runWorker(taskIdx, totalTasks int, bucket, localDir string, numWorkers int,
 }
 
 // 3. COMPILE ALL CHUNKS INTO FINAL OPENING BOOK
-func runCompile(bucket, outFile string, winLoss bool) {
+func runCompile(bucket, resultsDir, outFile string, winLoss bool) {
 	fmt.Printf("Starting compilation of opening book. Output target: %s\n", outFile)
 
 	// 1. Gather all tasks results
-	localCache := "tmp_results"
+	localCache := resultsDir
 	_ = os.MkdirAll(localCache, 0755)
 
 	if bucket != "" {
@@ -386,8 +387,7 @@ func runCompile(bucket, outFile string, winLoss bool) {
 			}
 		}
 	} else {
-		fmt.Println("No GCS bucket provided. Assuming result JSON files are in ./results/")
-		localCache = "results"
+		fmt.Printf("No GCS bucket provided. Using task results in %s.\n", localCache)
 	}
 
 	files, err := os.ReadDir(localCache)

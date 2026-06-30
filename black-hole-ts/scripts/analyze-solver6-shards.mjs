@@ -4,8 +4,8 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
 
-const DEFAULT_INPUT = 'artifacts/solver6_book.jsonl';
-const DEFAULT_RESULTS = 'artifacts/solver6_results';
+const DEFAULT_INPUT = '../opening-book/book_v3.jsonl';
+const DEFAULT_RESULTS = '../opening-book/results';
 const SLICE_LENGTH = 3;
 const BUCKET_COUNT = 16 ** SLICE_LENGTH;
 

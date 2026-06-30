@@ -1,0 +1,4 @@
+# Downloaded/generated opening-book data. Keep the tooling and documentation.
+/*.jsonl
+/*.jsonl.*
+/results/

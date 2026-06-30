@@ -29,6 +29,10 @@ are copied as static runtime assets into `black-hole-ts/public/`:
 - Go WASM solvers (`solver.wasm` 5-row / `solver6.wasm` 6-row) + `wasm_exec.js`
 - Opening books (5-row `smallgame_book.jsonl`; 6-row sharded under `public/books/solver6/`)
 
+The raw 6-row opening book and ply-5 task results live in the shared top-level
+`opening-book/` directory. Use `bash opening-book/download.sh` to refresh them
+from GCS; do not create project-local copies under Go or TypeScript.
+
 Regenerate from the Go repo via `cd black-hole-ts && npm run build:solver`
 (expects `../black-hole-go`, override with `GO_REPO=`; add `-- --book` for the
 5-row book). `black-hole-ts` depends on `black-hole-board` via a `file:` path, so
