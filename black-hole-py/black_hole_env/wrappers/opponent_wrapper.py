@@ -13,10 +13,19 @@ def get_opponent_action(observation, env, board: Board):
         play1 = remaining_cells[0]
         play2 = remaining_cells[1]
         # Opponent wants the lowest score.
-        if board.play_direct(play1).score() < board.play_direct(play2).score():
+        board.play_direct(play1)
+        score1 = board.score()
+        board.undo()
+
+        board.play_direct(play2)
+        score2 = board.score()
+        board.undo()
+
+        if score1 < score2:
             return remaining_cells[0]
         else:
             return remaining_cells[1]
+
 
 
 class OpponentWrapper(gymnasium.Wrapper):

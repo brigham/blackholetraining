@@ -68,8 +68,13 @@ class OpponentWrapperTestCase(unittest.TestCase):
                 board = board.play(row, col)
 
         print_board(board)
-        play0 = board.play(0, 0).score()
-        play1 = board.play(1, 0).score()
+        board.play(0, 0)
+        play0 = board.score()
+        board.undo()
+
+        board.play(1, 0)
+        play1 = board.score()
+        board.undo()
 
         print(play0, play1)
 
