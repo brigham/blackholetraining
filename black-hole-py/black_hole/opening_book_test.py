@@ -144,7 +144,7 @@ def test_parameterizable_bot_gates_book_by_starting_depth():
 
 def test_parameterizable_bot_falls_back_to_minmax_on_book_miss():
     board = _board([0, 2])
-    bot = bots.ParameterizableBot(starting_depth=2, shuffle=False)
+    bot = bots.ParameterizableBot(starting_depth=2, shuffle=False, max_search_depth=21)
     with (
         patch("black_hole.bots.get_opening_book", return_value=None),
         patch("black_hole.bots.maxmin", return_value=(9, 1)) as solver,

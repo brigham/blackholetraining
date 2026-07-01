@@ -67,13 +67,15 @@ class ParameterizableBot:
     def __init__(self, initial_algorithm: str = "hug_left", starting_depth: int = 100,
                  scorer: Optional[Callable[[int], int]] = None, shuffle: bool = True,
                  use_opening_book: bool = True,
-                 book_path: Optional[str | Path] = None):
+                 book_path: Optional[str | Path] = None,
+                 max_search_depth: int = 10):
         self.initial_algorithm = initial_algorithm
         self.starting_depth = starting_depth
         self.scorer = scorer
         self.shuffle = shuffle
         self.use_opening_book = use_opening_book
         self.book_path = book_path
+        self.max_search_depth = max_search_depth
 
     def get_opponent_action(self, obs, env, board: Board) -> int:
         next_move = board.next_move()
@@ -88,10 +90,14 @@ class ParameterizableBot:
                     )
                     if move is not None:
                         return move
-            if next_move > 0:
-                return maxmin(board, scorer=self.scorer, shuffle=self.shuffle)[0]
-            else:
-                return minmax(board, scorer=self.scorer, shuffle=self.shuffle)[0]
+            
+            # Only run minimax search if the remaining empty cells are within the safe depth cap
+            empties = 21 - board.filled
+            if empties <= self.max_search_depth:
+                if next_move > 0:
+                    return maxmin(board, scorer=self.scorer, shuffle=self.shuffle)[0]
+                else:
+                    return minmax(board, scorer=self.scorer, shuffle=self.shuffle)[0]
 
         return self.get_initial_action(obs, env, board)
 

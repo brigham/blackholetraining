@@ -132,7 +132,7 @@ def add_common_train_args(parser) -> None:
                              "drop in exact minimax value vs perfect play) where the solver/book "
                              "covers the position; falls back to dense margin elsewhere. Off by "
                              "default: the per-step exact solve is expensive.")
-    parser.add_argument("--regret-max-empties", type=int, default=12,
+    parser.add_argument("--regret-max-empties", type=int, default=10,
                         help="Max empty cells a position may have for on-the-fly exact solving "
                              "during regret shaping. Lower = faster but less coverage.")
     parser.add_argument("--seed", type=int, default=None,

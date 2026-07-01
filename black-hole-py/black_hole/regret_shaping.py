@@ -50,7 +50,7 @@ from black_hole.opening_book import DEFAULT_BOOK_PATH, get_opening_book
 # has 21 empties; each ply fills one. Exact solve cost grows ~factorially in the
 # empty count, so ~12 is a practical ceiling for on-the-fly shaping; raise it if
 # you have a faster solver wired in.
-DEFAULT_MAX_SOLVE_EMPTIES = 12
+DEFAULT_MAX_SOLVE_EMPTIES = 10
 
 _DEFAULT_BOOK = DEFAULT_BOOK_PATH
 
