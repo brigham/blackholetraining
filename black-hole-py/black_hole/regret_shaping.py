@@ -37,7 +37,6 @@ distinct before/after boards.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Optional
 
@@ -45,6 +44,7 @@ import gymnasium
 
 from black_hole_env.envs.mutable_black_hole_game import Board
 from black_hole.minmax import maxmin, minmax
+from black_hole.opening_book import DEFAULT_BOOK_PATH, get_opening_book
 
 # Default exact-solve budget, measured in empty cells remaining. A fresh board
 # has 21 empties; each ply fills one. Exact solve cost grows ~factorially in the
@@ -52,10 +52,7 @@ from black_hole.minmax import maxmin, minmax
 # you have a faster solver wired in.
 DEFAULT_MAX_SOLVE_EMPTIES = 12
 
-_DEFAULT_BOOK = (
-    Path(__file__).resolve().parents[2]
-    / "black-hole-ts" / "artifacts" / "solver6_book.jsonl"
-)
+_DEFAULT_BOOK = DEFAULT_BOOK_PATH
 
 
 def _cells_key(board: Board) -> tuple:
@@ -82,8 +79,8 @@ class RegretShaper:
     ----------
     book_path:
         JSONL opening book (solver output). Each line carries the full `cells`
-        layout and its exact `score` (V*, P1 perspective); we key on `cells` so
-        the lookup is independent of the solver's internal hash.
+        layout and its exact `score` (V*, P1 perspective). The shared opening
+        book reader uses a compact mmap index and handles board symmetries.
     max_solve_empties:
         Positions with at most this many empty cells are solved exactly on
         demand; deeper positions fall back to the book (or `None`).
@@ -92,22 +89,8 @@ class RegretShaper:
     def __init__(self, book_path: Optional[Path] = None,
                  max_solve_empties: int = DEFAULT_MAX_SOLVE_EMPTIES):
         self.max_solve_empties = max_solve_empties
-        self._book: dict[tuple, int] = {}
         self._solve_cache: dict[tuple, int] = {}
-        path = _DEFAULT_BOOK if book_path is None else Path(book_path)
-        if path.exists():
-            self._load_book(path)
-
-    def _load_book(self, path: Path) -> None:
-        with path.open() as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                entry = json.loads(line)
-                cells = entry.get("cells")
-                if cells is not None and "score" in entry:
-                    self._book[tuple(cells)] = int(entry["score"])
+        self._book_path = _DEFAULT_BOOK if book_path is None else Path(book_path)
 
     def optimal_value_p1(self, board: Board) -> Optional[int]:
         """Exact minimax margin (P1 perspective), or None if out of coverage.
@@ -132,7 +115,8 @@ class RegretShaper:
             self._solve_cache[key] = value
             return value
 
-        return self._book.get(key)
+        book = get_opening_book(self._book_path, ply=board.filled)
+        return None if book is None else book.score(board)
 
     def move_regret(self, board: Board, move: int) -> Optional[float]:
         """Regret (>= 0) of playing `move` in `board`, in the mover's perspective.
