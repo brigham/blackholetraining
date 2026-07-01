@@ -4,3 +4,10 @@ rustflags = [
     "-C", "target-cpu=x86-64-v3",
     "-C", "linker-flavor=ld.lld"
 ]
+
+[target.aarch64-apple-darwin]
+linker = "/work/black-hole-rust/bin/zig-linker-aarch64-darwin"
+
+[target.x86_64-apple-darwin]
+linker = "/work/black-hole-rust/bin/zig-linker-x86_64-darwin"
+
