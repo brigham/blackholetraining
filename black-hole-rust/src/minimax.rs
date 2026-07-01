@@ -42,10 +42,12 @@ pub struct TranspositionTable {
 impl TranspositionTable {
     pub fn new(size: usize) -> Self {
         let index_bits = size.trailing_zeros();
+        
         let mut table = Vec::with_capacity(size);
         for _ in 0..size {
             table.push(AtomicU64::new(0));
         }
+
         let mask = size as u64 - 1;
         Self {
             table,

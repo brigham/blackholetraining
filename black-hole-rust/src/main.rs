@@ -1,6 +1,7 @@
 mod board;
 mod tables;
 mod minimax;
+mod opening_book;
 
 use std::collections::{HashSet, HashMap};
 use std::io::{Write, BufWriter};
@@ -59,6 +60,22 @@ struct Args {
 
     #[arg(long, default_value = "e2-standard-8")]
     machine_type: String,
+
+    // Query specific flags
+    #[arg(long, default_value = "")]
+    moves: String,
+
+    #[arg(long, default_value = "")]
+    book_path: String,
+
+    #[arg(long)]
+    no_book: bool,
+
+    #[arg(long)]
+    shuffle: bool,
+
+    #[arg(long, default_value_t = 0)]
+    seed: u64,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -74,6 +91,17 @@ pub struct BookEntry {
     pub line: Option<Vec<i8>>,
     pub cells: [i8; 21],
     pub use_win_loss: bool,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct DaemonQuery {
+    pub moves: String,
+    #[serde(default)]
+    pub seed: Option<u64>,
+    #[serde(default)]
+    pub shuffle: Option<bool>,
+    #[serde(default)]
+    pub win_loss: Option<bool>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -146,12 +174,294 @@ fn main() {
                 args.win_loss,
             );
         }
+        "query" => {
+            run_query(
+                &args.moves,
+                &args.book_path,
+                !args.no_book,
+                args.win_loss,
+                args.shuffle,
+                args.seed,
+              );
+        }
+        "daemon" => {
+            run_daemon(
+                &args.book_path,
+                !args.no_book,
+                args.win_loss,
+                args.shuffle,
+            );
+        }
         _ => {
             eprintln!("Unknown mode: {}", args.mode);
             std::process::exit(1);
         }
     }
 }
+
+fn run_query(
+    moves_str: &str,
+    book_path_str: &str,
+    use_book: bool,
+    win_loss: bool,
+    shuffle: bool,
+    seed: u64,
+) {
+    let mut board = Board::new();
+    if !moves_str.is_empty() {
+        for m_str in moves_str.split(',') {
+            if let Ok(m) = m_str.trim().parse::<i8>() {
+                if m >= 0 && m < 21 {
+                    board.play(m);
+                } else {
+                    eprintln!("Invalid move: {}", m);
+                    std::process::exit(1);
+                }
+            } else {
+                eprintln!("Failed to parse move: {}", m_str);
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if use_book && !book_path_str.is_empty() {
+        let path = std::path::Path::new(book_path_str);
+        if path.is_file() {
+            match opening_book::OpeningBook::load(path) {
+                Ok(book) => {
+                    if let Some((selected_move, score)) = book.choose_move(&board, win_loss, shuffle, seed) {
+                        let result = serde_json::json!({
+                            "move": selected_move,
+                            "score": score,
+                            "source": "book"
+                        });
+                        println!("{}", serde_json::to_string(&result).unwrap());
+                        return;
+                    }
+                }
+                Err(e) => {
+                    eprintln!("Warning: Failed to load opening book: {}", e);
+                }
+            }
+        }
+    }
+
+    let tt_size = configured_tt_size("query");
+    let tt = TranspositionTable::new(tt_size);
+    let mut stats = SearchStats::new();
+
+    let scores = evaluate_moves(&mut board, win_loss, &mut stats, &tt);
+
+    let maximizing = board.next_move > 0;
+    let mut best_score = if maximizing { -1000 } else { 1000 };
+    let mut best_moves = Vec::new();
+
+    for ms in scores {
+        if maximizing {
+            if ms.score > best_score {
+                best_score = ms.score;
+                best_moves.clear();
+                best_moves.push(ms.move_idx);
+            } else if ms.score == best_score {
+                best_moves.push(ms.move_idx);
+            }
+        } else {
+            if ms.score < best_score {
+                best_score = ms.score;
+                best_moves.clear();
+                best_moves.push(ms.move_idx);
+            } else if ms.score == best_score {
+                best_moves.push(ms.move_idx);
+            }
+        }
+    }
+
+    if best_moves.is_empty() {
+        eprintln!("Error: No valid moves found");
+        std::process::exit(1);
+    }
+
+    let selected_move = if shuffle {
+        let mut rng = opening_book::SimpleRng::with_seed(seed);
+        rng.choose(&best_moves).unwrap()
+    } else {
+        *best_moves.iter().min().unwrap()
+    };
+
+    let result = serde_json::json!({
+        "move": selected_move,
+        "score": best_score,
+        "source": "search"
+    });
+    println!("{}", serde_json::to_string(&result).unwrap());
+}
+
+fn run_daemon(
+    book_path_str: &str,
+    use_book: bool,
+    default_win_loss: bool,
+    default_shuffle: bool,
+) {
+    use std::io::{BufRead, Write};
+
+    // Load book once at startup
+    let book = if use_book && !book_path_str.is_empty() {
+        let path = std::path::Path::new(book_path_str);
+        if path.is_file() {
+            match opening_book::OpeningBook::load(path) {
+                Ok(b) => Some(b),
+                Err(e) => {
+                    eprintln!("Warning: Failed to load opening book: {}", e);
+                    None
+                }
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let tt_size = configured_tt_size("query");
+    let tt = TranspositionTable::new(tt_size);
+    let mut stats = SearchStats::new();
+
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    let mut line_buf = String::new();
+    let mut reader = stdin.lock();
+
+    while reader.read_line(&mut line_buf).unwrap_or(0) > 0 {
+        let trimmed = line_buf.trim();
+        if trimmed.is_empty() {
+            line_buf.clear();
+            continue;
+        }
+
+        let query: DaemonQuery = match serde_json::from_str(trimmed) {
+            Ok(q) => q,
+            Err(e) => {
+                let err_res = serde_json::json!({
+                    "error": format!("Invalid JSON: {}", e)
+                });
+                let _ = writeln!(stdout, "{}", serde_json::to_string(&err_res).unwrap());
+                let _ = stdout.flush();
+                line_buf.clear();
+                continue;
+            }
+        };
+
+        // Parse moves
+        let mut board = Board::new();
+        let mut valid = true;
+        if !query.moves.is_empty() {
+            for m_str in query.moves.split(',') {
+                if let Ok(m) = m_str.trim().parse::<i8>() {
+                    if m >= 0 && m < 21 {
+                        board.play(m);
+                    } else {
+                        valid = false;
+                        break;
+                    }
+                } else {
+                    valid = false;
+                    break;
+                }
+            }
+        }
+
+        if !valid {
+            let err_res = serde_json::json!({
+                "error": "Invalid moves string"
+            });
+            let _ = writeln!(stdout, "{}", serde_json::to_string(&err_res).unwrap());
+            let _ = stdout.flush();
+            line_buf.clear();
+            continue;
+        }
+
+        let win_loss = query.win_loss.unwrap_or(default_win_loss);
+        let shuffle = query.shuffle.unwrap_or(default_shuffle);
+        let seed = query.seed.unwrap_or(0);
+
+        // 1. Try opening book
+        let mut found_in_book = false;
+        if let Some(ref b) = book {
+            if let Some((selected_move, score)) = b.choose_move(&board, win_loss, shuffle, seed) {
+                let result = serde_json::json!({
+                    "move": selected_move,
+                    "score": score,
+                    "source": "book"
+                });
+                let _ = writeln!(stdout, "{}", serde_json::to_string(&result).unwrap());
+                let _ = stdout.flush();
+                found_in_book = true;
+            }
+        }
+
+        if found_in_book {
+            line_buf.clear();
+            continue;
+        }
+
+        // 2. Minimax search fallback
+        reset_stats();
+        stats = SearchStats::new();
+        let scores = evaluate_moves(&mut board, win_loss, &mut stats, &tt);
+
+        let maximizing = board.next_move > 0;
+        let mut best_score = if maximizing { -1000 } else { 1000 };
+        let mut best_moves = Vec::new();
+
+        for ms in scores {
+            if maximizing {
+                if ms.score > best_score {
+                    best_score = ms.score;
+                    best_moves.clear();
+                    best_moves.push(ms.move_idx);
+                } else if ms.score == best_score {
+                    best_moves.push(ms.move_idx);
+                }
+            } else {
+                if ms.score < best_score {
+                    best_score = ms.score;
+                    best_moves.clear();
+                    best_moves.push(ms.move_idx);
+                } else if ms.score == best_score {
+                    best_moves.push(ms.move_idx);
+                }
+            }
+        }
+
+        if best_moves.is_empty() {
+            let err_res = serde_json::json!({
+                "error": "No valid moves found"
+            });
+            let _ = writeln!(stdout, "{}", serde_json::to_string(&err_res).unwrap());
+            let _ = stdout.flush();
+            line_buf.clear();
+            continue;
+        }
+
+        let selected_move = if shuffle {
+            let mut rng = opening_book::SimpleRng::with_seed(seed);
+            rng.choose(&best_moves).unwrap()
+        } else {
+            *best_moves.iter().min().unwrap()
+        };
+
+        let result = serde_json::json!({
+            "move": selected_move,
+            "score": best_score,
+            "source": "search"
+        });
+        let _ = writeln!(stdout, "{}", serde_json::to_string(&result).unwrap());
+        let _ = stdout.flush();
+
+        line_buf.clear();
+    }
+}
+
 
 fn generate_all_states() -> Vec<Vec<i8>> {
     let mut board = Board::new();
@@ -208,8 +518,8 @@ fn generate_all_states() -> Vec<Vec<i8>> {
     sorted.into_iter().map(|s| s.line).collect()
 }
 
-fn configured_tt_size() -> usize {
-    let mut bits = 28;
+fn configured_tt_size(mode: &str) -> usize {
+    let mut bits = if mode == "query" { 20 } else { 28 };
     if let Ok(raw) = std::env::var("TT_BITS") {
         if let Ok(parsed) = raw.parse::<u32>() {
             if parsed >= 10 && parsed <= 32 {
@@ -270,7 +580,7 @@ fn run_worker(
     };
     println!("Task {}: Using {} threads", task_idx, workers_count);
 
-    let tt_size = configured_tt_size();
+    let tt_size = configured_tt_size("worker");
     let tt = Arc::new(TranspositionTable::new(tt_size));
     reset_stats();
 
@@ -930,7 +1240,11 @@ fn run_deploy(
         }
     });
 
-    let job_name = format!("black-hole-solve-v4-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let job_name = format!("black-hole-solve-v4-{}", timestamp);
     let tmp_file = std::env::temp_dir().join(format!("{}.json", job_name));
     
     let file = std::fs::File::create(&tmp_file).unwrap();
