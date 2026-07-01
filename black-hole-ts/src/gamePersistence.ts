@@ -14,6 +14,8 @@ interface StoredGameV1 {
     allowUndo: boolean;
     showHints: boolean;
     showHintValues: boolean;
+    showCellPoints?: boolean;
+    showSelfHarm?: boolean;
 }
 
 export interface SavedGameSettings {
@@ -24,6 +26,8 @@ export interface SavedGameSettings {
     allowUndo: boolean;
     showHints: boolean;
     showHintValues: boolean;
+    showCellPoints: boolean;
+    showSelfHarm: boolean;
 }
 
 export interface RestoredGame extends SavedGameSettings {
@@ -71,7 +75,9 @@ function isSettings(value: unknown): value is StoredGameV1 {
         typeof game.useBookOpponent === "boolean" &&
         typeof game.allowUndo === "boolean" &&
         typeof game.showHints === "boolean" &&
-        typeof game.showHintValues === "boolean";
+        typeof game.showHintValues === "boolean" &&
+        (typeof game.showCellPoints === "undefined" || typeof game.showCellPoints === "boolean") &&
+        (typeof game.showSelfHarm === "undefined" || typeof game.showSelfHarm === "boolean");
 }
 
 export function loadInProgressGame(): RestoredGame | null {
@@ -105,6 +111,8 @@ export function loadInProgressGame(): RestoredGame | null {
             allowUndo: game.allowUndo,
             showHints: game.showHints,
             showHintValues: game.showHintValues,
+            showCellPoints: game.showCellPoints ?? false,
+            showSelfHarm: game.showSelfHarm ?? false,
         };
     } catch {
         try {

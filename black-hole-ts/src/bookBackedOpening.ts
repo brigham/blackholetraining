@@ -98,17 +98,22 @@ export async function getBookBackedMoveResult(
     }
     const cache: LeafCache = new Map();
     const maximizing = board.nextMove() > 0;
-    let bestMove: [number, number] | null = null;
-    let bestScore = 0;
+    let bestScore: number | null = null;
+    const bestMoves: [number, number][] = [];
     for (const [row, col] of legalMoves(board)) {
         const value = await exactValue(board.play(row, col), maxPly, cache);
         if (value === null) {
             continue; // this move's frontier isn't fully covered; skip it
         }
-        if (bestMove === null || (maximizing ? value > bestScore : value < bestScore)) {
-            bestMove = [row, col];
+        if (bestScore === null || (maximizing ? value > bestScore : value < bestScore)) {
             bestScore = value;
+            bestMoves.length = 0;
+            bestMoves.push([row, col]);
+        } else if (value === bestScore) {
+            bestMoves.push([row, col]);
         }
     }
-    return bestMove ? { move: bestMove, source: "minmax", score: bestScore } : null;
+    if (bestMoves.length === 0 || bestScore === null) return null;
+    const move = bestMoves[Math.floor(Math.random() * bestMoves.length)];
+    return { move, source: "minmax", score: bestScore };
 }

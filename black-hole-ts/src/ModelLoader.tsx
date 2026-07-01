@@ -1,7 +1,7 @@
 import {Board} from "./black_hole_game";
 import {type Dispatch, type SetStateAction, useEffect, useState} from "react";
 import {getModelSession, runInference, type Opponent} from "./modelService";
-import {getBookMoveResult, getSolver6BookDepth, getSolverMoveResult, getSolverReady} from "./solverService";
+import {getBookMoveScores, getSolver6BookDepth, getSolverMoveResult, getSolverReady} from "./solverService";
 import {getBookBackedMoveResult} from "./bookBackedOpening"; // TEMP: early-ply book bridge, remove with its call site
 
 interface ModelLoaderProps {
@@ -67,6 +67,42 @@ function opponentName(opponent: Opponent): string {
     return opponent.name;
 }
 
+interface OpponentEval {
+    winningCount: number;
+    drawCount: number;
+    bestUtil: number;
+    bestUtilCount: number;
+}
+
+function compareEasyMedium(a: OpponentEval, b: OpponentEval): number {
+    if (a.winningCount !== b.winningCount) {
+        return b.winningCount - a.winningCount; // more winning moves is better, so b - a
+    }
+    if (a.winningCount > 0) {
+        if (a.bestUtil !== b.bestUtil) {
+            return b.bestUtil - a.bestUtil; // larger bestUtil is better for opponent, so b - a
+        }
+        return b.bestUtilCount - a.bestUtilCount; // larger count is better, so b - a
+    }
+    if (a.drawCount !== b.drawCount) {
+        return b.drawCount - a.drawCount; // more draw moves is better, so b - a
+    }
+    if (a.drawCount > 0) {
+        return b.bestUtilCount - a.bestUtilCount; // larger count is better, so b - a
+    }
+    if (a.bestUtil !== b.bestUtil) {
+        return b.bestUtil - a.bestUtil; // larger bestUtil (less negative) is better, so b - a
+    }
+    return b.bestUtilCount - a.bestUtilCount; // larger count is better, so b - a
+}
+
+function compareNightmare(a: OpponentEval, b: OpponentEval): number {
+    if (a.bestUtil !== b.bestUtil) {
+        return a.bestUtil - b.bestUtil; // smaller bestUtil is better for Nightmare (minimizes opponent's options), so a - b
+    }
+    return a.bestUtilCount - b.bestUtilCount; // smaller count is better, so a - b
+}
+
 async function chooseAIMove(
     board: Board, 
     opponent: Opponent, 
@@ -82,9 +118,88 @@ async function chooseAIMove(
         return result ? { move: result.move, source: result.source, score: result.score, limitAborted: result.limitAborted, earlyCutoff: result.earlyCutoff } : null;
     }
 
-    const bookResult = await getBookMoveResult(board);
-    if (bookResult) {
-        return { move: bookResult.move, source: "book", score: bookResult.score };
+    const isEasy = opponent.kind === "book-easy";
+    const isHard = opponent.kind === "book-hard" || opponent.kind === "book-random";
+    const isNightmare = opponent.kind === "book-nightmare";
+
+    const allScores = await getBookMoveScores(board);
+    if (allScores && allScores.length > 0) {
+        const maximizing = board.nextMove() > 0;
+        const bestScore = allScores.reduce(
+            (best, ms) => maximizing ? Math.max(best, ms.score) : Math.min(best, ms.score),
+            maximizing ? -Infinity : Infinity,
+        );
+        const bestMoves = allScores.filter(ms => ms.score === bestScore);
+        const suboptimalMoves = allScores.filter(ms => ms.score !== bestScore);
+
+        if (isEasy && Math.random() < 0.20 && suboptimalMoves.length > 0) {
+            const chosen = suboptimalMoves[Math.floor(Math.random() * suboptimalMoves.length)];
+            return { move: [chosen.row, chosen.col], source: "book", score: chosen.score };
+        }
+
+        if (isHard) {
+            const chosen = bestMoves[Math.floor(Math.random() * bestMoves.length)];
+            return { move: [chosen.row, chosen.col], source: "book", score: bestScore };
+        }
+
+        // Easy (80% path), Medium, or Nightmare
+        const candidatesWithEvals: { move: { row: number; col: number; score: number }; eval: OpponentEval }[] = [];
+        let hasMissingEval = false;
+        for (const M of bestMoves) {
+            const nextBoard = board.play(M.row, M.col);
+            if (nextBoard.isGameOver()) {
+                candidatesWithEvals.push({
+                    move: M,
+                    eval: {
+                        winningCount: 0,
+                        drawCount: 0,
+                        bestUtil: -Infinity,
+                        bestUtilCount: 0
+                    }
+                });
+            } else {
+                const oppScores = await getBookMoveScores(nextBoard);
+                if (oppScores === null) {
+                    hasMissingEval = true;
+                    break;
+                }
+                const oppSign = nextBoard.nextMove();
+                const utilities = oppScores.map(ms => oppSign > 0 ? ms.score : -ms.score);
+                const winningMoves = utilities.filter(u => u > 0);
+                const drawMoves = utilities.filter(u => u === 0);
+                const bestUtil = utilities.length > 0 ? Math.max(...utilities) : -Infinity;
+                const bestUtilCount = utilities.filter(u => u === bestUtil).length;
+                candidatesWithEvals.push({
+                    move: M,
+                    eval: {
+                        winningCount: winningMoves.length,
+                        drawCount: drawMoves.length,
+                        bestUtil,
+                        bestUtilCount
+                    }
+                });
+            }
+        }
+
+        if (hasMissingEval || candidatesWithEvals.length === 0) {
+            const chosen = bestMoves[Math.floor(Math.random() * bestMoves.length)];
+            return { move: [chosen.row, chosen.col], source: "book", score: bestScore };
+        }
+
+        if (isNightmare) {
+            candidatesWithEvals.sort((a, b) => compareNightmare(a.eval, b.eval));
+            const topEval = candidatesWithEvals[0].eval;
+            const filtered = candidatesWithEvals.filter(c => compareNightmare(c.eval, topEval) === 0);
+            const chosen = filtered[Math.floor(Math.random() * filtered.length)].move;
+            return { move: [chosen.row, chosen.col], source: "book", score: chosen.score };
+        } else {
+            // Easy/Medium
+            candidatesWithEvals.sort((a, b) => compareEasyMedium(a.eval, b.eval));
+            const topEval = candidatesWithEvals[0].eval;
+            const filtered = candidatesWithEvals.filter(c => compareEasyMedium(c.eval, topEval) === 0);
+            const chosen = filtered[Math.floor(Math.random() * filtered.length)].move;
+            return { move: [chosen.row, chosen.col], source: "book", score: chosen.score };
+        }
     }
 
     const depth = await getSolver6BookDepth();
@@ -94,7 +209,25 @@ async function chooseAIMove(
     // solver is the only correct source.
     if (depth && board.filled > depth.completeMaxPly) {
         const result = await getSolverMoveResult(board, limits);
-        return result ? { move: result.move, source: result.source, score: result.score, limitAborted: result.limitAborted, earlyCutoff: result.earlyCutoff } : null;
+        if (result) {
+            let move = result.move;
+            if (isEasy && Math.random() < 0.20) {
+                const moves: [number, number][] = [];
+                for (let r = 0; r < board.rows; r++) {
+                    for (let c = 0; c <= r; c++) {
+                        if (board.at(r, c) === 0) {
+                            moves.push([r, c]);
+                        }
+                    }
+                }
+                const suboptimalMoves = moves.filter(m => m[0] !== move[0] || m[1] !== move[1]);
+                if (suboptimalMoves.length > 0) {
+                    move = suboptimalMoves[Math.floor(Math.random() * suboptimalMoves.length)];
+                }
+            }
+            return { move, source: result.source, score: result.score, limitAborted: result.limitAborted, earlyCutoff: result.earlyCutoff };
+        }
+        return null;
     }
 
     // TEMPORARY (early-ply book bridge): until the book covers plies below
@@ -106,7 +239,22 @@ async function chooseAIMove(
     if (depth) {
         const backed = await getBookBackedMoveResult(board, depth.completeMaxPly);
         if (backed) {
-            return { move: backed.move, source: backed.source, score: backed.score };
+            let move = backed.move;
+            if (isEasy && Math.random() < 0.20) {
+                const moves: [number, number][] = [];
+                for (let r = 0; r < board.rows; r++) {
+                    for (let c = 0; c <= r; c++) {
+                        if (board.at(r, c) === 0) {
+                            moves.push([r, c]);
+                        }
+                    }
+                }
+                const suboptimalMoves = moves.filter(m => m[0] !== move[0] || m[1] !== move[1]);
+                if (suboptimalMoves.length > 0) {
+                    move = suboptimalMoves[Math.floor(Math.random() * suboptimalMoves.length)];
+                }
+            }
+            return { move, source: backed.source, score: backed.score };
         }
     }
 

@@ -5,7 +5,7 @@ import BlackHoleGame from "./BlackHole.tsx";
 import {Board, DEFAULT_BOARD_ROWS} from './black_hole_game';
 import {ModelLoader} from "./ModelLoader";
 import Tutorial from "./Tutorial";
-import {type ModelDetails, type Opponent, MODELS} from "./modelService";
+import {type Opponent} from "./modelService";
 import {buildGameRecord, submitLoss} from "./telemetry";
 import {useSolverHints} from "./useSolverHints";
 import {clearInProgressGame, loadInProgressGame, saveInProgressGame} from "./gamePersistence";
@@ -18,19 +18,36 @@ const SMALL_BOARD_ROWS = 5;
 
 function App() {
     const [restoredGame] = useState(loadInProgressGame);
-    const defaultModel = MODELS.find(m => m.difficulty === 'experimental') || MODELS[0];
-    const restoredModel = MODELS.find(model => model.id === restoredGame?.selectedModelId);
     const [boardSize, setBoardSize] = useState<number>(restoredGame?.board.rows ?? DEFAULT_BOARD_ROWS);
     const [board, setBoard] = useState(() => restoredGame?.board ?? new Board(DEFAULT_BOARD_ROWS));
     const [page, setPage] = useState<Page>(restoredGame ? 'GAME' : 'SETUP');
     const [aiPlayers, setAiPlayers] = useState<(1 | 2)[]>(restoredGame?.aiPlayers ?? [2]);
     const [playerName, setPlayerName] = useState(restoredGame?.playerName ?? 'Player');
     const [sawTutorial, setSawTutorial] = useState(Boolean(restoredGame));
-    const [selectedModel, setSelectedModel] = useState<ModelDetails>(restoredModel ?? defaultModel);
-    const [useBookOpponent, setUseBookOpponent] = useState(restoredGame?.useBookOpponent ?? false);
+    const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'medium' | 'hard' | 'nightmare'>(() => {
+        if (restoredGame) {
+            const id = restoredGame.selectedModelId;
+            if (id === 'easy' || id === 'medium' || id === 'hard' || id === 'nightmare') {
+                return id;
+            }
+            if (restoredGame.useBookOpponent) {
+                return 'hard';
+            }
+            if (id === 'v0') return 'easy';
+            if (id === 'v12') return 'medium';
+            if (id === 'v30') return 'hard';
+            if (id === 'gen2_26_v2aa') return 'nightmare';
+        }
+        return 'medium';
+    });
     const [allowUndo, setAllowUndo] = useState(restoredGame?.allowUndo ?? false);
     const [showHints, setShowHints] = useState(restoredGame?.showHints ?? false);
-    const [showHintValues, setShowHintValues] = useState(restoredGame?.showHintValues ?? false);
+    const [numericOverlay, setNumericOverlay] = useState<'off' | 'margins' | 'cellpoints' | 'selfharm'>(() => {
+        if (restoredGame?.showHintValues) return 'margins';
+        if (restoredGame?.showSelfHarm) return 'selfharm';
+        if (restoredGame?.showCellPoints) return 'cellpoints';
+        return 'off';
+    });
 
     const {
         needRefresh: [needRefresh],
@@ -48,13 +65,23 @@ function App() {
     const {hints, pending: hintsPending} = useSolverHints(board, showHints && humanToMove);
 
     // On the small board the trained models don't apply; use the perfect solver.
-    const opponent = useMemo<Opponent>(() => (
-        isSmallBoard
-            ? {kind: 'solver', name: 'Perfect Solver'}
-            : useBookOpponent
-                ? {kind: 'book-random', name: 'Opening Book'}
-                : {kind: 'model', model: selectedModel}
-    ), [isSmallBoard, selectedModel, useBookOpponent]);
+    const opponent = useMemo<Opponent>(() => {
+        if (isSmallBoard) {
+            return {kind: 'solver', name: 'Perfect Solver'};
+        }
+        switch (aiDifficulty) {
+            case 'easy':
+                return {kind: 'book-easy', name: 'Easy'};
+            case 'medium':
+                return {kind: 'book-medium', name: 'Medium'};
+            case 'hard':
+                return {kind: 'book-hard', name: 'Hard'};
+            case 'nightmare':
+                return {kind: 'book-nightmare', name: 'Nightmare'};
+            default:
+                return {kind: 'book-medium', name: 'Medium'};
+        }
+    }, [isSmallBoard, aiDifficulty]);
 
     const opponentLabel = 'the AI';
 
@@ -76,13 +103,15 @@ function App() {
         saveInProgressGame(board, {
             aiPlayers,
             playerName,
-            selectedModelId: selectedModel.id,
-            useBookOpponent,
+            selectedModelId: aiDifficulty,
+            useBookOpponent: true,
             allowUndo,
             showHints,
-            showHintValues,
+            showHintValues: numericOverlay === 'margins',
+            showCellPoints: numericOverlay === 'cellpoints',
+            showSelfHarm: numericOverlay === 'selfharm',
         });
-    }, [board, page, aiPlayers, playerName, selectedModel, useBookOpponent, allowUndo, showHints, showHintValues]);
+    }, [board, page, aiPlayers, playerName, aiDifficulty, allowUndo, showHints, numericOverlay]);
 
     // Record games where a human beats the model, to help find model weaknesses.
     // Guarded by board identity so each finished game is submitted at most once.
@@ -133,7 +162,7 @@ function App() {
                                    humanPlayer={aiPlayers.length === 1 ? (aiPlayers[0] === 1 ? 2 : 1) : undefined}
                                    hints={hints}
                                    hintsPending={hintsPending}
-                                   showHintValues={showHintValues}
+                                   numericOverlay={numericOverlay}
                                    canPlay={canPlay}
                     />
                 </section>
@@ -167,14 +196,23 @@ function App() {
                                onChange={(e) => setPlayerName(e.target.value)}/>
                     </div>
                     <div className="setup-option">
-                        <h3>Board Size</h3>
+                        <h3>Difficulty</h3>
                         <div className="button-group">
-                            <button className={!isSmallBoard ? "selected" : ""}
-                                    onClick={() => setBoardSize(DEFAULT_BOARD_ROWS)}
-                            >Standard <small>({DEFAULT_BOARD_ROWS}-row)</small></button>
-                            <button className={isSmallBoard ? "selected" : ""}
-                                    onClick={() => setBoardSize(SMALL_BOARD_ROWS)}
-                            >Small <small>({SMALL_BOARD_ROWS}-row)</small></button>
+                            {isSmallBoard ? (
+                                <button className="selected">
+                                    Perfect AI
+                                </button>
+                            ) : (
+                                ((['easy', 'medium', 'hard', 'nightmare'] as const).map(diff => (
+                                    <button
+                                        key={diff}
+                                        className={aiDifficulty === diff ? "selected" : ""}
+                                        onClick={() => setAiDifficulty(diff)}
+                                    >
+                                        {diff.charAt(0).toUpperCase() + diff.slice(1)}
+                                    </button>
+                                )))
+                            )}
                         </div>
                     </div>
                     <div className="setup-option">
@@ -189,72 +227,68 @@ function App() {
                         </div>
                     </div>
                     <div className="setup-option">
-                        <h3>AI Version</h3>
+                        <h3>Board Size</h3>
                         <div className="button-group">
-                            {isSmallBoard ? (
-                                <button className="selected">
-                                    Perfect AI
-                                </button>
-                            ) : (
-                                <>
-                                    <button
-                                        className={useBookOpponent ? "selected" : ""}
-                                        onClick={() => setUseBookOpponent(true)}
-                                    >
-                                        Opening Book
-                                        <small>(partial)</small>
-                                    </button>
-                                    {MODELS.map(model => (
-                                        <button
-                                            key={model.id}
-                                            className={!useBookOpponent && selectedModel.id === model.id ? "selected" : ""}
-                                            onClick={() => {
-                                                setUseBookOpponent(false);
-                                                setSelectedModel(model);
-                                            }}
-                                        >
-                                            {model.difficulty.charAt(0).toUpperCase() + model.difficulty.slice(1)}
-                                            <small>({model.name})</small>
-                                        </button>
-                                    ))}
-                                </>
-                            )}
+                            <button className={!isSmallBoard ? "selected" : ""}
+                                    onClick={() => setBoardSize(DEFAULT_BOARD_ROWS)}
+                            >Standard <small>({DEFAULT_BOARD_ROWS}-row)</small></button>
+                            <button className={isSmallBoard ? "selected" : ""}
+                                    onClick={() => setBoardSize(SMALL_BOARD_ROWS)}
+                            >Small <small>({SMALL_BOARD_ROWS}-row)</small></button>
                         </div>
                     </div>
 
                     <div className="setup-option">
                         <h3>Cheats</h3>
-                        <div className="button-group">
-                            <button className={allowUndo ? "selected" : ""}
-                                    onClick={() => setAllowUndo(true)}
-                                    >Undo On</button>
-                            <button className={!allowUndo ? "selected" : ""}
-                                    onClick={() => setAllowUndo(false)}
-                            >Undo Off</button>
-                        </div>
-                        <div className="button-group">
-                            <button className={showHints ? "selected" : ""}
-                                    onClick={() => setShowHints(true)}
-                            >Hints On</button>
-                            <button className={!showHints ? "selected" : ""}
-                                    onClick={() => setShowHints(false)}
-                            >Hints Off</button>
-                        </div>
-                        {showHints && (
+                        
+                        <div className="cheat-option">
+                            <h4>Undo</h4>
                             <div className="button-group">
-                                <button className={showHintValues ? "selected" : ""}
-                                        onClick={() => setShowHintValues(true)}
-                                >Margins On</button>
-                                <button className={!showHintValues ? "selected" : ""}
-                                        onClick={() => setShowHintValues(false)}
-                                >Margins Off</button>
+                                <button className={allowUndo ? "selected" : ""}
+                                        onClick={() => setAllowUndo(true)}
+                                >Undo On</button>
+                                <button className={!allowUndo ? "selected" : ""}
+                                        onClick={() => setAllowUndo(false)}
+                                >Undo Off</button>
                             </div>
-                        )}
+                        </div>
+
+                        <div className="cheat-option">
+                            <h4>Solver Hints</h4>
+                            <div className="button-group">
+                                <button className={!showHints ? "selected" : ""}
+                                        onClick={() => setShowHints(false)}
+                                >Off</button>
+                                <button className={showHints ? "selected" : ""}
+                                        onClick={() => setShowHints(true)}
+                                >W/D/L</button>
+                            </div>
+                        </div>
+
+                        <div className="cheat-option">
+                            <h4>Numeric Overlay</h4>
+                            <div className="button-group">
+                                <button className={numericOverlay === 'off' ? "selected" : ""}
+                                        onClick={() => setNumericOverlay('off')}
+                                >Off</button>
+                                <button className={numericOverlay === 'margins' ? "selected" : ""}
+                                        onClick={() => {
+                                            setNumericOverlay('margins');
+                                            setShowHints(true);
+                                        }}
+                                >Margins</button>
+                                <button className={numericOverlay === 'cellpoints' ? "selected" : ""}
+                                        onClick={() => setNumericOverlay('cellpoints')}
+                                >Cell Points</button>
+                                <button className={numericOverlay === 'selfharm' ? "selected" : ""}
+                                        onClick={() => setNumericOverlay('selfharm')}
+                                >Self-Harm</button>
+                            </div>
+                        </div>
+
                         <p className="data-notice">
                             Hints mark each cell <strong>W</strong>/<strong>D</strong>/<strong>L</strong> for
-                            win/draw/loss under perfect play. They appear in the late game (the endgame on the
-                            standard board), where the solver is fast enough. Turn on margins to also show the
-                            winning/losing point spread under each <strong>W</strong>/<strong>L</strong>.
+                            win/draw/loss under perfect play in the late game. Margins shows the perfect-play point spread (requires hints). Cell Points shows the net piece value surrounding each empty cell. Self-Harm shows how much placing there constrains your opponent's pieces.
                         </p>
                     </div>
                 </section>

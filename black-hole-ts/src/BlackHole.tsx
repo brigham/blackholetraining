@@ -14,12 +14,12 @@ interface BlackHoleGameProps {
     hints?: Map<string, Hint>;
     /** A live hint search is in progress; show placeholders on unresolved cells. */
     hintsPending?: boolean;
-    /** Show the perfect-play margin beneath each W/L hint. */
-    showHintValues?: boolean;
+    /** Which numeric overlay to show on empty cells. */
+    numericOverlay?: 'off' | 'margins' | 'cellpoints' | 'selfharm';
     canPlay?: boolean;
 }
 
-const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNames, showUndoButton, humanPlayer, hints, hintsPending, showHintValues, canPlay = true}) => {
+const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNames, showUndoButton, humanPlayer, hints, hintsPending, numericOverlay, canPlay = true}) => {
     const getPlayer1Name = () => `${playerNames[0]} (Red)`;
     const getPlayer2Name = () => `${playerNames[1]} (Blue)`;
 
@@ -116,7 +116,7 @@ const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNam
                 // work then (taking back the final move); it's only unsafe
                 // mid-AI-turn, which game-over isn't.
                 <><button onClick={handleUndo} disabled={(!canPlay && !gameOver) || board.filled === 0}>Undo</button></>}
-            <BoardView board={board} onCellClick={handleCellClick} hints={hints} hintsPending={hintsPending} showHintValues={showHintValues} canPlay={canPlay}/>
+            <BoardView board={board} onCellClick={handleCellClick} hints={hints} hintsPending={hintsPending} numericOverlay={numericOverlay} canPlay={canPlay}/>
         </>
     );
 };

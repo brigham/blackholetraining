@@ -155,3 +155,33 @@ button {
 button:hover {
     background-color: #27ae60;
 }
+
+/* Styles for cell point value cheat inside empty cells */
+.cell.empty .cell-value-centered {
+    font-size: 1.5rem;
+    font-weight: bold;
+}
+
+.cell-value-player1 {
+    color: #e74c3c !important;
+}
+
+.cell-value-player2 {
+    color: #3498db !important;
+}
+
+.cell-value-equal {
+    color: #000000 !important;
+}
+
+/* Styling for preview tiles */
+.cell.preview {
+    opacity: 0.6;
+    animation: preview-pulse 1.5s ease-in-out infinite;
+    box-shadow: 0 0 10px 3px var(--accent-border);
+}
+
+@keyframes preview-pulse {
+    0%, 100% { opacity: 0.5; transform: scale(1.0); }
+    50% { opacity: 0.8; transform: scale(1.03); }
+}

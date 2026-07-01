@@ -41,6 +41,10 @@ export interface ModelDetails {
  */
 export type Opponent =
     | { kind: 'model'; model: ModelDetails }
+    | { kind: 'book-easy'; name: string }
+    | { kind: 'book-medium'; name: string }
+    | { kind: 'book-hard'; name: string }
+    | { kind: 'book-nightmare'; name: string }
     | { kind: 'book-random'; name: string }
     | { kind: 'solver'; name: string };
 
