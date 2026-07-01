@@ -17,7 +17,8 @@ for (const model of SERVER_MODELS) {
 }
 
 export function getModel(identifier: string): ServerModel | undefined {
-    return byIdentifier.get(identifier);
+    const key = identifier === "rulemod" ? "gen2_26_v2aa" : identifier;
+    return byIdentifier.get(key);
 }
 
 export function modelPath(model: ServerModel): string {
