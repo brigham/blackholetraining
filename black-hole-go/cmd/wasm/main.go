@@ -20,8 +20,10 @@ package main
 
 import (
 	"fmt"
+	"math/rand"
 	"strings"
 	"syscall/js"
+	"time"
 
 	"github.com/brigham/blackholetraining/black-hole-go/pkg/blackhole"
 )
@@ -35,6 +37,7 @@ func main() {
 	js.Global().Set("blackHoleBookMove", js.FuncOf(bookMove))
 	js.Global().Set("blackHoleBookEvaluate", js.FuncOf(bookEvaluate))
 	js.Global().Set("blackHoleSolve", js.FuncOf(solve))
+	js.Global().Set("blackHoleMcts", js.FuncOf(mctsMove))
 	js.Global().Set("blackHoleEvaluateMoves", js.FuncOf(evaluateMoves))
 	// Keep the Go runtime alive so the exported functions stay callable.
 	select {}
@@ -174,6 +177,83 @@ func solve(_ js.Value, args []js.Value) any {
 
 	move, score, limitAborted, earlyCutoff := blackhole.GetBestMoveWithLimits(board, false, limits)
 	return map[string]any{"move": int(move), "score": score, "limitAborted": limitAborted, "earlyCutoff": earlyCutoff}
+}
+
+// mctsMove runs the MCTS+solver search (see pkg/blackhole/mcts.go) and returns
+// the chosen move. Unlike blackHoleSolve it does NOT consult the opening book:
+// it is the prototype opponent that plays the opening by search and lets the
+// exact solver take over near the endgame (via K).
+//
+//	blackHoleMcts(cells number[], opts?: {sims,k,exploration,scale,winloss,seed})
+//	  -> {move: number, score: number, proven: bool}
+func mctsMove(_ js.Value, args []js.Value) any {
+	if len(args) < 1 {
+		return errResult("blackHoleMcts requires a cells array")
+	}
+	cells := args[0]
+	if cells.Length() != blackhole.CellCount {
+		return errResult("expected " + itoa(blackhole.CellCount) + " cells, got " + itoa(cells.Length()))
+	}
+	board, err := boardFromCells(cells)
+	if err != nil {
+		return errResult(err.Error())
+	}
+	if board.IsGameOver() {
+		return map[string]any{"move": -1, "score": board.Score()}
+	}
+
+	cfg := blackhole.MCTSConfig{
+		Simulations: 2000,
+		MaxMillis:   1500, // real-time cap; a mid-game frontier solve storm can otherwise take tens of seconds
+		K:           12,
+		Exploration: 1.4,
+		ValueScale:  10,
+	}
+	seed := time.Now().UnixNano() // vary play by default (fun / non-repetitive)
+	useNet := true                // net-guided PUCT when weights are available
+	if len(args) > 1 && args[1].Type() == js.TypeObject {
+		opts := args[1]
+		if v := opts.Get("net"); v.Type() == js.TypeBoolean {
+			useNet = v.Bool()
+		}
+		if v := opts.Get("sims"); v.Type() == js.TypeNumber {
+			cfg.Simulations = v.Int()
+		}
+		if v := opts.Get("maxMillis"); v.Type() == js.TypeNumber {
+			cfg.MaxMillis = v.Int()
+		}
+		if v := opts.Get("k"); v.Type() == js.TypeNumber {
+			cfg.K = v.Int()
+		}
+		if v := opts.Get("exploration"); v.Type() == js.TypeNumber {
+			cfg.Exploration = v.Float()
+		}
+		if v := opts.Get("scale"); v.Type() == js.TypeNumber {
+			cfg.ValueScale = v.Float()
+		}
+		if v := opts.Get("winloss"); v.Type() == js.TypeBoolean {
+			cfg.UseWinLoss = v.Bool()
+		}
+		if v := opts.Get("seed"); v.Type() == js.TypeNumber {
+			seed = int64(v.Int())
+		}
+	}
+	cfg.Rng = rand.New(rand.NewSource(seed))
+	if useNet {
+		if net := blackhole.DefaultNet(); net != nil {
+			cfg.Net = net
+			if cfg.Exploration == 1.4 {
+				cfg.Exploration = 1.6 // a stronger default for PUCT than for plain UCT
+			}
+		}
+	}
+
+	res := blackhole.MCTSSearch(board, cfg)
+	score := res.Value
+	if res.Proven {
+		score = res.ProvenValue
+	}
+	return map[string]any{"move": int(res.Move), "score": score, "proven": res.Proven}
 }
 
 // evaluateMoves returns the exact perfect-play score of every legal move from

@@ -12,6 +12,7 @@
 /solve_linux
 /perf
 /bookviz
+/selfplay
 
 # Solver output and checkpoints.
 /*.log

@@ -1,0 +1,174 @@
+"""Policy+value net for the MCTS opening (AlphaZero-lite).
+
+This is a fresh, small two-headed CNN — *not* the SB3 PPO policy. It is trained
+supervised on the exact opening book and then run two ways:
+
+  * in Python / ONNX for training + validation, and
+  * as a hand-written forward pass in Go (pkg/blackhole/aznet.go) inside the
+    existing solver WASM, so the browser ships no ONNX runtime for it.
+
+The observation encoding is obs_version 0 (see BlackHolePlaneEnv._get_obs_v0 and
+its Go twin pkg/blackhole/encode.go): 23 planes of 6x6. Keep the three in sync.
+
+Weights are exported in a tiny self-describing binary format ('.bhn') that the Go
+loader reads directly; see save_bhn / the Go parser.
+"""
+
+from __future__ import annotations
+
+import struct
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+BOARD = 6
+CELLS = 21
+OBS_PLANES = 23
+# Normalizes an exact P1-margin into the net's tanh value range. Chosen so the
+# bulk of book margins land inside (-1, 1) without saturating tanh; see
+# build_az_dataset's printed stats. Go's net-MCTS uses the same constant to keep
+# solver leaves and net leaves in one comparable value space.
+VALUE_SCALE = 8.0
+
+# Flat (row-major) indices of the 21 in-board cells within the 6x6 grid, in cell
+# order 0..20. cell i -> (row, col) with i = row*(row+1)/2 + col.
+_rows, _cols = np.tril_indices(BOARD)
+VALID_FLAT = (_rows * BOARD + _cols).astype(np.int64)  # shape (21,)
+
+
+def _symmetry_perms() -> np.ndarray:
+    """The board's 6 symmetries as cell permutations. Each cell has barycentric
+    coords (i,j,k) with i+j+k=BOARD-1; the 6 permutations of those coords are the
+    triangle's symmetry group. Returns (6, 21) where SYM[s, c] is the new position
+    of old cell c under symmetry s. Matches the Go solver's symMaps."""
+    import itertools
+    coords, idx_of = [], {}
+    for row in range(BOARD):
+        for col in range(row + 1):
+            c = (BOARD - 1 - row, row - col, col)
+            idx_of[c] = len(coords)
+            coords.append(c)
+    perms = []
+    for p in itertools.permutations(range(3)):
+        sigma = [idx_of[(t[p[0]], t[p[1]], t[p[2]])] for t in coords]
+        perms.append(sigma)
+    return np.array(perms, dtype=np.int64)
+
+
+SYM = _symmetry_perms()           # (6, 21): old cell -> new position
+SYM_INV = np.argsort(SYM, axis=1)  # inverse perms, for gather-based augmentation
+
+
+def augment_batch(cells: np.ndarray, policy: np.ndarray, mask: np.ndarray,
+                  rng: np.random.Generator):
+    """Apply a random board symmetry to each row (cells, policy, mask permute
+    together; value/turn are invariant). 6x effective data + a symmetry prior."""
+    b = cells.shape[0]
+    s = rng.integers(0, SYM.shape[0], size=b)
+    gather = SYM_INV[s]  # (B, 21): new[:, j] = old[:, gather[:, j]]
+    return (np.take_along_axis(cells, gather, axis=1),
+            np.take_along_axis(policy, gather, axis=1),
+            np.take_along_axis(mask, gather, axis=1))
+
+
+def encode_obs_v0(cells: np.ndarray, p1_to_move: np.ndarray) -> np.ndarray:
+    """Vectorized v0 encoding.
+
+    cells: (B, 21) int, signed piece values (P1 +k, P2 -k, 0 empty).
+    p1_to_move: (B,) in {0, 1}.
+    Returns (B, 23, 6, 6) float32, identical to _get_obs_v0 and encode.go.
+    """
+    b = cells.shape[0]
+    grid = np.zeros((b, BOARD, BOARD), dtype=np.int32)
+    grid[:, _rows, _cols] = cells
+    obs = np.zeros((b, OBS_PLANES, BOARD, BOARD), dtype=np.float32)
+    for v in range(1, 11):
+        obs[:, v - 1] = grid == v
+        obs[:, 10 + v - 1] = grid == -v
+    valid = np.zeros((BOARD, BOARD), dtype=np.float32)
+    valid[_rows, _cols] = 1.0
+    obs[:, 20] = ((grid == 0) & (valid[None] == 1)).astype(np.float32)
+    obs[:, 21] = valid[None]
+    obs[:, 22] = p1_to_move.reshape(b, 1, 1).astype(np.float32)
+    return obs
+
+
+class AZNet(nn.Module):
+    """Small conv trunk with fully-convolutional policy head + pooled value head.
+
+    Kept deliberately tiny (~55k params) so the Go forward pass is fast and the
+    weights blob is a couple hundred KB — far smaller than the opening book and
+    with no ONNX runtime shipped.
+    """
+
+    # Defaults are the shipped champion (ch=48, value_hidden=48). A wider net
+    # (64/128) plus symmetry augmentation was measured and played *worse* — the
+    # net is not data-limited here (432k exact positions vs ~55k params), and the
+    # wider net is ~2x slower per eval, hurting under the play-time budget.
+    def __init__(self, planes: int = OBS_PLANES, ch: int = 48, value_hidden: int = 48):
+        super().__init__()
+        self.conv1 = nn.Conv2d(planes, ch, 3, padding=1)
+        self.conv2 = nn.Conv2d(ch, ch, 3, padding=1)
+        self.conv3 = nn.Conv2d(ch, ch, 3, padding=1)
+        self.policy = nn.Conv2d(ch, 1, 1)          # -> (B,1,6,6) spatial logits
+        self.value_conv = nn.Conv2d(ch, 1, 1)      # -> (B,1,6,6)
+        self.value_fc1 = nn.Linear(BOARD * BOARD, value_hidden)
+        self.value_fc2 = nn.Linear(value_hidden, 1)
+        self.register_buffer("valid_flat", torch.tensor(VALID_FLAT, dtype=torch.long))
+
+    def forward(self, x: torch.Tensor):
+        h = F.relu(self.conv1(x))
+        h = F.relu(self.conv2(h))
+        h = F.relu(self.conv3(h))
+        p = self.policy(h).flatten(1)                 # (B,36)
+        p = p.index_select(1, self.valid_flat)        # (B,21) raw logits, cell order
+        v = F.relu(self.value_conv(h)).flatten(1)     # (B,36)
+        v = F.relu(self.value_fc1(v))
+        v = torch.tanh(self.value_fc2(v))             # (B,1) in (-1,1)
+        return p, v
+
+
+def load_bhn(model: nn.Module, path: str | Path) -> None:
+    """Load '.bhn' weights into model (inverse of save_bhn), for warm-starting
+    self-play from the current net. Non-float buffers (e.g. valid_flat) keep
+    their initialized values via strict=False."""
+    state = {}
+    with open(path, "rb") as f:
+        if f.read(4) != b"BHN1":
+            raise ValueError("bad .bhn magic")
+        (count,) = struct.unpack("<i", f.read(4))
+        for _ in range(count):
+            (nlen,) = struct.unpack("<i", f.read(4))
+            name = f.read(nlen).decode("utf-8")
+            (ndim,) = struct.unpack("<i", f.read(4))
+            dims = struct.unpack("<%di" % ndim, f.read(4 * ndim))
+            n = int(np.prod(dims)) if ndim else 1
+            arr = np.frombuffer(f.read(4 * n), dtype="<f4").reshape(dims).copy()
+            state[name] = torch.from_numpy(arr)
+    model.load_state_dict(state, strict=False)
+
+
+def save_bhn(model: nn.Module, path: str | Path) -> None:
+    """Write model weights to the '.bhn' binary the Go loader reads.
+
+    Format (all little-endian):
+      magic 'BHN1'
+      int32 tensor_count
+      per tensor: int32 name_len, name bytes, int32 ndim, ndim*int32 dims,
+                  prod(dims)*float32 data (C order)
+    """
+    items = [(k, v) for k, v in model.state_dict().items() if v.dtype.is_floating_point]
+    with open(path, "wb") as f:
+        f.write(b"BHN1")
+        f.write(struct.pack("<i", len(items)))
+        for name, tensor in items:
+            arr = tensor.detach().cpu().numpy().astype("<f4")
+            nb = name.encode("utf-8")
+            f.write(struct.pack("<i", len(nb)))
+            f.write(nb)
+            f.write(struct.pack("<i", arr.ndim))
+            f.write(struct.pack("<%di" % arr.ndim, *arr.shape))
+            f.write(arr.tobytes(order="C"))

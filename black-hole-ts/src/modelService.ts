@@ -46,7 +46,8 @@ export type Opponent =
     | { kind: 'book-hard'; name: string }
     | { kind: 'book-nightmare'; name: string }
     | { kind: 'book-random'; name: string }
-    | { kind: 'solver'; name: string };
+    | { kind: 'solver'; name: string }
+    | { kind: 'mcts'; name: string; sims?: number; k?: number };
 
 const MODEL_URLS: Record<string, string> = {
     "maskable_ppo_black_hole_model_v0.ort": modelV0Url,

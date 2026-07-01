@@ -139,13 +139,14 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsP
 
         // Detect touch device
         const isTouchDevice = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+        const requiresTouchConfirmation = isTouchDevice && numericOverlay === 'cellpoints';
 
         const handleCellClickInternal = () => {
             if (!canPlay || gameOver || value !== 0) {
                 return;
             }
 
-            if (isTouchDevice) {
+            if (requiresTouchConfirmation) {
                 if (previewCell && previewCell.row === row && previewCell.col === col) {
                     onCellClick(row, col);
                     setPreviewCell(null);

@@ -16,6 +16,9 @@ function gitVersion(): string {
 // https://vite.dev/config/
 export default defineConfig({
   base: '/blackhole/',
+  server: {
+    allowedHosts: ['your-device.your-tailnet.ts.net'],
+  },
   define: {
     __APP_VERSION__: JSON.stringify(gitVersion()),
   },

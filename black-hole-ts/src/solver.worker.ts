@@ -21,15 +21,19 @@ type BookManifest = {
     shards: Record<string, BookShard>;
 };
 
+type MctsOptions = { sims?: number; k?: number; exploration?: number; scale?: number; winloss?: boolean; seed?: number };
+
 interface InitMessage { type: "init"; baseUrl: string; rows: number }
 interface SolveMessage { type: "solve"; id: number; cells: number[]; limits?: { winSeconds?: number; drawSeconds?: number; limitSeconds?: number } }
+interface MctsMessage { type: "mcts"; id: number; cells: number[]; opts?: MctsOptions }
 interface BookMessage { type: "book"; id: number; cells: number[] }
 interface EvaluateMessage { type: "evaluate"; id: number; cells: number[] }
 interface BookEvaluateMessage { type: "bookEvaluate"; id: number; cells: number[] }
-type InMessage = InitMessage | SolveMessage | BookMessage | EvaluateMessage | BookEvaluateMessage;
+type InMessage = InitMessage | SolveMessage | MctsMessage | BookMessage | EvaluateMessage | BookEvaluateMessage;
 
 // The Go runtime registers these on the global scope once main() starts.
 declare const blackHoleSolve: (cells: number[], limits?: { winSeconds?: number; drawSeconds?: number; limitSeconds?: number }) => SolveResult;
+declare const blackHoleMcts: (cells: number[], opts?: MctsOptions) => { move: number; score?: number; proven?: boolean; error?: string };
 declare const blackHoleBookMove: (cells: number[]) => SolveResult;
 declare const blackHoleBookEvaluate: (cells: number[]) => BookEvaluateResult;
 declare const blackHoleEvaluateMoves: (cells: number[]) => EvaluateResult;
@@ -226,6 +230,16 @@ self.onmessage = (event: MessageEvent<InMessage>) => {
         run.then(async () => {
             await loadSolver6BookShard(msg.cells);
             const result = blackHoleSolve(msg.cells, msg.limits);
+            self.postMessage({ type: "result", id: msg.id, ...result });
+        }).catch((err: unknown) => {
+            self.postMessage({ type: "result", id: msg.id, move: -1, error: String(err) });
+        });
+        return;
+    }
+    if (msg.type === "mcts") {
+        const run = ready ?? Promise.reject(new Error("solver not initialized"));
+        run.then(() => {
+            const result = blackHoleMcts(msg.cells, msg.opts);
             self.postMessage({ type: "result", id: msg.id, ...result });
         }).catch((err: unknown) => {
             self.postMessage({ type: "result", id: msg.id, move: -1, error: String(err) });

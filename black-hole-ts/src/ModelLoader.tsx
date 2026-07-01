@@ -1,7 +1,7 @@
 import {Board} from "./black_hole_game";
 import {type Dispatch, type SetStateAction, useEffect, useState} from "react";
 import {getModelSession, runInference, type Opponent} from "./modelService";
-import {getBookMoveScores, getSolver6BookDepth, getSolverMoveResult, getSolverReady} from "./solverService";
+import {getBookMoveScores, getMctsMoveResult, getSolver6BookDepth, getSolverMoveResult, getSolverReady} from "./solverService";
 import {getBookBackedMoveResult} from "./bookBackedOpening"; // TEMP: early-ply book bridge, remove with its call site
 
 interface ModelLoaderProps {
@@ -18,7 +18,7 @@ interface ModelLoaderProps {
     };
 }
 
-type AIMoveSource = "model" | "book" | "minmax" | "random";
+type AIMoveSource = "model" | "book" | "minmax" | "mcts" | "random";
 
 interface AIMoveDecision {
     move: [number, number];
@@ -116,6 +116,11 @@ async function chooseAIMove(
     if (opponent.kind === "solver") {
         const result = await getSolverMoveResult(board, limits);
         return result ? { move: result.move, source: result.source, score: result.score, limitAborted: result.limitAborted, earlyCutoff: result.earlyCutoff } : null;
+    }
+
+    if (opponent.kind === "mcts") {
+        const result = await getMctsMoveResult(board, { sims: opponent.sims, k: opponent.k });
+        return result ? { move: result.move, source: result.source, score: result.score } : null;
     }
 
     const isEasy = opponent.kind === "book-easy";

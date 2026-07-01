@@ -25,7 +25,24 @@ interface ResultMessage {
     // earlyCutoff = stopped on a W/D/L cutoff, result is trustworthy.
     limitAborted?: boolean;
     earlyCutoff?: boolean;
+    // MCTS: whether the search proved the position exactly (via endgame solver).
+    proven?: boolean;
     error?: string;
+}
+
+/** Tuning knobs for the MCTS+solver opponent (see pkg/blackhole/mcts.go). */
+export interface MctsOptions {
+    /** Simulation budget per move (higher = stronger + slower). */
+    sims?: number;
+    /** Wall-clock cap per move in ms; bounds mid-game frontier-solve cost. */
+    maxMillis?: number;
+    /** Solve exactly once empties <= k. */
+    k?: number;
+    exploration?: number;
+    scale?: number;
+    winloss?: boolean;
+    /** Fixed seed for reproducible play; omit for varied (non-repetitive) play. */
+    seed?: number;
 }
 interface ReadyMessage {
     type: "ready";
@@ -33,7 +50,7 @@ interface ReadyMessage {
 }
 type WorkerMessage = ResultMessage | ReadyMessage;
 
-export type SolverMoveSource = "book" | "minmax";
+export type SolverMoveSource = "book" | "minmax" | "mcts";
 
 export interface BookDepth {
     minPly: number;
@@ -167,14 +184,18 @@ function cellsOf(board: Board): number[] {
 }
 
 /** Send one request to the board's worker and await its result. */
-async function request(board: Board, type: "solve" | "book" | "evaluate" | "bookEvaluate", limits?: SolverLimits): Promise<ResultMessage> {
+async function request(
+    board: Board,
+    type: "solve" | "mcts" | "book" | "evaluate" | "bookEvaluate",
+    extra?: { limits?: SolverLimits; opts?: MctsOptions },
+): Promise<ResultMessage> {
     const handle = getHandle(board.rows);
     await handle.ready;
     const cells = cellsOf(board);
     const id = nextRequestId++;
     const result = await new Promise<ResultMessage>((resolve) => {
         pending.set(id, resolve);
-        handle.worker.postMessage({ type, id, cells, limits });
+        handle.worker.postMessage({ type, id, cells, limits: extra?.limits, opts: extra?.opts });
     });
     if (result.error) {
         throw new Error(result.error);
@@ -183,11 +204,29 @@ async function request(board: Board, type: "solve" | "book" | "evaluate" | "book
 }
 
 /**
+ * Asks the MCTS+solver opponent for a move. Unlike getSolverMoveResult this
+ * never consults the opening book: it searches the opening and lets the exact
+ * solver take over near the endgame. `source` is "mcts" unless the search proved
+ * the position exactly (then "minmax").
+ */
+export async function getMctsMoveResult(board: Board, opts?: MctsOptions): Promise<SolverMoveResult | null> {
+    const result = await request(board, "mcts", { opts });
+    if (result.move < 0) {
+        return null;
+    }
+    return {
+        move: rowColFromIndex(result.move),
+        source: result.proven ? "minmax" : "mcts",
+        score: result.score,
+    };
+}
+
+/**
  * Asks the solver for the best move on the current board.
  * @returns the chosen cell as [row, col], or null if no move is available.
  */
 export async function getSolverMoveResult(board: Board, limits?: SolverLimits): Promise<SolverMoveResult | null> {
-    const result = await request(board, "solve", limits);
+    const result = await request(board, "solve", { limits });
     if (result.move < 0) {
         return null;
     }

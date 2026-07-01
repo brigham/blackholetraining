@@ -1,0 +1,119 @@
+package blackhole
+
+import (
+	"math/bits"
+	"math/rand"
+	"testing"
+)
+
+// TestMCTSNetPlaysLegalGame runs a full net-guided self-play game and checks
+// every move is legal and the game terminates, exercising the PUCT path,
+// net-value leaves, and the exact within-K frontier handoff.
+func TestMCTSNetPlaysLegalGame(t *testing.T) {
+	if BoardRows != 6 {
+		t.Skip("net is 6-row only")
+	}
+	net := DefaultNet()
+	if net == nil {
+		t.Fatal("DefaultNet() nil")
+	}
+	cfg := MCTSConfig{
+		Simulations: 300,
+		K:           12,
+		Exploration: 1.6,
+		Net:         net,
+		Rng:         rand.New(rand.NewSource(7)),
+	}
+	b := NewMutableBoard()
+	for !b.IsGameOver() {
+		res := MCTSSearch(b, cfg)
+		if res.Move < 0 {
+			t.Fatalf("no move at ply %d", b.Filled())
+		}
+		// Move must be an empty cell.
+		if b.Mask()&(1<<uint(res.Move)) == 0 {
+			t.Fatalf("illegal move %d at ply %d (occupied)", res.Move, b.Filled())
+		}
+		b.Play(res.Move)
+	}
+	if b.Filled() != CellCount-1 {
+		t.Fatalf("game ended with filled=%d, want %d", b.Filled(), CellCount-1)
+	}
+}
+
+// TestMCTSNetVisitCounts checks the search reports a root visit distribution
+// (the self-play policy target) that is well-formed and consistent with sims,
+// both with and without Dirichlet exploration noise.
+func TestMCTSNetVisitCounts(t *testing.T) {
+	if BoardRows != 6 {
+		t.Skip("net is 6-row only")
+	}
+	net := DefaultNet()
+	if net == nil {
+		t.Fatal("DefaultNet() nil")
+	}
+	for _, alpha := range []float64{0, 0.5} {
+		b := NewMutableBoard()
+		cfg := MCTSConfig{Simulations: 120, K: 12, Exploration: 1.6, Net: net,
+			DirichletAlpha: alpha, Rng: rand.New(rand.NewSource(42))}
+		res := MCTSSearch(b, cfg)
+		if len(res.Moves) == 0 || len(res.Moves) != len(res.Visits) {
+			t.Fatalf("alpha=%v: bad Moves/Visits shape (%d,%d)", alpha, len(res.Moves), len(res.Visits))
+		}
+		sum, argmax, bestV := 0, int8(-1), -1
+		for j, v := range res.Visits {
+			if v < 0 {
+				t.Fatalf("alpha=%v: negative visits", alpha)
+			}
+			sum += v
+			if v > bestV {
+				bestV, argmax = v, res.Moves[j]
+			}
+		}
+		// Each simulation adds one root-child visit (minus root's own expansion).
+		if sum < res.Simulations-2 || sum > res.Simulations {
+			t.Fatalf("alpha=%v: visit sum %d not ~ sims %d", alpha, sum, res.Simulations)
+		}
+		// The most-visited move must be a legal (empty) cell.
+		if b.Mask()&(1<<uint(argmax)) == 0 {
+			t.Fatalf("alpha=%v: most-visited move %d is occupied", alpha, argmax)
+		}
+	}
+}
+
+// TestMCTSNetProvesEndgame checks that from a within-K position the net search
+// returns the exact solver's answer (proven), matching plain GetBestMove.
+func TestMCTSNetProvesEndgame(t *testing.T) {
+	if BoardRows != 6 {
+		t.Skip("net is 6-row only")
+	}
+	net := DefaultNet()
+	if net == nil {
+		t.Fatal("DefaultNet() nil")
+	}
+	// Play random moves until few enough cells remain to be within the frontier.
+	rng := rand.New(rand.NewSource(3))
+	b := NewMutableBoard()
+	for bits.OnesCount32(b.Mask()) > 11 && !b.IsGameOver() {
+		empties := b.EmptyIndices()
+		b.Play(empties[rng.Intn(len(empties))])
+	}
+	wantMove, wantScore := GetBestMove(b, false)
+
+	cfg := MCTSConfig{Simulations: 50, K: 12, Exploration: 1.6, Net: net,
+		Rng: rand.New(rand.NewSource(1))}
+	res := MCTSSearch(b, cfg)
+	if !res.Proven {
+		t.Fatalf("within-K net search not proven")
+	}
+	if res.Move != wantMove {
+		t.Fatalf("net move %d != solver move %d", res.Move, wantMove)
+	}
+	persp := 1.0
+	if b.NextMove() < 0 {
+		persp = -1.0
+	}
+	if want := azNormalize(persp * float64(wantScore)); res.ProvenValue != want {
+		t.Fatalf("proven value %.4f != %.4f", res.ProvenValue, want)
+	}
+}

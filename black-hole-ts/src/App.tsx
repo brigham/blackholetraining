@@ -24,10 +24,10 @@ function App() {
     const [aiPlayers, setAiPlayers] = useState<(1 | 2)[]>(restoredGame?.aiPlayers ?? [2]);
     const [playerName, setPlayerName] = useState(restoredGame?.playerName ?? 'Player');
     const [sawTutorial, setSawTutorial] = useState(Boolean(restoredGame));
-    const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'medium' | 'hard' | 'nightmare'>(() => {
+    const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'medium' | 'hard' | 'nightmare' | 'mcts'>(() => {
         if (restoredGame) {
             const id = restoredGame.selectedModelId;
-            if (id === 'easy' || id === 'medium' || id === 'hard' || id === 'nightmare') {
+            if (id === 'easy' || id === 'medium' || id === 'hard' || id === 'nightmare' || id === 'mcts') {
                 return id;
             }
             if (restoredGame.useBookOpponent) {
@@ -78,6 +78,14 @@ function App() {
                 return {kind: 'book-hard', name: 'Hard'};
             case 'nightmare':
                 return {kind: 'book-nightmare', name: 'Nightmare'};
+            case 'mcts':
+                // Net-guided PUCT opponent, no opening book (the WASM bridge
+                // enables the embedded policy/value net by default). sims trades
+                // strength for latency; k is the empties count at which it hands
+                // off to the exact endgame solver. A modest budget is
+                // deliberate: with strong net priors, extra search in the flat
+                // opening adds value-head noise (eval: 200 sims beats 800).
+                return {kind: 'mcts', name: 'Neural MCTS (beta)', sims: 400, k: 12};
             default:
                 return {kind: 'book-medium', name: 'Medium'};
         }
@@ -134,17 +142,19 @@ function App() {
     }, [board, page, opponent, aiPlayers]);
 
     const derivedPlayerNames = useMemo((): [string, string] => {
+        const opponentName = opponent.kind === 'model' ? opponent.model.name : opponent.name;
+        const botName = `${opponentName} Bot`;
         if (aiPlayers.length === 0) {
             return [playerName, `${playerName}'s Friend`];
         }
         if (aiPlayers.length === 2) {
-            return ['Bot 1', 'Bot 2'];
+            return [`${botName} 1`, `${botName} 2`];
         }
         if (aiPlayers.includes(1)) {
-            return ['Bot', playerName];
+            return [botName, playerName];
         }
-        return [playerName, 'Bot'];
-    }, [aiPlayers, playerName]);
+        return [playerName, botName];
+    }, [aiPlayers, playerName, opponent]);
 
     return <div className="game-container">
         {showUpdatePrompt && (
@@ -203,13 +213,13 @@ function App() {
                                     Perfect AI
                                 </button>
                             ) : (
-                                ((['easy', 'medium', 'hard', 'nightmare'] as const).map(diff => (
+                                ((['easy', 'medium', 'hard', 'nightmare', 'mcts'] as const).map(diff => (
                                     <button
                                         key={diff}
                                         className={aiDifficulty === diff ? "selected" : ""}
                                         onClick={() => setAiDifficulty(diff)}
                                     >
-                                        {diff.charAt(0).toUpperCase() + diff.slice(1)}
+                                        {diff === 'mcts' ? 'Neural MCTS (beta)' : diff.charAt(0).toUpperCase() + diff.slice(1)}
                                     </button>
                                 )))
                             )}
