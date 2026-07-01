@@ -1,9 +1,11 @@
 import functools
 import random
 import sys
+from pathlib import Path
 from typing import Generator, Callable, Any, Optional
 
 from black_hole.minmax import maxmin, minmax, win_or_loss
+from black_hole.opening_book import get_opening_book
 from black_hole_env.envs.black_hole_plane_env import game_loop
 from black_hole_env.envs.mutable_black_hole_game import Board, Cell
 from black_hole_env.wrappers.augmentation_wrapper import ijk_to_row_col
@@ -63,15 +65,29 @@ class ParameterizableBot:
     """A bot that can be parameterized with an initial algorithm, starting depth, and scorer."""
 
     def __init__(self, initial_algorithm: str = "hug_left", starting_depth: int = 100,
-                 scorer: Optional[Callable[[int], int]] = None, shuffle: bool = True):
+                 scorer: Optional[Callable[[int], int]] = None, shuffle: bool = True,
+                 use_opening_book: bool = True,
+                 book_path: Optional[str | Path] = None):
         self.initial_algorithm = initial_algorithm
         self.starting_depth = starting_depth
         self.scorer = scorer
         self.shuffle = shuffle
+        self.use_opening_book = use_opening_book
+        self.book_path = book_path
 
     def get_opponent_action(self, obs, env, board: Board) -> int:
         next_move = board.next_move()
         if abs(next_move) >= self.starting_depth:
+            if self.use_opening_book:
+                book = get_opening_book(self.book_path, ply=board.filled)
+                if book is not None:
+                    move = book.choose_move(
+                        board,
+                        scorer=self.scorer,
+                        shuffle=self.shuffle,
+                    )
+                    if move is not None:
+                        return move
             if next_move > 0:
                 return maxmin(board, scorer=self.scorer, shuffle=self.shuffle)[0]
             else:
@@ -164,6 +180,15 @@ class TwoLevelsDeeperEdgeHuggerBot(ParameterizableBot):
 
     def __init__(self, **kwargs):
         params = dict(initial_algorithm="hug_left", starting_depth=4, scorer=win_or_loss)
+        params.update(kwargs)
+        super().__init__(**params)
+
+
+class FullDepthBot(ParameterizableBot):
+    """Uses the opening book when covered, then falls back to exact minmax."""
+
+    def __init__(self, **kwargs):
+        params = dict(initial_algorithm="hug_left", starting_depth=1, shuffle=False)
         params.update(kwargs)
         super().__init__(**params)
 

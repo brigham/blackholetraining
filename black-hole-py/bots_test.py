@@ -87,7 +87,7 @@ class BotsTestCase(unittest.TestCase):
 
     def test_EvenSmarterEdgeHuggerBot_weak_point(self):
         board = Board()
-        bot = EvenSmarterEdgeHuggerBot()
+        bot = EvenSmarterEdgeHuggerBot(shuffle=False)
         # The bot seems to make a mistake with this configuration.
         # We will check that the bot makes the expected moves.
         moves = [
