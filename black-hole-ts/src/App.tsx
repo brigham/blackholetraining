@@ -85,7 +85,7 @@ function App() {
                 // off to the exact endgame solver. A modest budget is
                 // deliberate: with strong net priors, extra search in the flat
                 // opening adds value-head noise (eval: 200 sims beats 800).
-                return {kind: 'mcts', name: 'Neural MCTS (beta)', sims: 400, k: 12};
+                return {kind: 'mcts', name: 'Singularity', sims: 400, k: 12};
             default:
                 return {kind: 'book-medium', name: 'Medium'};
         }
@@ -219,7 +219,7 @@ function App() {
                                         className={aiDifficulty === diff ? "selected" : ""}
                                         onClick={() => setAiDifficulty(diff)}
                                     >
-                                        {diff === 'mcts' ? 'Neural MCTS (beta)' : diff.charAt(0).toUpperCase() + diff.slice(1)}
+                                        {diff === 'mcts' ? 'Singularity' : diff.charAt(0).toUpperCase() + diff.slice(1)}
                                     </button>
                                 )))
                             )}
