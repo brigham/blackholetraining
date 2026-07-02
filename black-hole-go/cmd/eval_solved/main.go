@@ -5,15 +5,18 @@
 // Cost note -- this is why we can EVALUATE the gap even though we can't afford to
 // LABEL it: labeling means solving millions of positions; evaluating means
 // solving a few hundred. Per position we need only TWO exact solves:
-//   * V       = exact value of the position (the optimum the mover could get), and
-//   * childV  = exact value after the net's chosen move (what it actually got).
+//   - V       = exact value of the position (the optimum the mover could get), and
+//   - childV  = exact value after the net's chosen move (what it actually got).
+//
 // The shared transposition table amortizes these across positions.
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"math/rand"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -30,12 +33,28 @@ func main() {
 	maxMillis := flag.Int("maxmillis", 2000, "wall-clock cap per net move in ms")
 	weights := flag.String("weights", "", "load net from this .bhn file (default: embedded)")
 	seed := flag.Int64("seed", 7, "rng seed")
+	jsonlPath := flag.String("jsonl", "", "write one JSON record per evaluated position here (default: disabled)")
 	flag.Parse()
 
 	net := resolveNet(*weights)
 	if net == nil {
 		fmt.Println("no net (non-6-row build or missing weights)")
 		return
+	}
+
+	// Per-position output lets two eval runs (e.g. before/after a training change)
+	// be compared position-by-position via `line` instead of just via the noisy
+	// aggregate table -- paired stats have far less variance than two independent
+	// aggregates.
+	var jsonlEnc *json.Encoder
+	if *jsonlPath != "" {
+		f, err := os.Create(*jsonlPath)
+		if err != nil {
+			fmt.Printf("create -jsonl file %s: %v\n", *jsonlPath, err)
+			return
+		}
+		defer f.Close()
+		jsonlEnc = json.NewEncoder(f)
 	}
 	var plies []int
 	for _, t := range strings.Split(*pliesCSV, ",") {
@@ -91,13 +110,50 @@ func main() {
 			if regret < 0 {
 				regret = 0
 			}
-			a.add(float64(regret), sign(moverChosen) < sign(moverOpt), ms)
-			overall.add(float64(regret), sign(moverChosen) < sign(moverOpt), ms)
+			flip := sign(moverChosen) < sign(moverOpt)
+			a.add(float64(regret), flip, ms)
+			overall.add(float64(regret), flip, ms)
+
+			if jsonlEnc != nil {
+				rec := posRecord{
+					Line:       line,
+					Ply:        p,
+					Opt:        moverOpt,
+					ChosenMove: res.Move,
+					Chosen:     moverChosen,
+					Regret:     regret,
+					Flip:       flip,
+					Optimal:    regret == 0,
+					Sims:       res.Simulations,
+					Proven:     res.Proven,
+					Ms:         ms,
+				}
+				if err := jsonlEnc.Encode(rec); err != nil {
+					fmt.Printf("write -jsonl record: %v\n", err)
+					return
+				}
+			}
 		}
 		printRow(fmt.Sprintf("ply %d", p), a)
 	}
 	printRow("ALL", overall)
 	fmt.Printf("(%.0fs total)\n", time.Since(t0).Seconds())
+}
+
+// posRecord is one line of the -jsonl output: everything needed to compare
+// this exact position across two eval runs (join on Line).
+type posRecord struct {
+	Line       []int8  `json:"line"`
+	Ply        int     `json:"ply"`
+	Opt        int     `json:"opt"`
+	ChosenMove int8    `json:"chosen_move"`
+	Chosen     int     `json:"chosen"`
+	Regret     int     `json:"regret"`
+	Flip       bool    `json:"flip"`
+	Optimal    bool    `json:"optimal"`
+	Sims       int     `json:"sims"`
+	Proven     bool    `json:"proven"`
+	Ms         float64 `json:"ms"`
 }
 
 type agg struct {
