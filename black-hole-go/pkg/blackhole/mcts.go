@@ -122,12 +122,14 @@ func MCTSSearch(b *MutableBoard, cfg MCTSConfig) MCTSResult {
 	// A frontier solve can cost tens of ms, so a fixed simulation budget has a
 	// wildly variable wall-clock cost (cheap in the far opening, tens of seconds
 	// once the tree reaches the K-frontier mid-game). MaxMillis bounds it for
-	// real-time play; checked every few sims to keep time overhead negligible.
+	// real-time play; checked every iteration so overshoot is at most one
+	// simulation (worst case one frontier solve) -- time.Since costs tens of ns,
+	// negligible next to any simulation's work, so there's no reason to stride.
 	start := time.Now()
 	for i := 0; i < cfg.Simulations && !root.proven; i++ {
 		res.NodeCount += mctsSimulate(work, root, &cfg)
 		res.Simulations++
-		if cfg.MaxMillis > 0 && i&63 == 0 && time.Since(start) > time.Duration(cfg.MaxMillis)*time.Millisecond {
+		if cfg.MaxMillis > 0 && time.Since(start) > time.Duration(cfg.MaxMillis)*time.Millisecond {
 			break
 		}
 	}
@@ -279,11 +281,14 @@ func mctsSearchNet(work *MutableBoard, cfg *MCTSConfig, res MCTSResult) MCTSResu
 		addDirichletNoise(root, cfg.DirichletAlpha, eps, cfg.Rng)
 	}
 
+	// Checked every iteration (not strided): overshoot is at most one simulation
+	// (worst case one frontier solve), and time.Since's tens-of-ns cost is
+	// negligible next to any simulation's net forward pass or solve.
 	start := time.Now()
 	for i := 0; i < cfg.Simulations && !root.proven; i++ {
 		res.NodeCount += mctsSimulateNet(work, root, cfg)
 		res.Simulations++
-		if cfg.MaxMillis > 0 && i&63 == 0 && time.Since(start) > time.Duration(cfg.MaxMillis)*time.Millisecond {
+		if cfg.MaxMillis > 0 && time.Since(start) > time.Duration(cfg.MaxMillis)*time.Millisecond {
 			break
 		}
 	}
@@ -301,21 +306,57 @@ func mctsSearchNet(work *MutableBoard, cfg *MCTSConfig, res MCTSResult) MCTSResu
 		}
 	}
 
-	// Pick the move: best value to us, tie-broken by visits (proven values win
-	// via mctsChildValue).
+	// Pick the move. AlphaZero's rule is argmax over VISIT COUNT, not argmax
+	// over mean value Q: PUCT already concentrates visits on the best move, so
+	// the visit distribution is a far more robust signal than Q. Children with
+	// only a handful of visits have noisy Q, and taking the max Q over many
+	// noisy children is optimistically biased -- the "winner's curse" -- which
+	// is why more simulations were observed to play WORSE (more low-visit
+	// children to be fooled by). Proven values are the one exception: they're
+	// exact, not estimates, so a proven child whose exact value-to-us beats the
+	// visit leader's overrides it even with fewer visits.
 	res.Move = -1
-	var bestKey [2]float64
-	first := true
-	for j, mv := range root.moves {
-		kid := root.kids[j]
-		if kid == nil {
-			continue
+	switch {
+	case root.proven:
+		// Root solved: play the proven-optimal move. Its value-to-us equals
+		// root.provenVal, the max over proven children (see mctsProveNet).
+		best := math.Inf(-1)
+		for j, mv := range root.moves {
+			kid := root.kids[j]
+			if kid == nil || !kid.proven {
+				continue
+			}
+			if v := -kid.provenVal; v > best {
+				best, res.Move = v, mv
+			}
 		}
-		valToUs := -mctsChildValue(kid, cfg)
-		key := [2]float64{valToUs, float64(kid.visits)}
-		if first || key[0] > bestKey[0] || (key[0] == bestKey[0] && key[1] > bestKey[1]) {
-			res.Move, bestKey, res.Value = mv, key, valToUs
-			first = false
+		res.Value = root.provenVal
+	default:
+		var leader *mctsNode
+		for j, mv := range root.moves {
+			kid := root.kids[j]
+			if kid == nil {
+				continue
+			}
+			if leader == nil || kid.visits > leader.visits ||
+				(kid.visits == leader.visits && -mctsChildValue(kid, cfg) > -mctsChildValue(leader, cfg)) {
+				leader, res.Move = kid, mv
+			}
+		}
+		if leader != nil {
+			res.Value = -mctsChildValue(leader, cfg)
+			// An exact proven child beats a (possibly noisy) visit-leader
+			// estimate when it's strictly better -- an exact known-better
+			// move must not lose just because search visited it less.
+			for j, mv := range root.moves {
+				kid := root.kids[j]
+				if kid == nil || !kid.proven {
+					continue
+				}
+				if v := -kid.provenVal; v > res.Value {
+					res.Move, res.Value = mv, v
+				}
+			}
 		}
 	}
 	return res

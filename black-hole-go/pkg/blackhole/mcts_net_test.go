@@ -4,6 +4,7 @@ import (
 	"math/bits"
 	"math/rand"
 	"testing"
+	"time"
 )
 
 // TestMCTSNetPlaysLegalGame runs a full net-guided self-play game and checks
@@ -115,5 +116,111 @@ func TestMCTSNetProvesEndgame(t *testing.T) {
 	}
 	if want := azNormalize(persp * float64(wantScore)); res.ProvenValue != want {
 		t.Fatalf("proven value %.4f != %.4f", res.ProvenValue, want)
+	}
+}
+
+// TestMCTSMaxMillisRespected checks that MaxMillis bounds wall-clock time to
+// roughly the cap, not the cap plus up to 64 simulations' worth of overshoot
+// (a frontier solve at K=12 can cost tens of ms, so a 64-sim stride could blow
+// the cap by seconds). The bound below is generous enough to never flake in
+// CI but tight enough to catch a regression to the old i&63==0 stride.
+func TestMCTSMaxMillisRespected(t *testing.T) {
+	const maxWall = 2 * time.Second
+	run := func(t *testing.T, cfg MCTSConfig) {
+		b := NewMutableBoard()
+		start := time.Now()
+		res := MCTSSearch(b, cfg)
+		elapsed := time.Since(start)
+		if elapsed > maxWall {
+			t.Fatalf("search took %v, want < %v (MaxMillis=%d)", elapsed, maxWall, cfg.MaxMillis)
+		}
+		if res.Simulations >= cfg.Simulations {
+			t.Fatalf("res.Simulations=%d, want well below budget %d (cap should have cut it short)",
+				res.Simulations, cfg.Simulations)
+		}
+	}
+
+	t.Run("plain", func(t *testing.T) {
+		run(t, MCTSConfig{
+			Simulations: 100000,
+			MaxMillis:   50,
+			K:           12,
+			Rng:         rand.New(rand.NewSource(1)),
+		})
+	})
+
+	t.Run("net", func(t *testing.T) {
+		if BoardRows != 6 {
+			t.Skip("net is 6-row only")
+		}
+		net := DefaultNet()
+		if net == nil {
+			t.Skip("DefaultNet() nil")
+		}
+		run(t, MCTSConfig{
+			Simulations: 100000,
+			MaxMillis:   50,
+			K:           12,
+			Net:         net,
+			Rng:         rand.New(rand.NewSource(1)),
+		})
+	})
+}
+
+// TestMCTSNetMoveSelection checks the final move-selection rule in
+// mctsSearchNet: AlphaZero's argmax-over-visits, not argmax-over-Q (the
+// latter is a "winner's curse" -- see mctsSearchNet's selection comment).
+// Proven children are the one thing allowed to override the visit leader
+// with a fewer-visits-but-exact-value move, and that can only happen when
+// the leader itself isn't exact, so from the public API the strongest
+// checkable invariant is: whenever the root wasn't fully proven, the chosen
+// move is the visit-count argmax over res.Moves/res.Visits.
+func TestMCTSNetMoveSelection(t *testing.T) {
+	if BoardRows != 6 {
+		t.Skip("net is 6-row only")
+	}
+	net := DefaultNet()
+	if net == nil {
+		t.Fatal("DefaultNet() nil")
+	}
+	rng := rand.New(rand.NewSource(11))
+	b := NewMutableBoard()
+	// Exercise a handful of positions spread across the game (root, then a
+	// few plies deeper via random play), so the assertion isn't just about
+	// the opening position.
+	for ply := 0; ply < 6 && !b.IsGameOver(); ply++ {
+		cfg := MCTSConfig{
+			Simulations: 250,
+			K:           12,
+			Exploration: 1.6,
+			Net:         net,
+			Rng:         rand.New(rand.NewSource(int64(100 + ply))),
+		}
+		res := MCTSSearch(b, cfg)
+		if res.Move < 0 {
+			t.Fatalf("ply %d: no move returned", ply)
+		}
+		if b.Mask()&(1<<uint(res.Move)) == 0 {
+			t.Fatalf("ply %d: chosen move %d is occupied", ply, res.Move)
+		}
+		if !res.Proven {
+			if len(res.Moves) == 0 || len(res.Moves) != len(res.Visits) {
+				t.Fatalf("ply %d: bad Moves/Visits shape (%d,%d)", ply, len(res.Moves), len(res.Visits))
+			}
+			argmax, bestV := int8(-1), -1
+			for j, v := range res.Visits {
+				if v > bestV {
+					bestV, argmax = v, res.Moves[j]
+				}
+			}
+			if res.Move != argmax {
+				t.Fatalf("ply %d: chosen move %d != visit-argmax %d (visits=%v, moves=%v)",
+					ply, res.Move, argmax, res.Visits, res.Moves)
+			}
+		}
+		// Advance the game with a random legal move (independent of the
+		// search's own choice) so later iterations probe different positions.
+		empties := b.EmptyIndices()
+		b.Play(empties[rng.Intn(len(empties))])
 	}
 }
