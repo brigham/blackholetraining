@@ -95,3 +95,39 @@ Tips:
   is supposed to help. Evaluating the gap is affordable (hundreds of solves) even
   though *labeling* it is not (millions).
 - **Opening (ply 0–5)** — `mcts_eval -net` guards against regressions vs the book.
+
+### Reference baseline
+
+Fixed-protocol, uncapped gap eval (post final-move-selection-by-visit-count and
+honest-MaxMillis fixes):
+
+```sh
+./bin/eval_solved -plies 6,7,8 -perply 200 -sims 400 -k 12 -seed 7 -maxmillis 0 \
+  -jsonl eval/champion_n600.jsonl
+```
+
+Uncapped + fixed sims means the result is a pure function of the seed — reproducible,
+machine-independent.
+
+| ply | n | optimal% | flip% | mean regret | proven roots |
+|---|---|---|---|---|---|
+| 6 | 200 | 89.5% [84.5, 93.0] | 5.5% [3.1, 9.6] | 0.110 | 0 |
+| 7 | 200 | 99.0% [96.4, 99.7] | 0.0% [0.0, 1.9] | 0.010 | 0 |
+| 8 | 200 | 100.0% [98.1, 100.0] | 0.0% [0.0, 1.9] | 0.000 | 200 |
+| ALL | 600 | 96.2% [94.3, 97.4] | 1.8% [1.0, 3.3] | 0.040 | |
+
+(95% Wilson CIs. At ply 8 every root is proven by search.)
+
+`eval/champion_n600.jsonl` is checked in for paired comparison: future net or
+search changes should re-run the same command (same seed) and join the new output
+on `line` against this file, then inspect discordant positions (flip flipped, or
+regret changed) rather than re-deriving pass/fail from aggregate rates alone.
+
+This baseline supersedes the older "73.3% optimal / 14.2% flip" figure, which was
+measured at n=90 (30/ply) under the old 64-sim-stride time cap that overshot its
+2s budget to 4–5s/move.
+
+Tip: play quality at this selection rule improves monotonically with sims
+(measured uncapped, n=40/cell: 200→800 sims moves 87.5%→95.0% optimal), so at
+inference time the wall-clock budget — not a net ceiling — is the binding
+constraint.
