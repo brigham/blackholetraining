@@ -131,3 +131,18 @@ Tip: play quality at this selection rule improves monotonically with sims
 (measured uncapped, n=40/cell: 200→800 sims moves 87.5%→95.0% optimal), so at
 inference time the wall-clock budget — not a net ceiling — is the binding
 constraint.
+
+### Time-capped (in-app) strength
+
+Same protocol but wall-clock-capped, native binary (browser WASM is ~1.7-2.3x
+slower, so the native caps below approximate 2x-larger browser budgets):
+
+| native cap / sims | ≈ browser budget | optimal% | flip% | regret |
+|---|---|---|---|---|
+| 750 ms / 400 | ~1.5 s (old shipped default) | 77.5% | 11.2% | 0.278 |
+| 2500 ms / 2000 | ~5 s (shipped since 2026-07) | 84.0% | 8.2% | 0.187 |
+| uncapped / 400 | (~30 s/move in WASM) | 96.2% | 1.8% | 0.040 |
+
+The cap, not sims, is the binding constraint at the gap plies: one simulation
+there can include an ~85 ms exact frontier solve. The app ships
+`sims: 2000, maxMillis: 5000` (black-hole-ts App.tsx).

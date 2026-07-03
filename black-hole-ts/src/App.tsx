@@ -80,12 +80,16 @@ function App() {
                 return {kind: 'book-nightmare', name: 'Nightmare'};
             case 'mcts':
                 // Net-guided PUCT opponent, no opening book (the WASM bridge
-                // enables the embedded policy/value net by default). sims trades
-                // strength for latency; k is the empties count at which it hands
-                // off to the exact endgame solver. A modest budget is
-                // deliberate: with strong net priors, extra search in the flat
-                // opening adds value-head noise (eval: 200 sims beats 800).
-                return {kind: 'mcts', name: 'Singularity', sims: 400, k: 12};
+                // enables the embedded policy/value net by default). maxMillis
+                // is the real strength knob: mid-game frontier solves dominate
+                // cost, so the wall-clock cap binds long before sims does
+                // (sims only needs to be high enough not to truncate the cheap
+                // opening). Gap-eval (n=600, plies 6-8): ~1.5s/move scores
+                // 77.5% optimal, ~5s scores 84.0%; uncapped 400 sims scores
+                // 96.2% but needs ~30s/move. More sims monotonically helps
+                // when uncapped (an earlier note here claiming 200 sims beat
+                // 800 did not reproduce; see black-hole-go/NEURAL_MCTS.md).
+                return {kind: 'mcts', name: 'Singularity', sims: 2000, k: 12, maxMillis: 5000};
             default:
                 return {kind: 'book-medium', name: 'Medium'};
         }
