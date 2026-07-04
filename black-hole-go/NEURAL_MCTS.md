@@ -159,3 +159,40 @@ slower, so the native caps below approximate 2x-larger browser budgets):
 The cap, not sims, is the binding constraint at the gap plies: one simulation
 there can include an ~85 ms exact frontier solve. The app ships
 `sims: 2000, maxMillis: 5000` (black-hole-ts App.tsx).
+
+## Changelog
+
+Dated log of the 2026-07 audit-and-improve pass (narrative version:
+`docs/mcts-journey-2.md`). One entry per commit; all "better/worse" claims are
+paired on the seed-7 n=600 protocol unless noted.
+
+- **2026-07-02 `4868d37`** — Final move selection switched from argmax mean-Q
+  to argmax visit count (winner's-curse fix); proven exact values override the
+  visit leader. MaxMillis now checked every simulation (was every 64, which
+  overshot a 2 s cap to 4–5 s/move whenever sims hit the solve frontier).
+  Same-conditions A/B on 90 positions: 84.4→86.7% optimal, 8.9→5.6% flip.
+- **2026-07-02 `2052d64`** — `eval_solved -jsonl` writes one record per
+  evaluated position (join key: `line`) so runs can be compared pairwise
+  (McNemar on discordant positions) instead of by aggregate rates.
+- **2026-07-02 `3518908`** — Reference protocol established (plies 6–8,
+  200/ply, sims 400, seed 7, uncapped ⇒ seed-deterministic) and baseline
+  checked in. Book-only net: 96.2% optimal / 1.8% flip overall — superseding
+  the published "73.3% / 14.2%", which was ply-6-only, n=30, under the broken
+  cap. `eval/champion_n600.jsonl`.
+- **2026-07-03 `cd2949d`** — App-side: `maxMillis` plumbed through to the
+  worker; Singularity ships `sims: 2000, k: 12, maxMillis: 5000` (the honest
+  cap had silently shortened the previous implicit 1.5 s budget). Refuted
+  "200 sims beats 800" comment replaced with measured capped/uncapped numbers.
+- **2026-07-03 `811c830`** — `cmd/gap_label`: on-policy sampler (truncated
+  net-MCTS self-play, canonical-hash dedupe, seed-deterministic) + exact
+  labeler (full-window per-child solves, book record format). Measured
+  ~48 / 9.3 / 1.9 s per ply-6/7/8 position, flat in n, 0% dedupe hits ⇒
+  20k/ply ≈ 330 vCPU-h (vs ~16,000 for the ply-5 book).
+- **2026-07-04 `a19fb19`** — Gap-distilled net shipped: trained on book + 17k
+  gap labels (2k/5k/10k at plies 6/7/8) in one supervised run
+  (`train_az_net.py --extra ...`). Capped 2500 ms: 89.0/6.2 vs 84.0/8.2
+  (52–22 discordant, p=0.0006); uncapped 96.8 vs 96.2 (n.s.); opening
+  (mcts_eval, 300 positions, same cap) 82.0/10.0 vs 79.0/11.7. New baseline
+  `eval/gapnet_n600.jsonl`; golden regenerated from the candidate's ONNX
+  (now spans plies 0–8); solver6.wasm rebuilt. Labels in
+  `opening-book/gap-labels/` (gitignored, GCS-bound like the book).

@@ -2,6 +2,11 @@
 
 *A guest post on the MCTS detour that finally beat our reflex-agent opponents.*
 
+> **Editor's note (2026-07):** several claims below did not survive a later
+> audit — including the "73% ceiling," the production noise/temperature
+> description, and the cost estimate for labeling the gap. See the follow-up,
+> [The ceiling that wasn't](./mcts-journey-2.md), for what changed and why.
+
 If you've been following this project, you know two things already: you know how
 Black Hole works — twenty ascending placements, the last empty cell becomes the
 hole, and the sign of the pieces it swallows decides the game — and you know we
