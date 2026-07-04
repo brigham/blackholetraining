@@ -15,6 +15,12 @@ type Page = 'SETUP' | 'TUTORIAL' | 'GAME';
 type ConfigureOptions = { 'destination': Page };
 
 const SMALL_BOARD_ROWS = 5;
+// Classic Konami code; keyboard-only, so touch devices unlock the same menu
+// by entering XYZZY as their player name instead.
+const KONAMI_CODE = [
+    'ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown',
+    'ArrowLeft', 'ArrowRight', 'KeyB', 'KeyA', 'Enter',
+];
 
 function App() {
     const [restoredGame] = useState(loadInProgressGame);
@@ -48,6 +54,28 @@ function App() {
         if (restoredGame?.showCellPoints) return 'cellpoints';
         return 'off';
     });
+    const [cheatsUnlocked, setCheatsUnlocked] = useState(false);
+
+    function unlockCheats() {
+        setCheatsUnlocked(true);
+    }
+
+    useEffect(() => {
+        if (cheatsUnlocked) return;
+        let progress = 0;
+        function onKeyDown(e: KeyboardEvent) {
+            if (e.code === KONAMI_CODE[progress]) {
+                progress++;
+                if (progress === KONAMI_CODE.length) {
+                    unlockCheats();
+                }
+            } else {
+                progress = e.code === KONAMI_CODE[0] ? 1 : 0;
+            }
+        }
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [cheatsUnlocked]);
 
     const {
         needRefresh: [needRefresh],
@@ -207,7 +235,13 @@ function App() {
                     <div className="setup-option">
                         <label htmlFor="playerName">What should I call you?</label>
                         <input id="playerName" type="text" value={playerName}
-                               onChange={(e) => setPlayerName(e.target.value)}/>
+                               onChange={(e) => {
+                                   const value = e.target.value;
+                                   setPlayerName(value);
+                                   if (!cheatsUnlocked && value.trim().toUpperCase() === 'XYZZY') {
+                                       unlockCheats();
+                                   }
+                               }}/>
                     </div>
                     <div className="setup-option">
                         <h3>Difficulty</h3>
@@ -252,59 +286,61 @@ function App() {
                         </div>
                     </div>
 
-                    <div className="setup-option">
-                        <h3>Cheats</h3>
-                        
-                        <div className="cheat-option">
-                            <h4>Undo</h4>
-                            <div className="button-group">
-                                <button className={allowUndo ? "selected" : ""}
-                                        onClick={() => setAllowUndo(true)}
-                                >Undo On</button>
-                                <button className={!allowUndo ? "selected" : ""}
-                                        onClick={() => setAllowUndo(false)}
-                                >Undo Off</button>
-                            </div>
-                        </div>
+                    {cheatsUnlocked && (
+                        <div className="setup-option">
+                            <h3>Cheats</h3>
 
-                        <div className="cheat-option">
-                            <h4>Solver Hints</h4>
-                            <div className="button-group">
-                                <button className={!showHints ? "selected" : ""}
-                                        onClick={() => setShowHints(false)}
-                                >Off</button>
-                                <button className={showHints ? "selected" : ""}
-                                        onClick={() => setShowHints(true)}
-                                >W/D/L</button>
+                            <div className="cheat-option">
+                                <h4>Undo</h4>
+                                <div className="button-group">
+                                    <button className={allowUndo ? "selected" : ""}
+                                            onClick={() => setAllowUndo(true)}
+                                    >Undo On</button>
+                                    <button className={!allowUndo ? "selected" : ""}
+                                            onClick={() => setAllowUndo(false)}
+                                    >Undo Off</button>
+                                </div>
                             </div>
-                        </div>
 
-                        <div className="cheat-option">
-                            <h4>Numeric Overlay</h4>
-                            <div className="button-group">
-                                <button className={numericOverlay === 'off' ? "selected" : ""}
-                                        onClick={() => setNumericOverlay('off')}
-                                >Off</button>
-                                <button className={numericOverlay === 'margins' ? "selected" : ""}
-                                        onClick={() => {
-                                            setNumericOverlay('margins');
-                                            setShowHints(true);
-                                        }}
-                                >Margins</button>
-                                <button className={numericOverlay === 'cellpoints' ? "selected" : ""}
-                                        onClick={() => setNumericOverlay('cellpoints')}
-                                >Cell Points</button>
-                                <button className={numericOverlay === 'selfharm' ? "selected" : ""}
-                                        onClick={() => setNumericOverlay('selfharm')}
-                                >Self-Harm</button>
+                            <div className="cheat-option">
+                                <h4>Solver Hints</h4>
+                                <div className="button-group">
+                                    <button className={!showHints ? "selected" : ""}
+                                            onClick={() => setShowHints(false)}
+                                    >Off</button>
+                                    <button className={showHints ? "selected" : ""}
+                                            onClick={() => setShowHints(true)}
+                                    >W/D/L</button>
+                                </div>
                             </div>
-                        </div>
 
-                        <p className="data-notice">
-                            Hints mark each cell <strong>W</strong>/<strong>D</strong>/<strong>L</strong> for
-                            win/draw/loss under perfect play in the late game. Margins shows the perfect-play point spread (requires hints). Cell Points shows the net piece value surrounding each empty cell. Self-Harm shows how much placing there constrains your opponent's pieces.
-                        </p>
-                    </div>
+                            <div className="cheat-option">
+                                <h4>Numeric Overlay</h4>
+                                <div className="button-group">
+                                    <button className={numericOverlay === 'off' ? "selected" : ""}
+                                            onClick={() => setNumericOverlay('off')}
+                                    >Off</button>
+                                    <button className={numericOverlay === 'margins' ? "selected" : ""}
+                                            onClick={() => {
+                                                setNumericOverlay('margins');
+                                                setShowHints(true);
+                                            }}
+                                    >Margins</button>
+                                    <button className={numericOverlay === 'cellpoints' ? "selected" : ""}
+                                            onClick={() => setNumericOverlay('cellpoints')}
+                                    >Cell Points</button>
+                                    <button className={numericOverlay === 'selfharm' ? "selected" : ""}
+                                            onClick={() => setNumericOverlay('selfharm')}
+                                    >Self-Harm</button>
+                                </div>
+                            </div>
+
+                            <p className="data-notice">
+                                Hints mark each cell <strong>W</strong>/<strong>D</strong>/<strong>L</strong> for
+                                win/draw/loss under perfect play in the late game. Margins shows the perfect-play point spread (requires hints). Cell Points shows the net piece value surrounding each empty cell. Self-Harm shows how much placing there constrains your opponent's pieces.
+                            </p>
+                        </div>
+                    )}
                 </section>
             ) : (
                 <Tutorial onFinish={() => setPage('GAME')}/>
