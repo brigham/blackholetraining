@@ -92,18 +92,21 @@ Tips:
 
 - **Gap (ply 6–8)** — `eval_solved` is the north star: it solves each sampled position
   exactly (two solves/position) and reports optimal% / flip% / regret where self-play
-  is supposed to help. Evaluating the gap is affordable (hundreds of solves) even
-  though *labeling* it is not (millions).
+  is supposed to help. Evaluating the gap is affordable (hundreds of solves), and
+  *labeling* it is too when sampled on-policy (`cmd/gap_label`): ~330 vCPU-hours per
+  20k positions/ply, vs ~16,000 vCPU-hours for the full ply-5 book.
 - **Opening (ply 0–5)** — `mcts_eval -net` guards against regressions vs the book.
 
 ### Reference baseline
 
-Fixed-protocol, uncapped gap eval (post final-move-selection-by-visit-count and
-honest-MaxMillis fixes):
+Fixed-protocol, uncapped gap eval. Current net: **gap-distilled** (2026-07-04),
+trained on book + 17k exact on-policy gap labels (2k ply-6 / 5k ply-7 / 10k ply-8
+from `cmd/gap_label`, via `train_az_net.py --extra`; raw label JSONL in
+`opening-book/gap-labels/`):
 
 ```sh
 ./bin/eval_solved -plies 6,7,8 -perply 200 -sims 400 -k 12 -seed 7 -maxmillis 0 \
-  -jsonl eval/champion_n600.jsonl
+  -jsonl eval/gapnet_n600.jsonl
 ```
 
 Uncapped + fixed sims means the result is a pure function of the seed — reproducible,
@@ -111,14 +114,23 @@ machine-independent.
 
 | ply | n | optimal% | flip% | mean regret | proven roots |
 |---|---|---|---|---|---|
-| 6 | 200 | 89.5% [84.5, 93.0] | 5.5% [3.1, 9.6] | 0.110 | 0 |
-| 7 | 200 | 99.0% [96.4, 99.7] | 0.0% [0.0, 1.9] | 0.010 | 0 |
+| 6 | 200 | 92.0% [87.4, 95.0] | 5.5% [3.1, 9.6] | 0.080 | 0 |
+| 7 | 200 | 98.5% [95.7, 99.5] | 0.0% [0.0, 1.9] | 0.015 | 0 |
 | 8 | 200 | 100.0% [98.1, 100.0] | 0.0% [0.0, 1.9] | 0.000 | 200 |
-| ALL | 600 | 96.2% [94.3, 97.4] | 1.8% [1.0, 3.3] | 0.040 | |
+| ALL | 600 | 96.8% [95.1, 98.0] | 1.8% [1.0, 3.3] | 0.032 | |
 
 (95% Wilson CIs. At ply 8 every root is proven by search.)
 
-`eval/champion_n600.jsonl` is checked in for paired comparison: future net or
+Versus the previous book-only net (`eval/champion_n600.jsonl`, kept for provenance:
+96.2% optimal / 1.8% flip): uncapped the difference is not significant (McNemar on
+discordant positions 12 vs 8, p=0.50), but **capped at 2500 ms the gap-distilled net
+wins decisively — 89.0% vs 84.0% optimal, 6.2% vs 8.2% flip (52 vs 22 discordant,
+p=0.0006)** — better priors need fewer expensive frontier-solve sims. Opening play
+at the same cap also improved (mcts_eval, 300 paired book positions: 82.0%/10.0%
+vs 79.0%/11.7% optimal/flip), though the *raw* book-policy top-1 dips ~0.5–2.4 pt
+at plies 4–5; search more than compensates.
+
+`eval/gapnet_n600.jsonl` is checked in for paired comparison: future net or
 search changes should re-run the same command (same seed) and join the new output
 on `line` against this file, then inspect discordant positions (flip flipped, or
 regret changed) rather than re-deriving pass/fail from aggregate rates alone.
@@ -137,11 +149,12 @@ constraint.
 Same protocol but wall-clock-capped, native binary (browser WASM is ~1.7-2.3x
 slower, so the native caps below approximate 2x-larger browser budgets):
 
-| native cap / sims | ≈ browser budget | optimal% | flip% | regret |
-|---|---|---|---|---|
-| 750 ms / 400 | ~1.5 s (old shipped default) | 77.5% | 11.2% | 0.278 |
-| 2500 ms / 2000 | ~5 s (shipped since 2026-07) | 84.0% | 8.2% | 0.187 |
-| uncapped / 400 | (~30 s/move in WASM) | 96.2% | 1.8% | 0.040 |
+| native cap / sims | ≈ browser budget | net | optimal% | flip% | regret |
+|---|---|---|---|---|---|
+| 750 ms / 400 | ~1.5 s (old shipped default) | book-only | 77.5% | 11.2% | 0.278 |
+| 2500 ms / 2000 | ~5 s (shipped since 2026-07) | book-only | 84.0% | 8.2% | 0.187 |
+| 2500 ms / 2000 | ~5 s (shipped since 2026-07) | **gap-distilled** | **89.0%** | **6.2%** | 0.113 |
+| uncapped / 400 | (~30 s/move in WASM) | gap-distilled | 96.8% | 1.8% | 0.032 |
 
 The cap, not sims, is the binding constraint at the gap plies: one simulation
 there can include an ~85 ms exact frontier solve. The app ships

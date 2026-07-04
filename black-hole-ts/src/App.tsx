@@ -84,9 +84,9 @@ function App() {
                 // is the real strength knob: mid-game frontier solves dominate
                 // cost, so the wall-clock cap binds long before sims does
                 // (sims only needs to be high enough not to truncate the cheap
-                // opening). Gap-eval (n=600, plies 6-8): ~1.5s/move scores
-                // 77.5% optimal, ~5s scores 84.0%; uncapped 400 sims scores
-                // 96.2% but needs ~30s/move. More sims monotonically helps
+                // opening). Gap-eval (n=600, plies 6-8, gap-distilled net):
+                // ~5s/move scores 89.0% optimal / 6.2% flip; uncapped scores
+                // 96.8% but needs ~30s/move. More sims monotonically helps
                 // when uncapped (an earlier note here claiming 200 sims beat
                 // 800 did not reproduce; see black-hole-go/NEURAL_MCTS.md).
                 return {kind: 'mcts', name: 'Singularity', sims: 2000, k: 12, maxMillis: 5000};

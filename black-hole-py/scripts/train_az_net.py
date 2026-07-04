@@ -42,6 +42,25 @@ ONNX_OUT = ROOT / "export" / "aznet.onnx"
 POLICY_TEMP = 1.0
 
 
+def parse_record(e: dict) -> tuple[np.ndarray, int, np.ndarray, np.ndarray, float]:
+    """Parse one book-format JSONL record into (cells, p1_to_move, policy, mask, value)."""
+    cells = np.asarray(e["cells"], dtype=np.int8)
+    p1 = 1 if e["next_move"] > 0 else 0
+    persp = 1.0 if p1 else -1.0
+
+    target = np.zeros(CELLS, dtype=np.float32)
+    mask = np.zeros(CELLS, dtype=bool)
+    mv_idx = np.array([m["move"] for m in e["moves"]], dtype=np.int64)
+    mv_score = np.array([m["score"] for m in e["moves"]], dtype=np.float32)
+    mover = persp * mv_score
+    w = np.exp((mover - mover.max()) / POLICY_TEMP)
+    w /= w.sum()
+    target[mv_idx] = w
+    mask[mv_idx] = True
+    value = np.clip(persp * e["score"] / VALUE_SCALE, -1.0, 1.0)
+    return cells, p1, target, mask, value
+
+
 def build_dataset(limit: int | None, rebuild: bool) -> dict:
     if CACHE.exists() and not rebuild and limit is None:
         d = np.load(CACHE)
@@ -56,24 +75,12 @@ def build_dataset(limit: int | None, rebuild: bool) -> dict:
             if limit is not None and n >= limit:
                 break
             e = json.loads(line)
-            cells = np.asarray(e["cells"], dtype=np.int8)
-            p1 = 1 if e["next_move"] > 0 else 0
-            persp = 1.0 if p1 else -1.0
-
-            target = np.zeros(CELLS, dtype=np.float32)
-            mask = np.zeros(CELLS, dtype=bool)
-            mv_idx = np.array([m["move"] for m in e["moves"]], dtype=np.int64)
-            mv_score = np.array([m["score"] for m in e["moves"]], dtype=np.float32)
-            mover = persp * mv_score
-            w = np.exp((mover - mover.max()) / POLICY_TEMP)
-            w /= w.sum()
-            target[mv_idx] = w
-            mask[mv_idx] = True
+            cells, p1, target, mask, value = parse_record(e)
 
             cells_list.append(cells)
             turn_list.append(p1)
             policy_list.append(target)
-            value_list.append(np.clip(persp * e["score"] / VALUE_SCALE, -1.0, 1.0))
+            value_list.append(value)
             mask_list.append(mask)
             if (n + 1) % 100000 == 0:
                 print(f"  {n + 1} positions ({time.time() - t0:.1f}s)")
@@ -93,6 +100,40 @@ def build_dataset(limit: int | None, rebuild: bool) -> dict:
     if limit is None:
         CACHE.parent.mkdir(exist_ok=True)
         np.savez(CACHE, **data)
+    return data
+
+
+def load_extra_file(path: Path) -> dict:
+    """Parse one extra book-format JSONL file (same record shape as the book)."""
+    cells_list, turn_list, policy_list, value_list, mask_list = [], [], [], [], []
+    with open(path) as f:
+        for line in f:
+            e = json.loads(line)
+            cells, p1, target, mask, value = parse_record(e)
+            cells_list.append(cells)
+            turn_list.append(p1)
+            policy_list.append(target)
+            value_list.append(value)
+            mask_list.append(mask)
+    data = {
+        "cells": np.stack(cells_list).astype(np.int8) if cells_list else np.zeros((0, CELLS), dtype=np.int8),
+        "turn": np.asarray(turn_list, dtype=np.int8),
+        "policy": np.stack(policy_list).astype(np.float32) if policy_list else np.zeros((0, CELLS), dtype=np.float32),
+        "value": np.asarray(value_list, dtype=np.float32),
+        "mask": np.stack(mask_list) if mask_list else np.zeros((0, CELLS), dtype=bool),
+    }
+    print(f"  {path}: {data['cells'].shape[0]} extra positions")
+    return data
+
+
+def load_extra(paths: list[str] | None, repeat: int) -> dict | None:
+    """Parse and concatenate --extra JSONL files; never touches the npz cache."""
+    if not paths:
+        return None
+    parts = [load_extra_file(Path(p)) for p in paths]
+    data = {k: np.concatenate([d[k] for d in parts], axis=0) for k in parts[0]}
+    if repeat > 1:
+        data = {k: np.tile(v, (repeat,) + (1,) * (v.ndim - 1)) for k, v in data.items()}
     return data
 
 
@@ -136,7 +177,7 @@ def train(data: dict, epochs: int, batch: int, lr: float, device: str, augment: 
     return net
 
 
-def dump_golden(net: AZNet, data: dict, device: str) -> None:
+def dump_golden(net: AZNet, data: dict, device: str, golden_out: Path = GOLDEN_OUT) -> None:
     # One position per distinct ply present, for spread coverage.
     seen, picks = set(), []
     filled = (data["cells"] != 0).sum(1)
@@ -160,9 +201,9 @@ def dump_golden(net: AZNet, data: dict, device: str) -> None:
             "policy": [round(float(x), 6) for x in logits[j].cpu().numpy()],
             "value": round(float(v[j, 0].cpu()), 6),
         })
-    GOLDEN_OUT.parent.mkdir(parents=True, exist_ok=True)
-    GOLDEN_OUT.write_text(json.dumps(out, indent=2))
-    print(f"Wrote {len(out)} golden positions -> {GOLDEN_OUT}")
+    golden_out.parent.mkdir(parents=True, exist_ok=True)
+    golden_out.write_text(json.dumps(out, indent=2))
+    print(f"Wrote {len(out)} golden positions -> {golden_out}")
 
 
 def main() -> None:
@@ -175,30 +216,47 @@ def main() -> None:
     # Off by default: it did not help here (see AZNet docstring). Kept as an
     # option because it's a valid game invariance (proven in symcheck_test.go).
     ap.add_argument("--augment", dest="augment", action="store_true", help="enable 6-fold symmetry augmentation")
+    ap.add_argument("--extra", action="append", default=None, metavar="PATH",
+                     help="extra book-format JSONL file to append to the dataset (repeatable); "
+                          "never cached, parsed fresh every run")
+    ap.add_argument("--extra-repeat", type=int, default=1,
+                     help="duplicate the --extra positions N times (oversampling)")
+    ap.add_argument("--bhn-out", type=Path, default=BHN_OUT)
+    ap.add_argument("--onnx-out", type=Path, default=ONNX_OUT)
+    ap.add_argument("--skip-golden", action="store_true", help="skip writing the golden test file")
     args = ap.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"device={device}")
 
     data = build_dataset(args.limit, args.rebuild)
+    n_book = data["cells"].shape[0]
+    extra = load_extra(args.extra, args.extra_repeat)
+    n_extra = extra["cells"].shape[0] if extra is not None else 0
+    if extra is not None:
+        data = {k: np.concatenate([data[k], extra[k]], axis=0) for k in data}
+    print(f"dataset: {data['cells'].shape[0]} positions total "
+          f"({n_book} book + {n_extra} extra)")
+
     print(f"augment={args.augment}")
     net = train(data, args.epochs, args.batch, args.lr, device, args.augment)
     net.eval()
 
-    BHN_OUT.parent.mkdir(parents=True, exist_ok=True)
-    save_bhn(net, BHN_OUT)
-    print(f"Wrote weights -> {BHN_OUT}")
+    args.bhn_out.parent.mkdir(parents=True, exist_ok=True)
+    save_bhn(net, args.bhn_out)
+    print(f"Wrote weights -> {args.bhn_out}")
 
     dummy = torch.from_numpy(encode_obs_v0(data["cells"][:1].astype(np.int32),
                                            data["turn"][:1].astype(np.int32))).to(device)
-    ONNX_OUT.parent.mkdir(exist_ok=True)
+    args.onnx_out.parent.mkdir(exist_ok=True)
     torch.onnx.export(
-        net, dummy, str(ONNX_OUT), opset_version=17,
+        net, dummy, str(args.onnx_out), opset_version=17,
         input_names=["input"], output_names=["policy", "value"],
         dynamic_axes={"input": {0: "b"}, "policy": {0: "b"}, "value": {0: "b"}},
     )
-    print(f"Wrote ONNX -> {ONNX_OUT}")
+    print(f"Wrote ONNX -> {args.onnx_out}")
 
-    dump_golden(net, data, device)
+    if not args.skip_golden:
+        dump_golden(net, data, device)
 
 
 if __name__ == "__main__":
