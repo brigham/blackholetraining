@@ -7,6 +7,7 @@ BUCKET_NAME="${GCS_BUCKET:-black-hole-checkpoints-$PROJECT_ID}"
 BOOK_FILE="${BOOK_FILE:-book_v3.jsonl}"
 LOCAL_BOOK_FILE="${LOCAL_BOOK_FILE:-$BOOK_FILE}"
 RESULTS_PREFIX="${RESULTS_PREFIX:-results}"
+GAP_LABELS_PREFIX="${GAP_LABELS_PREFIX:-gap-labels}"
 
 STORE_DIR="$(cd "$(dirname "$0")" && pwd)"
 BOOK_SOURCE="gs://$BUCKET_NAME/$BOOK_FILE"
@@ -15,6 +16,8 @@ PROGRESS_SOURCE="$BOOK_SOURCE.progress.jsonl"
 PROGRESS_DEST="$BOOK_DEST.progress.jsonl"
 RESULTS_SOURCE="gs://$BUCKET_NAME/$RESULTS_PREFIX"
 RESULTS_DEST="$STORE_DIR/results"
+GAP_LABELS_SOURCE="gs://$BUCKET_NAME/$GAP_LABELS_PREFIX"
+GAP_LABELS_DEST="$STORE_DIR/gap-labels"
 CURRENT_TEMP=""
 
 cleanup() {
@@ -61,6 +64,15 @@ if gsutil -q stat "$RESULTS_SOURCE/task_0.json" 2>/dev/null \
   echo "Local task files: $(find "$RESULTS_DEST" -name 'task_*.json' | wc -l | tr -d ' ')"
 else
   echo "No task results found at $RESULTS_SOURCE/."
+fi
+
+echo "Downloading gap labels from $GAP_LABELS_SOURCE/ -> $GAP_LABELS_DEST/ ..."
+mkdir -p "$GAP_LABELS_DEST"
+if gsutil -q ls "$GAP_LABELS_SOURCE/**" >/dev/null 2>&1; then
+  gsutil -m cp -n "$GAP_LABELS_SOURCE/*" "$GAP_LABELS_DEST/"
+  echo "Local gap label files: $(find "$GAP_LABELS_DEST" -type f | wc -l | tr -d ' ')"
+else
+  echo "No gap labels found at $GAP_LABELS_SOURCE/."
 fi
 
 echo "Opening-book data is current in $STORE_DIR."
