@@ -1,0 +1,21 @@
+{
+  "name": "black-hole-video",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Explainer video for Black Hole: script, frame renderer (canvas → ffmpeg), narration and captions.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "data": "python3 scripts/extract_data.py",
+    "script": "node scripts/write_script_md.js",
+    "narrate": "node scripts/narrate.js",
+    "still": "node scripts/still.js",
+    "render": "node scripts/render.js",
+    "test": "node --test scripts/*.test.js"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.0.9"
+  }
+}

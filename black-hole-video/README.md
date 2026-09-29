@@ -1,0 +1,70 @@
+# black-hole-video
+
+An ~11-minute explainer for a general audience: the rules of Black Hole, how we
+solved it, the "+1 from every opening" result, why the strategy won't compress
+into a rule, the neural opponent, and the audit that deleted our own "ceiling."
+
+- **Script:** [`SCRIPT.md`](SCRIPT.md), generated from [`src/script.js`](src/script.js)
+  (the single source for narration, captions and timing).
+- **Output:** `out/black-hole.mp4` (1080p30, H.264/AAC) and `out/black-hole.srt`
+  (upload the captions to YouTube separately; they're not burned in).
+
+## How it works
+
+No video framework: each frame is drawn with Canvas 2D
+([`@napi-rs/canvas`](https://github.com/Brooooooklyn/canvas), prebuilt binaries,
+no install scripts) and piped as raw RGBA into ffmpeg. Scenes render in
+parallel to `out/segments/<scene>.mp4`, then get concatenated and muxed with a
+synthesized soundtrack.
+
+```
+src/script.js        narration lines + visual notes, per scene
+src/timeline.js      scene timing, derived from narration durations
+src/gfx.js           palette, easing, starfield, black hole, text/cards/bars
+src/board.js         board geometry + drawing; rules from ../black-hole-board
+src/anim.js          game playback, swallowing, flights
+src/scenes/*.js      one module per scene: render(ctx, s) and optional sfx(s)
+scripts/extract_data.py   real numbers/positions → data/facts.json
+scripts/narrate.js   per-line narration WAVs → audio/timings.json
+scripts/mix.js       narration + SFX + ambient pad → out/soundtrack.wav, captions
+scripts/render.js    frames → segments → out/black-hole.mp4
+scripts/still.js     PNG stills for review
+```
+
+Scenes get `s.p(i, dur, delay)` / `s.e(...)` (progress and eased progress from
+the start of narration line *i*) and `s.win(i, j)` (a fade window from line *i*
+to line *j*), so animation stays synced to the voice even when the audio changes.
+
+## Every number is real
+
+`data/facts.json` is extracted from the shared opening book
+(`../opening-book/book_v3.jsonl`, plies 0–5 merged), the 5-row book, and
+`black-hole-go/bin/evaluate_position` for the rest of the perfectly played game.
+The game on screen is a genuine perfect game (value +1 at every ply; ties broken
+by a seeded RNG). Scoring and "locked-in" checks use the board package's model,
+not a new copy of the rules. `npm test` pins every on-screen claim to the data.
+The other figures (16,000 CPU-hours, 73% → 96.2%, 84 → 89%, pairing/decision-tree
+results) come from `docs/` and `black-hole-go/NEURAL_MCTS.md`; each scene in
+`src/script.js` names its sources.
+
+## Commands
+
+```sh
+npm ci
+npm run data                 # re-extract facts (needs opening-book/ + black-hole-go/bin)
+npm run narrate              # TTS any changed/missing lines (macOS `say`)
+node scripts/still.js answer 4:3 @12   # stills: line 4 + 3 s, and t = 12 s
+npm run render               # everything → out/black-hole.mp4
+npm run render -- rules      # re-render one scene, then re-assemble
+npm test
+```
+
+`JOBS` (parallel scenes, default 70% of cores) and `CRF` (default 17) tune the render.
+`SITE_URL` sets the URL on the outro cards (default `example.invalid/blackhole`).
+
+## Replacing the scratch voice
+
+The narration is macOS `say -v Samantha`: fine for timing, not for publishing.
+To use a real voice, record each line as `audio/voice/<id>.wav` (ids are in
+`SCRIPT.md`, e.g. `rules-03.wav`), then `npm run narrate && npm run render`.
+Recorded lines win over TTS line by line, so you can swap them in gradually.
