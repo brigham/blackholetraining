@@ -10,7 +10,7 @@ function timeline(ctx, y, plies, bookEnd, solverPlies, a, label, gap) {
     const book = p < bookEnd;
     ctx.save(); ctx.globalAlpha = a;
     rrect(ctx, x0 + p * cw + 1, y, cw - 2, 60, 4);
-    ctx.fillStyle = book ? 'rgba(77,163,255,0.85)' : solver ? 'rgba(255,209,102,0.85)' : `rgba(255,84,112,${0.18 + 0.1 * Math.sin(p + gap * 6)})`;
+    ctx.fillStyle = book ? 'rgba(139,108,255,0.85)' : solver ? 'rgba(255,209,102,0.85)' : `rgba(255,84,112,${0.18 + 0.1 * Math.sin(p + gap * 6)})`;
     ctx.fill(); ctx.restore();
   }
   const gapPlies = plies - solverPlies - bookEnd;
@@ -29,19 +29,19 @@ export function render(ctx, s) {
   // L1-L3 timelines
   const tA = s.win(1, null);
   if (tA > 0) {
-    const shrink = s.e(2, 0.8, 7);
+    const shrink = s.e(3, 0.8, 0.3);
     ctx.save(); ctx.translate(0, -shrink * 180);
     timeline(ctx, 300, 20, 6, 14, tA, 'today: 6 rows', 0);
     timeline(ctx, 420, 44, 0, 14, tA * s.e(2, 0.5, 4.0), '9 rows', 1);
-    timeline(ctx, 540, 34, 0, 13, tA * s.e(2, 0.5, 5.2), 'diamond', 2);
-    text(ctx, 'book', 440, 250, {size: 28, color: C.p1, alpha: tA * s.e(1, 0.5, 1)});
+    timeline(ctx, 540, 34, 0, 13, tA * s.e(3, 0.5, 0.2), 'diamond', 2);
+    text(ctx, 'book', 440, 250, {size: 28, color: C.violet, alpha: tA * s.e(1, 0.5, 1)});
     text(ctx, 'exact solver: last ~15 empty cells', 1680, 250, {size: 28, color: C.gold, align: 'right', alpha: tA * s.e(1, 0.5, 1)});
     ctx.restore();
     // diamond with two holes
-    const dA = s.e(2, 0.8, 8);
+    const dA = s.e(3, 0.8, 2.5);
     if (dA > 0) diamond(ctx, 960, 770, 44, t, dA);
     // question marks
-    const qA = s.win(3, null);
+    const qA = s.win(4, null);
     if (qA > 0) {
       const r = rng(4);
       for (let i = 0; i < 18; i++) {

@@ -44,7 +44,7 @@ export const PRUNED = nodes.filter((n) => !visited.has(n.id)).map((n) => n.id);
 const R = 38;
 export function render(ctx, s) {
   const {t} = s;
-  chip(ctx, 'TRICK 1 · MINIMAX', s.e(0, 0.5));
+  chip(ctx, 'THE METHOD · MINIMAX', s.e(0, 0.5));
   const build = clamp((t - s.at(1)) / 2.2);
   const revealDepth = (d) => {
     // leaves at L1; depth-2 values at L2+1.5; depth-1 at L2+4.5; root at L3
@@ -53,7 +53,7 @@ export function render(ctx, s) {
     if (d === 1) return s.e(2, 0.5, 6.0);
     return s.e(3, 0.6, 0.6);
   };
-  const pruneP = s.e(4, 0.8, 3.0);
+  const pruneP = s.e(4, 0.8, 3.5);
   const pathA = s.e(3, 0.6, 1.4) * (1 - pruneP);
   const onPath = new Set();
   for (let id = 0; nodes[id].best != null; id = nodes[id].best) { onPath.add(id); onPath.add(nodes[id].best); }
@@ -96,6 +96,6 @@ export function render(ctx, s) {
     text(ctx, l, 1840, 190 + d * 215, {size: 26, align: 'right', color: col, alpha: d === 3 ? s.e(1, 0.5, 2) : la, spacing: 2});
   });
   text(ctx, 'value of the start, with perfect play', nodes[0].x, 110, {size: 30, color: C.gold, alpha: s.win(3, 4)});
-  const pa = s.e(4, 0.6, 3.0);
-  text(ctx, `alpha-beta skipped ${PRUNED.filter((id) => nodes[id].leaf != null).length} of 12 leaves — same answer`, 960, 1010, {size: 40, color: C.ink, alpha: pa});
+  const pa = s.e(4, 0.6, 5);
+  text(ctx, `skipped ${PRUNED.filter((id) => nodes[id].leaf != null).length} of 12 tips — same answer`, 960, 1010, {size: 40, color: C.ink, alpha: pa});
 }

@@ -3,6 +3,7 @@
 //
 //   node scripts/render.js                 # everything → out/black-hole.mp4
 //   node scripts/render.js rules answer    # just re-render those segments, then re-assemble
+//   node scripts/render.js --audio-only    # soundtrack changed: re-mix and re-mux only
 //   JOBS=4 CRF=20 node scripts/render.js
 import {spawn, execFileSync} from 'node:child_process';
 import {mkdirSync, writeFileSync, existsSync} from 'node:fs';
@@ -36,8 +37,10 @@ async function main() {
   if (process.argv[2] === '--worker') return worker(process.argv[3]);
   mkdirSync(SEG, {recursive: true});
   const timeline = loadTimeline();
-  const want = process.argv.slice(2);
-  const todo = timeline.filter((e) => (want.length ? want.includes(e.id) : true))
+  // --audio-only: keep existing video segments, just rebuild the soundtrack and re-mux.
+  const audioOnly = process.argv.includes('--audio-only');
+  const want = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+  const todo = audioOnly ? [] : timeline.filter((e) => (want.length ? want.includes(e.id) : true))
     .sort((a, b) => b.frames - a.frames); // longest first
   const jobs = Number(process.env.JOBS ?? Math.max(1, Math.floor(cpus().length * 0.7)));
   const t0 = Date.now();

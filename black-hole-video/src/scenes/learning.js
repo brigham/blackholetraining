@@ -21,7 +21,7 @@ function net(ctx, x, y, a, t, o = {}) {
     }
   });
   text(ctx, 'board', x - 470, y + 110, {size: 26, color: C.dim, alpha: a});
-  text(ctx, '≈ 55,000 numbers', x - 20, y + 110, {size: 30, color: C.ink, alpha: a * (o.params ?? 0)});
+  text(ctx, '≈ 55,000 knobs', x - 20, y + 110, {size: 30, color: C.ink, alpha: a * (o.params ?? 0)});
   // heads
   const hx = x + 470;
   const ha = a * clamp((o.build ?? 1) * 5 - 4);
@@ -94,7 +94,7 @@ export function render(ctx, s) {
     ctx.save(); ctx.translate(1290, 560); ctx.scale(pop, pop);
     text(ctx, '214 KB', 0, 0, {size: 110, font: 'Display Heavy', color: C.gold, glow: 30, alpha: bA});
     ctx.restore();
-    text(ctx, 'net + search + exact solver, in WebAssembly', 1290, 660, {size: 28, color: C.dim, alpha: bA * s.e(6, 0.5, 1.6)});
+    text(ctx, 'the network, running in your browser', 1290, 660, {size: 28, color: C.dim, alpha: bA * s.e(6, 0.5, 1.6)});
   }
 }
 

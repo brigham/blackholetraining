@@ -12,7 +12,7 @@ export function render(ctx, s) {
     const a = s.e(2, 0.35, 0.5 + i * 0.28);
     if (a > 0) labels[i] = {text: String(ROOT5[i]), color: C.ink, size: G.R * 0.9, alpha: a, bg: 'rgba(60,66,110,0.9)', font: 'Rounded Bold'};
   }
-  drawBoard(ctx, G, {cells: [], t, cellAlpha, labels, alpha: 1 - 0.6 * s.e(3, 0.8)});
+  drawBoard(ctx, G, {cells: [], t, cellAlpha, labels, });
   text(ctx, '5 rows · 15 cells · pieces 1–7', 960, 110, {size: 38, color: C.dim, alpha: s.e(0, 0.6, 1.5)});
   const dA = s.win(1, 2, 0.3, 0.5);
   if (dA > 0) {

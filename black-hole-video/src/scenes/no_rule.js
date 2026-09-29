@@ -43,7 +43,7 @@ export function render(ctx, s) {
     text(ctx, '✗', 700, 520, {size: 400, color: C.bad, alpha: fA * 0.8, glow: 30});
     text(ctx, 'every possible pairing', 1450, 420, {size: 44, font: 'Display Bold', alpha: fA});
     text(ctx, 'all 21 openings', 1450, 490, {size: 44, font: 'Display Bold', alpha: fA * s.e(2, 0.5, 1.5)});
-    text(ctx, '0 work', 1450, 620, {size: 110, font: 'Display Heavy', color: C.bad, glow: 20, alpha: fA * s.e(2, 0.5, 3.5)});
+    text(ctx, '0 keep the win', 1450, 620, {size: 80, font: 'Display Heavy', color: C.bad, glow: 20, alpha: fA * s.e(2, 0.5, 3.5)});
   }
   // L3: rules of thumb
   const rA = s.win(3, 5);
@@ -65,15 +65,12 @@ export function render(ctx, s) {
     text(ctx, 'vs. a perfect opponent:', 960, 780, {size: 40, color: C.dim, alpha: wa});
     text(ctx, 'loses by up to 24', 960, 880, {size: 90, font: 'Display Heavy', color: C.bad, glow: 30, alpha: wa});
   }
-  // L5: decision tree growth
-  const dA = s.win(5, 6);
-  if (dA > 0) dtree(ctx, s, dA);
   // L6/L7: twins
-  const wA = s.win(6, 8);
+  const wA = s.win(5, 7);
   if (wA > 0) twins(ctx, s, wA);
-  // L8: strategy card fills
-  const eA = s.win(8, null);
-  if (eA > 0) strategyCard(ctx, s, eA, s.e(8, 4, 1.5));
+  // L9: strategy card fills
+  const eA = s.win(7, null);
+  if (eA > 0) strategyCard(ctx, s, eA, s.e(7, 4, 1.5));
 }
 
 function strategyCard(ctx, s, a, fill) {
@@ -92,38 +89,18 @@ function strategyCard(ctx, s, a, fill) {
     for (let j = 0; j < 5; j++) str += Math.floor(r() * 0xffffff).toString(16).padStart(6, '0') + ' → ' + Math.floor(r() * 21).toString().padStart(2, ' ') + '   ';
     text(ctx, str, 600, 300 + i * 22, {size: 16, font: 'Mono', align: 'left', color: C.dim, alpha: a * 0.9, maxWidth: 720});
   }
-  const n = Math.round(432272 * fill);
   card(ctx, 700, 760, 520, 110, {alpha: a * clamp(fill * 3), fill: 'rgba(10,12,30,0.95)'});
-  text(ctx, `${fmt(n)} positions`, 960, 815, {size: 48, font: 'Display Bold', color: C.gold, alpha: a * clamp(fill * 3)});
-}
-
-function dtree(ctx, s, a) {
-  const g = clamp((s.t - s.at(5) - 0.5) / 6);
-  const depth = 1 + Math.floor(g * 9);
-  const draw = (x, y, d, w) => {
-    if (d >= depth) { ctx.fillStyle = C.good; ctx.fillRect(x - 1, y - 1, 3, 3); return; }
-    const y2 = y + 60;
-    line(ctx, x, y, x - w, y2, 'rgba(94,224,160,0.5)', Math.max(1, 3 - d * 0.3), a);
-    line(ctx, x, y, x + w, y2, 'rgba(94,224,160,0.5)', Math.max(1, 3 - d * 0.3), a);
-    draw(x - w, y2, d + 1, w / 2);
-    draw(x + w, y2, d + 1, w / 2);
-  };
-  ctx.save(); ctx.globalAlpha *= a; draw(960, 170, 0, 420); ctx.restore();
-  const leaves = [8, 32, 2231, 10414][Math.min(3, Math.floor(g * 4))];
-  text(ctx, `${fmt(leaves)} rules`, 960, 820, {size: 64, font: 'Display Bold', alpha: a});
-  const fa = s.e(5, 0.5, 8) * a;
-  text(ctx, 'right after the opening, it throws away the win in', 960, 910, {size: 36, color: C.dim, alpha: fa});
-  text(ctx, '26% of positions', 960, 985, {size: 60, font: 'Display Heavy', color: C.bad, glow: 20, alpha: fa});
+  text(ctx, 'the whole opening book', 960, 815, {size: 48, font: 'Display Bold', color: C.gold, alpha: a * clamp(fill * 3)});
 }
 
 function twins(ctx, s, a) {
-  const cmp = s.e(7, 0.8, 0.2);
+  const cmp = s.e(6, 0.8, 0.2);
   const G = geom(lerp(960, 600, cmp), 540, 128);
   const labels = {};
   const empties = Object.keys(TW.scores).map(Number);
   empties.forEach((i, k) => {
     const v = TW.scores[i];
-    const la = s.e(6, 0.3, 3 + k * 0.18);
+    const la = s.e(5, 0.3, 3 + k * 0.18);
     if (la <= 0) return;
     const win = v > 0;
     const faded = cmp > 0 && i !== 15 && i !== 20 ? 1 - 0.8 * cmp : 1;
@@ -133,20 +110,20 @@ function twins(ctx, s, a) {
   const ring = cmp > 0 ? {15: C.gold, 20: C.dim} : {};
   drawBoard(ctx, G, {cells: TW_CELLS, t: s.t, labels, alpha: a, ring});
   text(ctx, 'blue to play 3', G.cx, 110, {size: 40, color: C.p1, alpha: a});
-  text(ctx, '17 legal moves · only 1 keeps the win', G.cx, 1010, {size: 42, font: 'Display Bold', alpha: a * s.e(6, 0.5, 6.5) * (1 - cmp)});
+  text(ctx, '17 legal moves · only 1 keeps the win', G.cx, 1010, {size: 42, font: 'Display Bold', alpha: a * s.e(5, 0.5, 6.5) * (1 - cmp)});
   if (cmp > 0) {
-    [[15, 'WINS', C.gold], [20, 'DRAWS', C.dim]].forEach(([c, verdict, col], k) => {
+    [[15, 'WINS', C.gold, 'bottom-left corner'], [20, 'DRAWS', C.dim, 'bottom-right corner']].forEach(([c, verdict, col, name], k) => {
       const x = 1180, y = 270 + k * 330;
-      const ca = s.e(7, 0.5, 0.8 + k * 0.6) * a;
+      const ca = s.e(6, 0.5, 0.8 + k * 0.6) * a;
       card(ctx, x, y, 600, 270, {alpha: ca, stroke: col});
-      text(ctx, `corner ${c}`, x + 40, y + 50, {size: 40, font: 'Display Bold', align: 'left', color: col, alpha: ca});
+      text(ctx, name, x + 40, y + 50, {size: 40, font: 'Display Bold', align: 'left', color: col, alpha: ca});
       ['corner cell', '2 neighbors', '0 pieces touching'].forEach((f, j) => text(ctx, f, x + 40, y + 115 + j * 45, {size: 32, align: 'left', color: C.ink, alpha: ca}));
-      text(ctx, verdict, x + 560, y + 200, {size: 56, font: 'Display Heavy', align: 'right', color: col, glow: k ? 0 : 20, alpha: s.e(7, 0.4, 3.5 + k * 0.4) * a});
+      text(ctx, verdict, x + 560, y + 200, {size: 56, font: 'Display Heavy', align: 'right', color: col, glow: k ? 0 : 20, alpha: s.e(6, 0.4, 3.5 + k * 0.4) * a});
     });
   }
 }
 
 export function sfx(s) {
-  return [{t: s.at(4) + 4.2, kind: 'rumble', gain: 0.6}, {t: s.at(6) + 3, kind: 'chime', gain: 0.8},
-    {t: s.at(7) + 3.5, kind: 'chime', gain: 0.6}];
+  return [{t: s.at(4) + 4.2, kind: 'rumble', gain: 0.6}, {t: s.at(5) + 3, kind: 'chime', gain: 0.8},
+    {t: s.at(6) + 3.5, kind: 'chime', gain: 0.6}];
 }

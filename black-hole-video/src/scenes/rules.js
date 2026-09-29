@@ -70,7 +70,7 @@ export function render(ctx, s) {
       const active = k === cur;
       piece(ctx, x, y, active ? 25 : 21, v, {alpha: stripA * (k < cur ? 0.25 : 1), glow: active ? 1.2 : 0.2});
     }
-    text(ctx, 'strict order: +1 −1 +2 −2 … +10 −10', 960, 138, {size: 26, color: C.dim, alpha: stripA});
+    text(ctx, 'strict order: blue 1 → orange 1 → blue 2 → orange 2 → … → orange 10', 960, 138, {size: 26, color: C.dim, alpha: stripA});
   }
   // "where"
   const whereA = s.win(3, 4, 0.4, 0.4);

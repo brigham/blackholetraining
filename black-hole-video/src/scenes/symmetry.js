@@ -18,7 +18,7 @@ const ROT = MAPS.find((m) => ROT_G.pts.every(([x, y], i) => {
 
 export function render(ctx, s) {
   const {t} = s;
-  chip(ctx, 'TRICK 3 · SYMMETRY', s.e(0, 0.5));
+  chip(ctx, 'SHORTCUT 3 · SYMMETRY', s.e(0, 0.5));
   // L0: big board rotating continuously as a teaser
   const bigA = s.win(0, 1, 0.5, 0.5);
   if (bigA > 0) {
@@ -33,7 +33,8 @@ export function render(ctx, s) {
     }
   }
   // L1/L2: six around a ring, then fold together
-  const ringA = s.win(1, 3, 0.5, 0.5);
+  const dA = s.e(2, 0.6, 5.5);
+  const ringA = s.win(1, null, 0.5, 0.5) * (1 - dA);
   if (ringA > 0) {
     const fold = easeInOut(clamp((t - s.at(2) - 2.5) / 1.8));
     VARIANTS.forEach((cells, k) => {
@@ -47,10 +48,9 @@ export function render(ctx, s) {
     text(ctx, 'same game, six ways', 960, 90, {size: 44, font: 'Display Bold', color: C.gold, alpha: ringA * s.e(1, 0.5, 3.8) * (1 - fold)});
     text(ctx, 'all six share one value → store one', 960, 1000, {size: 40, alpha: ringA * fold});
   }
-  // L3
-  const dA = s.win(3, null);
+  // end of L2: stored once
   if (dA > 0) {
     drawBoard(ctx, geom(960, 470, 80), {cells: BASE, t, alpha: dA * 0.6});
-    text(ctx, '÷ 6', 960, 850, {size: 150, font: 'Display Heavy', color: C.gold, glow: 40, alpha: dA * s.e(3, 0.4)});
+    text(ctx, 'store 1 of 6', 960, 850, {size: 110, font: 'Display Heavy', color: C.gold, glow: 40, alpha: dA});
   }
 }

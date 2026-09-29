@@ -40,7 +40,16 @@ for (const scene of SCENES) {
     const hash = createHash('sha256').update(`${VOICE}|${RATE}|${text}`).digest('hex');
     if (!existsSync(out) || !existsSync(stamp) || readFileSync(stamp, 'utf8') !== hash) {
       const aiff = `${AUDIO_DIR}/tts/${key}.aiff`;
-      execFileSync('say', ['-v', VOICE, '-r', RATE, '-o', aiff, speakable(text)]);
+      // `say` occasionally stalls on long inputs; retry with a timeout.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          execFileSync('say', ['-v', VOICE, '-r', RATE, '-o', aiff, speakable(text)], {timeout: 90_000});
+          break;
+        } catch (e) {
+          if (attempt >= 3) throw e;
+          process.stderr.write(`say stalled on ${key}, retrying\n`);
+        }
+      }
       execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', aiff, '-ar', '48000', '-ac', '1', out]);
       unlinkSync(aiff);
       writeFileSync(stamp, hash);

@@ -16,18 +16,30 @@ export function render(ctx, s) {
   const upA = s.win(6, 7);
   if (cA > 0 || upA > 0) {
     const a = Math.max(cA, upA);
-    let v = 73.3 * s.e(1, 1.4, 0.5);
-    if (upA > 0) v = lerp(73.3, 96.2, easeOut(clamp((t - s.at(6) - 1.5) / 1.5)));
+    const v = 73.3 * s.e(1, 1.4, 0.5);
     const H = 600, base = 900, x = 960 - 110;
-    rrect(ctx, x, base - H, 220, H, 16); ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fill(); ctx.restore();
-    const h = (v / 100) * H;
-    rrect(ctx, x, base - h, 220, h, 16); ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = upA > 0 ? C.good : C.p1; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 30; ctx.fill(); ctx.restore();
-    text(ctx, `${v.toFixed(1)}%`, 960, base - h - 50, {size: 64, font: 'Display Heavy', alpha: a});
-    text(ctx, 'perfect moves found', 960, base + 50, {size: 32, color: C.dim, alpha: a});
+    if (upA <= 0) {
+      rrect(ctx, x, base - H, 220, H, 16); ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fill(); ctx.restore();
+      const h = (v / 100) * H;
+      rrect(ctx, x, base - h, 220, h, 16); ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = C.p1; ctx.shadowColor = C.p1; ctx.shadowBlur = 30; ctx.fill(); ctx.restore();
+      text(ctx, `${v.toFixed(1)}%`, 960, base - h - 50, {size: 64, font: 'Display Heavy', alpha: a});
+      text(ctx, 'perfect moves found', 960, base + 50, {size: 32, color: C.dim, alpha: a});
+    } else {
+      // same 600 positions, bug fixed, only thinking time varies
+      [['1.5 seconds', 77.5, 6.5], ['5 seconds', 84.0, 9], ['no clock', 96.2, 11]].forEach(([l, pct, d], k) => {
+        const bx = 560 + k * 400 - 90;
+        const g = easeOut(clamp((t - s.at(6) - d) / 1.2));
+        rrect(ctx, bx, base - H, 180, H, 16); ctx.save(); ctx.globalAlpha = upA; ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fill(); ctx.restore();
+        const h = (pct / 100) * H * g;
+        if (h > 0) { rrect(ctx, bx, base - h, 180, h, 16); ctx.save(); ctx.globalAlpha = upA; ctx.fillStyle = C.good; ctx.shadowColor = C.good; ctx.shadowBlur = 24; ctx.fill(); ctx.restore(); }
+        text(ctx, `${(pct * g).toFixed(1)}%`, bx + 90, base - h - 45, {size: 52, font: 'Display Heavy', alpha: upA * clamp(g * 4)});
+        text(ctx, l, bx + 90, base + 50, {size: 34, color: C.ink, alpha: upA});
+      });
+    }
     // ceiling line + crack
     const cy = base - 0.733 * H - 10;
     const crack = Math.max(s.e(2, 0.4), upA > 0 ? 1 : 0);
-    const shatter = upA > 0 ? easeOut(clamp((t - s.at(6) - 1.5) / 1.2)) : 0;
+    const shatter = upA > 0 ? easeOut(clamp((t - s.at(6) - 2.5) / 1.2)) : 0;
     if (shatter < 1) {
       const r = rng(2);
       for (let i = 0; i < 12; i++) {
@@ -48,15 +60,15 @@ export function render(ctx, s) {
       });
     }
     if (s.t > s.at(2) && upA <= 0) text(ctx, 'It wasn\'t.', 960, 150, {size: 70, font: 'Display Heavy', alpha: cA * s.e(2, 0.3)});
-    if (upA > 0) text(ctx, 'same network · measured properly · 600 positions', 960, 150, {size: 40, alpha: upA * s.e(6, 0.5, 2.5)});
+    if (upA > 0) text(ctx, 'same 600 positions · bug fixed · only the thinking time changes', 960, 150, {size: 40, alpha: upA * s.e(6, 0.5, 4)});
   }
   // L3-L5 bug cards
   const bA = s.win(3, 6);
   if (bA > 0) {
     const bugs = [
-      ['BUG 1', 'winner\'s curse', 3],
-      ['BUG 2', 'a time cap that didn\'t cap', 4],
-      ['BUG 3', 'too few test positions', 5],
+      ['PROBLEM 1', 'picked the lucky move', 3],
+      ['PROBLEM 2', 'a time limit that didn\'t work', 4],
+      ['PROBLEM 3', 'too few test positions', 5],
     ];
     bugs.forEach(([tag, name, li], k) => {
       const a = s.e(li, 0.5) * bA;
@@ -71,41 +83,42 @@ export function render(ctx, s) {
     });
   }
   // L7 paired bars
-  const pA = s.win(7, 8);
+  const pA = s.win(7, 9);
   if (pA > 0) {
-    text(ctx, 'at the 5-second budget you get in the app', 960, 250, {size: 42, alpha: pA});
-    [['before', 84.0, C.p1], ['gap-trained', 89.0, C.good]].forEach(([l, v, col], k) => {
+    text(ctx, '5 seconds per move, like in the app', 960, 250, {size: 42, alpha: pA});
+    [['before', 84.0, C.p1], ['retrained', 89.0, C.good]].forEach(([l, v, col], k) => {
       const g = s.e(7, 1, 1 + k * 1.5);
       const y = 420 + k * 170;
       text(ctx, l, X - 30, y + 30, {size: 36, align: 'right', color: C.dim, alpha: pA});
       bar(ctx, X, y, BW, 60, (v / 100) * g, col, {alpha: pA});
       text(ctx, `${(v * g).toFixed(1)}%`, X + BW + 30, y + 30, {size: 48, font: 'Rounded Bold', align: 'left', alpha: pA});
     });
-    text(ctx, 'paired test on the same 600 positions · p = 0.0006', 960, 860, {size: 32, color: C.dim, alpha: pA * s.e(7, 0.5, 5)});
+    text(ctx, 'where they disagreed: new right 52 times, old right 22', 960, 860, {size: 36, color: C.ink, alpha: pA * s.e(8, 0.5, 0.3)});
   }
   // L8 ruler
-  const rA = s.win(8, null);
+  const rA = s.win(9, null);
   if (rA > 0) {
     const x0 = 360, w = 1200, y = 520;
     rrect(ctx, x0, y, w, 120, 10); ctx.save(); ctx.globalAlpha = rA; ctx.fillStyle = '#e8c872'; ctx.fill(); ctx.restore();
     for (let i = 0; i <= 30; i++) {
-      const x = x0 + 20 + i * ((w - 40) / 30) + (i === 19 ? 22 * s.e(8, 0.6, 1.5) : 0);
-      line(ctx, x, y, x, y + (i % 5 ? 30 : 60), i === 19 && s.t > s.at(8) + 1.5 ? C.bad : '#3a2a10', i === 19 ? 5 : 3, rA);
+      const x = x0 + 20 + i * ((w - 40) / 30) + (i === 19 ? 22 * s.e(9, 0.6, 1.5) : 0);
+      line(ctx, x, y, x, y + (i % 5 ? 30 : 60), i === 19 && s.t > s.at(9) + 1.5 ? C.bad : '#3a2a10', i === 19 ? 5 : 3, rA);
     }
-    text(ctx, 'check the ruler first', 960, 780, {size: 64, font: 'Display Bold', color: C.gold, alpha: rA * s.e(8, 0.5, 2.5)});
+    text(ctx, 'check the ruler first', 960, 780, {size: 64, font: 'Display Bold', color: C.gold, alpha: rA * s.e(9, 0.5, 2.5)});
   }
 }
 
 function curse(ctx, s, li) {
   const p = s.e(li, 0.6, 2.5);
-  [['move A', 0.9, 12, C.bad], ['move B', 0.7, 300, C.good]].forEach(([l, avg, visits, col], k) => {
-    const y = -200 + k * 190;
-    text(ctx, l, -200, y, {size: 32, align: 'left', font: 'Display Bold', color: col});
-    text(ctx, `avg ${avg} · ${visits} visits`, -200, y + 45, {size: 28, align: 'left', color: C.dim});
+  [['restaurant A', '★★★★★', '1 review', 1, C.bad], ['restaurant B', '★★★★½', '300 reviews', 300, C.good]].forEach(([l, stars, n, reviews, col], k) => {
+    const y = -220 + k * 200;
+    text(ctx, l, -210, y, {size: 32, align: 'left', font: 'Display Bold', color: col});
+    text(ctx, stars, -210, y + 48, {size: 36, align: 'left', color: C.gold});
+    text(ctx, n, 210, y + 48, {size: 28, align: 'right', color: C.dim});
     ctx.fillStyle = col;
-    for (let i = 0; i < Math.round(visits / 12 * p); i++) ctx.fillRect(-200 + (i % 25) * 16, y + 80 + Math.floor(i / 25) * 14, 10, 10);
+    for (let i = 0; i < Math.round(Math.max(1, reviews / 12) * p); i++) ctx.fillRect(-210 + (i % 25) * 17, y + 90 + Math.floor(i / 25) * 14, 11, 10);
   });
-  text(ctx, 'picked A (lucky) ✗', 0, 230, {size: 32, color: C.bad, alpha: s.e(li, 0.4, 5)});
+  text(ctx, 'our player picked A ✗', 0, 230, {size: 32, color: C.bad, alpha: s.e(li, 0.4, 9)});
 }
 function clock(ctx, s, li) {
   const p = clamp((s.t - s.at(li) - 0.8) / 4);
@@ -120,8 +133,8 @@ function clock(ctx, s, li) {
 function dots(ctx, s, li) {
   const p = s.e(li, 1.5, 0.5);
   const r = rng(8);
-  for (let i = 0; i < 90; i++) { ctx.fillStyle = C.p1; ctx.fillRect(-210 + (i % 15) * 14, -250 + Math.floor(i / 15) * 14, 10, 10); }
-  text(ctx, 'before: 90', 0, -130, {size: 30, color: C.dim});
+  for (let i = 0; i < 30; i++) { ctx.fillStyle = C.p1; ctx.fillRect(-210 + (i % 15) * 14, -250 + Math.floor(i / 15) * 14, 10, 10); }
+  text(ctx, 'before: 30', 0, -170, {size: 30, color: C.dim});
   for (let i = 0; i < Math.round(600 * p); i++) { ctx.fillStyle = C.good; ctx.fillRect(-210 + (i % 30) * 14, -60 + Math.floor(i / 30) * 14, 10, 10); }
   text(ctx, 'after: 600', 0, 260, {size: 30, color: C.dim, alpha: p});
   void r;
@@ -129,5 +142,5 @@ function dots(ctx, s, li) {
 
 export function sfx(s) {
   return [{t: s.at(0), kind: 'whoosh', gain: 0.6}, {t: s.at(2), kind: 'rumble', gain: 0.8},
-    {t: s.at(6) + 1.5, kind: 'boom', gain: 0.7}, {t: s.at(7) + 2.5, kind: 'chime'}];
+    {t: s.at(6) + 2.5, kind: 'boom', gain: 0.7}, {t: s.at(7) + 2.5, kind: 'chime'}];
 }

@@ -39,12 +39,12 @@ export function render(ctx, s) {
   // L4 three tricks
   const cA = s.win(4, null);
   if (cA > 0) {
-    ['Minimax', 'Transposition tables', 'Symmetry'].forEach((name, i) => {
+    [['THE METHOD', 'Minimax'], ['SHORTCUT', 'Transposition tables'], ['SHORTCUT', 'Symmetry']].forEach(([tag, name], i) => {
       const a = s.e(4, 0.5, 2.2 + i * 0.35) * cA;
       const x = 330 + i * 630, y = 380;
       const lift = (1 - easeBack(s.p(4, 0.6, 2.2 + i * 0.35))) * 60;
       card(ctx, x - 260, y + lift, 520, 320, {alpha: a, glow: 'rgba(255,209,102,0.25)'});
-      text(ctx, `TRICK ${i + 1}`, x, y + lift + 90, {size: 30, spacing: 6, color: C.gold, alpha: a});
+      text(ctx, tag, x, y + lift + 90, {size: 30, spacing: 6, color: C.gold, alpha: a});
       text(ctx, name, x, y + lift + 190, {size: 50, font: 'Display Bold', alpha: a});
     });
   }
