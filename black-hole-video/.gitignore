@@ -2,4 +2,5 @@ node_modules/
 out/
 audio/tts/
 audio/samples/
+audio/finalists/
 audio/timings.json

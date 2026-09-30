@@ -2,6 +2,7 @@
 // captions file, both from the same timeline the video uses.
 //
 //   node scripts/mix.js   → out/soundtrack.wav, out/black-hole.srt
+//   OUT=out/orus node scripts/mix.js   → the same files under out/orus/
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {loadTimeline} from '../src/timeline.js';
@@ -16,7 +17,8 @@ const timeline = loadTimeline();
 const total = timeline.at(-1).start + timeline.at(-1).dur;
 const N = Math.ceil(total * SR);
 const L = new Float32Array(N), R = new Float32Array(N);
-mkdirSync('out', {recursive: true});
+const OUT = process.env.OUT ?? 'out';
+mkdirSync(OUT, {recursive: true});
 
 function decode(file) {
   const buf = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-f', 'f32le', '-ac', '1', '-ar', String(SR), '-'],
@@ -143,7 +145,7 @@ hdr.write('RIFF', 0); hdr.writeUInt32LE(36 + pcm.length, 4); hdr.write('WAVE', 8
 hdr.write('fmt ', 12); hdr.writeUInt32LE(16, 16); hdr.writeUInt16LE(1, 20); hdr.writeUInt16LE(2, 22);
 hdr.writeUInt32LE(SR, 24); hdr.writeUInt32LE(SR * 4, 28); hdr.writeUInt16LE(4, 32); hdr.writeUInt16LE(16, 34);
 hdr.write('data', 36); hdr.writeUInt32LE(pcm.length, 40);
-writeFileSync(SFX_ONLY ? 'out/sfx-only.wav' : 'out/soundtrack.wav', Buffer.concat([hdr, pcm]));
+writeFileSync(`${OUT}/${SFX_ONLY ? 'sfx-only' : 'soundtrack'}.wav`, Buffer.concat([hdr, pcm]));
 if (SFX_ONLY) process.exit(0);
 
 // ---------- captions ----------
@@ -174,5 +176,5 @@ for (const sc of timeline) {
     }
   });
 }
-writeFileSync('out/black-hole.srt', cues.map(([a, b, c], i) => `${i + 1}\n${ts(a)} --> ${ts(b)}\n${c}\n`).join('\n'));
+writeFileSync(`${OUT}/black-hole.srt`, cues.map(([a, b, c], i) => `${i + 1}\n${ts(a)} --> ${ts(b)}\n${c}\n`).join('\n'));
 console.log(`soundtrack ${(total / 60).toFixed(2)} min, ${cues.length} captions`);

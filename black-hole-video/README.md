@@ -59,10 +59,15 @@ npm run voices               # audition Chirp voices on a few lines
 node scripts/still.js answer 4:3 @12   # stills: line 4 + 3 s, and t = 12 s
 npm run render               # everything → out/black-hole.mp4
 npm run render -- rules      # re-render one scene, then re-assemble
+OUT=out/orus npm run render   # a separate version (own segments, soundtrack, mp4)
 npm test
 ```
 
 `JOBS` (parallel scenes, default 70% of cores) and `CRF` (default 17) tune the render.
+Each segment remembers the timing it was rendered for, and any segment whose
+timing changed (edited or re-voiced narration) is re-rendered even on a partial
+or `--audio-only` run. Changes to scene *code* aren't detected, so name those
+scenes or re-render everything.
 `SITE_URL` sets the URL on the outro cards (default `example.invalid/blackhole`).
 
 ## Replacing the scratch voice
@@ -91,5 +96,16 @@ sample lines in every `en-US` Chirp 3 HD voice (about 30; roughly $0.30 for all)
 and writes one clip per voice to `audio/samples/<Name>.wav`. Narrow it with
 `VOICES=Charon,Kore,Puck`, or choose lines with `SAMPLE_LINES=cold_open-00,rules-02`
 (ids from `SCRIPT.md`). It prints the cost before synthesizing, caches every take,
-and doesn't touch `timings.json`. Then narrate with the winner:
+and doesn't touch `timings.json`. To choose without being swayed by the names, `npm run pick` serves a blind
+picker at http://localhost:5199: clips play in random order under neutral codes,
+you keep or cut each one (first line only in round 1), survivors are reshuffled
+into the next round, and names are revealed only when you ask. Progress
+survives reloads.
+
+For the last few, hear them in the real mix: `VOICES=Despina,Orus npm run
+finalists` narrates the whole script in each voice (~$0.42 per voice, once),
+builds the soundtrack, and cuts the same scenes (`SCENES=`, default cold open,
+rules and no-rule) into loudness-matched clips in `audio/finalists/`. Your
+current `timings.json` and soundtrack are restored afterwards. Judge them with
+`npm run pick -- audio/finalists`. Then narrate with the winner:
 `TTS=chirp CHIRP_VOICE=en-US-Chirp3-HD-<Name> npm run narrate`.

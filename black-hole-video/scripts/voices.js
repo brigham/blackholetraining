@@ -19,7 +19,7 @@ import {chirpSynth, chirpVoices} from './chirp.js';
 
 const DEFAULT_LINES = [
   'cold_open-01', // hook: short, punchy sentences
-  'rules-06', // plain explanation
+  'rules-07', // plain explanation
   'no_rule-05', // numbers and a reveal
 ];
 const LANG = process.env.CHIRP_LANG ?? 'en-US';

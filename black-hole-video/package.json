@@ -12,6 +12,8 @@
     "script": "node scripts/write_script_md.js",
     "narrate": "node scripts/narrate.js",
     "voices": "node scripts/voices.js",
+    "pick": "node scripts/pick.js",
+    "finalists": "node scripts/finalists.js",
     "still": "node scripts/still.js",
     "render": "node scripts/render.js",
     "test": "node --test scripts/*.test.js"

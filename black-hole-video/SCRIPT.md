@@ -2,7 +2,7 @@
 
 > Generated from `src/script.js` by `npm run script` — edit the source, not this file.
 
-2330 words · 14:05 runtime with the current narration.
+2389 words · 14:14 runtime with the current narration.
 
 Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the ids below), then
 `npm run narrate && npm run render`. Timing re-flows around the new durations automatically.
@@ -11,27 +11,28 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 
 | id | narration | on screen |
 |---|---|---|
-| `cold_open-00` | This is a game you have almost certainly never played. | *Deep space. A faint triangle of twenty-one circles fades in.* |
+| `cold_open-00` | Let me tell you about a game that's deceptively simple. Maybe you've played it before. | *Deep space. A faint triangle of twenty-one circles fades in.* |
 | `cold_open-01` | Twenty-one circles. Two players. Twenty moves. It fits on the back of a napkin. | *A real, perfectly played game plays out at speed: blue and orange numbered pieces drop in.* |
 | `cold_open-02` | We threw sixteen thousand processor-hours at it, and got an answer. | *The last empty cell collapses into a black hole and swallows the pieces around it.* |
 | `cold_open-03` | The first player wins, by exactly one point. From every single opening move. | *A huge gold "+1".* |
-| `cold_open-04` | And here is the strange part. We cannot explain why. And we found no strategy simple enough for a person to learn. | *The +1 flickers; question marks drift across the screen.* |
+| `cold_open-04` | It fits on a napkin, but its winning strategy does not. | *The +1 flickers; question marks drift across the screen.* |
 | `cold_open-05` | This is Black Hole. | *Title card.* |
 
 ## 2. The rules — 0:33
 
 | id | narration | on screen |
 |---|---|---|
-| `rules-00` | Here is how it works. The board is a triangle of twenty-one cells. | *The board builds row by row: 1, 2, 3, 4, 5, 6 cells.* |
-| `rules-01` | One player is blue, and goes first. The other is orange. Each gets ten pieces, numbered one through ten. | *Two racks of pieces numbered 1–10 slide in: blue on the left, orange on the right.* |
-| `rules-02` | You take turns, and there is one strict rule: you must play your pieces in order. | *Pieces fly from the racks onto the board in order. A strip across the top shows the order: blue 1, orange 1, blue 2, orange 2 …* |
-| `rules-03` | A piece can go on any empty cell. That is the only decision you ever make: where. | *The game continues. Caption: "Your only decision: where."* |
-| `rules-04` | Twenty pieces, twenty-one cells. So when the game ends, exactly one cell is left empty. | *The last piece lands. One empty cell remains, pulsing.* |
-| `rules-05` | That cell becomes the black hole. | *The empty cell ignites into a black hole.* |
-| `rules-06` | Every piece touching the black hole gets sucked in, and its number counts as points lost for whoever owns it. | *The four pieces touching the hole glow red, then spiral into it.* |
-| `rules-07` | Add up what each player lost. Whoever lost less, wins. | *Tally: Blue lost 10 + 1 = 11. Orange lost 10 + 2 = 12. "Blue wins by 1."* |
+| `rules-00` | Black Hole was invented by Walter Joris, and brought to a wider audience by Ben Orlin in his book, Math Games with Bad Drawings. | *The cover of Math Games with Bad Drawings slides in on the left: "a game by Walter Joris".* |
+| `rules-01` | Here is how it works. The board is a triangle of twenty-one cells. | *The board builds row by row: 1, 2, 3, 4, 5, 6 cells. The book cover fades out.* |
+| `rules-02` | One player is blue, and goes first. The other is orange. Each gets ten pieces, numbered one through ten. | *Two racks of pieces numbered 1–10 slide in: blue on the left, orange on the right.* |
+| `rules-03` | You take turns, and there is one strict rule: you must play your pieces in order. | *Pieces fly from the racks onto the board in order. A strip across the top shows the order: blue 1, orange 1, blue 2, orange 2 …* |
+| `rules-04` | A piece can go on any empty cell. That is the only decision you ever make: where. | *The game continues. Caption: "Your only decision: where."* |
+| `rules-05` | Twenty pieces, twenty-one cells. So when the game ends, exactly one cell is left empty. | *The last piece lands. One empty cell remains, pulsing.* |
+| `rules-06` | That cell becomes the black hole. | *The empty cell ignites into a black hole.* |
+| `rules-07` | Every piece touching the black hole gets sucked in, and its number counts as points lost for whoever owns it. | *The four pieces touching the hole glow red, then spiral into it.* |
+| `rules-08` | Add up what each player lost. Whoever lost less, wins. | *Tally: Blue lost 10 + 1 = 11. Orange lost 10 + 2 = 12. "Blue wins by 1."* |
 
-## 3. Why it is hard — 1:20
+## 3. Why it is hard — 1:28
 
 | id | narration | on screen |
 |---|---|---|
@@ -42,7 +43,7 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `tension-04` | So the endgame becomes a knife fight. Here, orange has four places to put its nine. Three of them hand blue a win by about twenty points. One lets blue win by just one. | *The real perfect game, late on. The four empty cells are labeled with blue's final margin, assuming perfect play afterwards: +20, +19, +19 in red, and +1 in green.* |
 | `tension-05` | And on the very last move, orange picks which of the last two cells to fill. That decides where the hole opens, and whose pieces it swallows. One choice lets blue win by eight. The other, by just one. | *Two empty cells, labeled with blue's final margin: +8 in red, +1 in green.* |
 
-## 4. How big is the game? — 2:20
+## 4. How big is the game? — 2:28
 
 | id | narration | on screen |
 |---|---|---|
@@ -52,7 +53,7 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `size-03` | Even if you could play out a billion complete games every second, far faster than any real computer, you would need about sixteen hundred years. | *A clock spins; years tick up to about 1,600.* |
 | `size-04` | So you cannot just try everything. You need a method, and some serious shortcuts. | *Three cards: Minimax · Transposition tables · Symmetry.* |
 
-## 5. Trick 1: minimax — 2:57
+## 5. Trick 1: minimax — 3:05
 
 | id | narration | on screen |
 |---|---|---|
@@ -62,7 +63,7 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `minimax-03` | Do that all the way up, and you know the true value of the starting position, assuming both sides play perfectly. | *The top of the tree lights up gold with its value; the winning path glows.* |
 | `minimax-04` | Done naively, that still means visiting every game. But there is a clever way to skip branches that cannot possibly change the answer. Here, it skips a quarter of the tree and still gets the same result. | *Branches get crossed out in red and fade: "skipped 3 of 12 tips, same answer".* |
 
-## 6. Trick 2: transposition tables — 3:35
+## 6. Trick 2: transposition tables — 3:43
 
 | id | narration | on screen |
 |---|---|---|
@@ -71,7 +72,7 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `transposition-02` | But look closer. A locked-in piece can never be swallowed, so it can never cost its owner anything. For the rest of the game, it no longer matters whether it was a five or a six. | *Two boards side by side, identical except blue's locked 5 and 6 have swapped places. Green lock rings close; the locked numbers fade. Caption: "can never be swallowed → the number no longer matters".* |
 | `transposition-03` | These two positions have different histories: blue played its five and six in opposite spots. But they will play out exactly the same way, so the solver treats them as one. Every match is a whole search it gets to skip. | *The two boards slide together and merge into one; then the notebook of solved positions appears.* |
 
-## 7. Trick 3: symmetry — 4:24
+## 7. Trick 3: symmetry — 4:32
 
 | id | narration | on screen |
 |---|---|---|
@@ -79,7 +80,7 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `symmetry-01` | A triangle looks the same if you turn it a third of the way around, or two thirds. And it looks the same flipped over, three different ways. Counting the original, that makes six versions of every position that are really the same game. | *The same position shown six ways in a grid: original, rotated twice, flipped three ways.* |
 | `symmetry-02` | The rules do not care which way the triangle faces, so all six have the same value, and we only ever store one of them. | *The six fold into one: "store 1 of 6".* |
 
-## 8. Solving the full board — 4:50
+## 8. Solving the full board — 4:58
 
 | id | narration | on screen |
 |---|---|---|
@@ -90,7 +91,7 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `big_solve-04` | So we chopped the work into ten thousand chunks and ran them on rented cloud computers. | *A grid of 10,173 tiles lights up green as chunks finish.* |
 | `big_solve-05` | All told, about sixteen thousand processor-hours. | *"≈ 16,000 processor-hours".* |
 
-## 9. The answer — 5:35
+## 9. The answer — 5:43
 
 | id | narration | on screen |
 |---|---|---|
@@ -101,7 +102,7 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `answer-04` | Plus one. Plus one. Plus one. Every single opening wins by exactly one. Corners, edges, center: for the first move, it makes no difference. Why plus one, and not a draw? The computer proved it by checking everything. It cannot tell us why. | *Each cell pops a gold "+1" in turn.* |
 | `answer-05` | And it is a razor's edge. Look at every possible position after five moves, good moves and bad: nine out of ten are worth exactly zero or one. That means, with perfect play from there, a draw, or blue by one. A single point is all that separates winning from not winning, and one wrong move is enough to lose it. | *Bar chart of all 406,920 positions after five moves by their result with perfect play: two giant bars at 0 and +1, tiny bars elsewhere. "91% are worth exactly 0 or +1".* |
 
-## 10. Patterns in the noise — 6:31
+## 10. Patterns in the noise — 6:40
 
 | id | narration | on screen |
 |---|---|---|
@@ -114,7 +115,7 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `patterns-06` | So here is some tempting advice: open in a corner. Orange gets four ways to go wrong, and you get room to breathe. That sounds like the start of a strategy. | *A note card: "Open in a corner?"* |
 | `patterns-07` | It is not. Play one more move each, and the corner's head start is nearly gone. On blue's third move, forty-two percent of the choices throw away the win after a corner opening, and forty-seven percent after the middle one. The straight lines and tidy patches blur into noise, and every pattern we have tried to turn into a rule has fallen apart a move or two later. | *Bars for "share of blue's moves that give up the win". Blue's 2nd move: corner 10%, middle 52%. Blue's 3rd move: corner 42%, middle 47%. The note card gets a red ✗.* |
 
-## 11. Can a human learn it? — 8:31
+## 11. Can a human learn it? — 8:40
 
 | id | narration | on screen |
 |---|---|---|
@@ -125,10 +126,10 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `no_rule-04` | Play toward the middle picks a perfect move in eighty-six percent of early-game positions. Sounds great. But a perfect opponent steers the game into the other fourteen percent, again and again, and blue, starting from a won game, can end up losing by twenty-four points. | *A bar fills to 86.5%, then: "vs. a perfect opponent: loses by up to 24".* |
 | `no_rule-05` | Here is why. In this position, blue has seventeen legal moves. Sixteen of them throw away the win. Exactly one keeps it. | *A real early position: four pieces near the top, blue to play its 3. Sixteen empty cells show 0 (draw); the bottom-left corner glows gold +1.* |
 | `no_rule-06` | And up close, that corner looks just like the opposite one. Both are corners, both have two neighbors, and nothing sits next to either. They differ only in where they sit relative to those four pieces at the top, far away. One keeps the win. The other only draws. | *The bottom-left and bottom-right corners, side by side, with identical fact cards (corner cell · 2 neighbors · 0 pieces touching): WINS vs DRAWS.* |
-| `no_rule-07` | So that is the mystery from the start. The computer can prove blue wins by one, but the proof is not a reason. It is the whole opening book, plus a solver for the ending. As far as we can tell, nothing shorter will do. | *The "How to win as blue" card fills with tiny lines of data: "the whole opening book".* |
+| `no_rule-07` | So that is the mystery from the start. The computer can prove blue wins by one, but the proof is not a reason. It is the whole opening book, plus a solver for the ending. To be fair, that is normal for solved games. Connect Four is a first-player win too, and nobody plays it perfectly from memory. But Connect Four at least comes with a theory of why. For Black Hole, as far as we can tell, nothing shorter than the whole book will do. | *The "How to win as blue" card fills with tiny lines of data: "the whole opening book".* |
 | `no_rule-08` | But we would love to be proven wrong. The same hints you saw in this video are hidden in the app, for anyone who knows where to look. Maybe you will spot the pattern we missed. | *The card slides aside. A small board with hint values fades in, with a question mark: "spot the pattern we missed?"* |
 
-## 12. Teaching a machine — 10:21
+## 12. Teaching a machine — 10:30
 
 | id | narration | on screen |
 |---|---|---|
@@ -140,7 +141,7 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `learning-05` | Then we let it think ahead, with a method called Monte Carlo tree search. It plays out moves in its head, spending more time on the ones that look promising. And once twelve cells are empty, it stops guessing and calls the exact solver, which at that size answers in a fraction of a second. | *A search tree grows, going deeper on promising branches. Below a dashed line, "12 empty cells left", the branches turn gold: "exact solver takes over".* |
 | `learning-06` | The network itself is about two hundred kilobytes, a thousand times smaller than the book, and runs in your browser. | *A browser window with a board; "214 KB".* |
 
-## 13. The ceiling that wasn't — 11:36
+## 13. The ceiling that wasn't — 11:45
 
 | id | narration | on screen |
 |---|---|---|
@@ -155,7 +156,7 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `twist-08` | On the positions where the old and new versions disagreed, the new one was right fifty-two times, the old one twenty-two. It is still not perfect, and a perfect opponent could beat it. | *"where they disagreed: new right 52 times, old right 22"* |
 | `twist-09` | The lesson: when an experiment tells you something is impossible, check the ruler before you believe it. | *A ruler with one crooked tick mark. "check the ruler first".* |
 
-## 14. Outro — 13:35
+## 14. Outro — 13:44
 
 | id | narration | on screen |
 |---|---|---|

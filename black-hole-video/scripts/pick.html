@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blind Voice Picker</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #fff; --ink: #1d1d1f; --muted: #6b6b70; --line: #dcdad4;
+    --keep: #1f7a4d; --keep-bg: #e3f3ea; --cut: #b3261e; --cut-bg: #f9e3e1; --accent: #3355cc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141416; --panel: #1e1e21; --ink: #ececef; --muted: #9a9aa2; --line: #333338;
+      --keep: #5fcf95; --keep-bg: #183324; --cut: #f08a80; --cut-bg: #3a1e1c; --accent: #8fa6ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  .now { text-align: center; }
+  .code { font: 600 56px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.08em; margin: 4px 0 2px; }
+  .status { height: 22px; color: var(--muted); }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; margin: 16px 0; overflow: hidden; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width 0.1s linear; }
+  .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+    border-radius: 8px; padding: 9px 16px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  button.keep { background: var(--keep-bg); border-color: var(--keep); color: var(--keep); font-weight: 600; min-width: 120px; }
+  button.cut { background: var(--cut-bg); border-color: var(--cut); color: var(--cut); font-weight: 600; min-width: 120px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+  kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--muted); }
+  .opts { display: flex; gap: 18px; justify-content: center; flex-wrap: wrap; margin-top: 14px; color: var(--muted); font-size: 14px; }
+  .opts label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .head { display: flex; justify-content: space-between; align-items: baseline; margin: 24px 0 10px; gap: 12px; flex-wrap: wrap; }
+  .head h2 { font-size: 16px; margin: 0; }
+  .counts { color: var(--muted); font-size: 14px; }
+  .chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+  .chip { font: 600 15px ui-monospace, Menlo, monospace; padding: 8px 0; text-align: center; }
+  .chip.current { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .chip.keep { background: var(--keep-bg); border-color: var(--keep); color: var(--keep); }
+  .chip.cut { background: var(--cut-bg); border-color: var(--cut); color: var(--cut); text-decoration: line-through; }
+  .done { margin-top: 16px; text-align: center; }
+  .done p { margin: 0 0 12px; }
+  .reveal { margin-top: 16px; }
+  .reveal table { width: 100%; border-collapse: collapse; }
+  .reveal td { padding: 6px 4px; border-top: 1px solid var(--line); }
+  .reveal td:first-child { font: 600 15px ui-monospace, Menlo, monospace; width: 70px; }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow-x: auto; font-size: 13px; }
+  .foot { margin-top: 28px; display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+  .foot button { font-size: 14px; padding: 6px 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Blind voice picker</h1>
+  <p class="sub">Voices play in random order under neutral codes. Keep or cut each one; the survivors go on to the next round, reshuffled.</p>
+
+  <section class="panel now">
+    <div class="counts" id="roundLabel"></div>
+    <div class="code" id="code">—</div>
+    <div class="status" id="status"></div>
+    <div class="bar"><div id="progress"></div></div>
+    <div class="row">
+      <button id="play">Play <kbd>space</kbd></button>
+      <button class="cut" id="cut">Cut <kbd>X</kbd></button>
+      <button class="keep" id="keep">Keep <kbd>K</kbd></button>
+    </div>
+    <div class="opts">
+      <label><input type="checkbox" id="firstOnly"> First line only</label>
+      <label><input type="checkbox" id="autoplay" checked> Auto-play next</label>
+      <span><kbd>←</kbd><kbd>→</kbd> move · <kbd>U</kbd> undo</span>
+    </div>
+  </section>
+
+  <div class="head">
+    <h2 id="poolTitle"></h2>
+    <span class="counts" id="tally"></span>
+  </div>
+  <div class="chips" id="chips"></div>
+
+  <div class="done" id="done" hidden></div>
+  <div class="reveal panel" id="reveal" hidden></div>
+
+  <div class="foot">
+    <button id="back">Back to previous round</button>
+    <button id="reset">Start over</button>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const audio = new Audio();
+let clips = {};     // code → {code, firstLine}
+let storeKey = 'voice-picker';
+let S;              // persisted state
+
+const shuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const fresh = (codes) => ({round: 1, pool: shuffle(codes), marks: {}, cursor: 0, undo: [], rounds: [], names: null});
+function save() { try { localStorage.setItem(storeKey, JSON.stringify(S)); } catch {} }
+function load(codes) {
+  try {
+    const s = JSON.parse(localStorage.getItem(storeKey));
+    if (s && s.pool.every((c) => clips[c])) return s;
+  } catch {}
+  return fresh(codes);
+}
+
+const current = () => S.pool[S.cursor];
+const decided = () => S.pool.filter((c) => S.marks[c]).length;
+const kept = () => S.pool.filter((c) => S.marks[c] === 'keep');
+
+function play(fromStart = true) {
+  const code = current();
+  if (!code) return;
+  if (!audio.src.endsWith(`/clip/${code}`)) audio.src = `/clip/${code}`;
+  if (fromStart) audio.currentTime = 0;
+  audio.play().catch(() => {});
+}
+function stop() { audio.pause(); }
+// Where playback stops: after the first sample line, or at the end of the clip.
+function endTime() {
+  const clip = clips[current()];
+  return $('firstOnly').checked && clip?.firstLine ? clip.firstLine : audio.duration;
+}
+// Space / Play button: resume mid-clip, or start over once it has finished.
+function toggle() {
+  if (!audio.paused) return stop();
+  play(!audio.src.endsWith(`/clip/${current()}`) || audio.ended || audio.currentTime >= endTime() - 0.05);
+}
+audio.addEventListener('timeupdate', () => {
+  const end = endTime();
+  if (audio.currentTime >= end) { audio.pause(); audio.currentTime = end; }
+  $('progress').style.width = end ? `${Math.min(100, (audio.currentTime / end) * 100)}%` : '0';
+  renderStatus();
+});
+audio.addEventListener('play', renderStatus);
+audio.addEventListener('pause', renderStatus);
+
+function moveTo(i, autoplay) {
+  stop();
+  S.cursor = Math.max(0, Math.min(S.pool.length - 1, i));
+  $('progress').style.width = '0';
+  save(); render();
+  if (autoplay) play();
+}
+function mark(verdict) {
+  const code = current();
+  if (!code) return;
+  S.undo.push({code, prev: S.marks[code] ?? null, cursor: S.cursor});
+  S.marks[code] = verdict;
+  // Next undecided clip after this one, wrapping around.
+  const n = S.pool.length;
+  let next = -1;
+  for (let k = 1; k <= n; k++) { const j = (S.cursor + k) % n; if (!S.marks[S.pool[j]]) { next = j; break; } }
+  if (next < 0) { stop(); save(); render(); return; }
+  moveTo(next, $('autoplay').checked);
+}
+function undo() {
+  const u = S.undo.pop();
+  if (!u) return;
+  if (u.prev) S.marks[u.code] = u.prev; else delete S.marks[u.code];
+  moveTo(u.cursor, false);
+}
+function nextRound() {
+  const survivors = kept();
+  S.rounds.push({pool: S.pool, marks: S.marks});
+  Object.assign(S, {round: S.round + 1, pool: shuffle(survivors), marks: {}, cursor: 0, undo: []});
+  $('firstOnly').checked = false; // later rounds: listen to the whole clip
+  moveTo(0, false);
+}
+function backRound() {
+  const prev = S.rounds.pop();
+  if (!prev) return;
+  Object.assign(S, {round: S.round - 1, pool: prev.pool, marks: prev.marks, cursor: 0, undo: []});
+  moveTo(0, false);
+}
+async function reveal(codes) {
+  if (!confirm('Reveal the voice names for these clips? Do this only once you have decided.')) return;
+  S.names = await (await fetch(`/api/reveal?codes=${codes.join(',')}`)).json();
+  save(); render();
+}
+
+function renderStatus() {
+  const code = current();
+  const m = S.marks[code];
+  $('status').textContent = !audio.paused ? 'playing…' : m ? (m === 'keep' ? 'kept' : 'cut') : '';
+  $('play').innerHTML = `${audio.paused ? 'Play' : 'Pause'} <kbd>space</kbd>`;
+}
+function render() {
+  const code = current();
+  $('roundLabel').textContent = `Round ${S.round} · clip ${S.cursor + 1} of ${S.pool.length}`;
+  $('code').textContent = code ?? '—';
+  $('poolTitle').textContent = `Round ${S.round}: ${S.pool.length} voices`;
+  $('tally').textContent = `${decided()} decided · ${kept().length} kept`;
+  renderStatus();
+
+  const chips = $('chips');
+  chips.replaceChildren(...S.pool.map((c, i) => {
+    const b = document.createElement('button');
+    b.className = `chip ${S.marks[c] ?? ''} ${i === S.cursor ? 'current' : ''}`;
+    b.textContent = c;
+    b.title = 'Jump to this clip';
+    b.onclick = () => moveTo(i, true);
+    return b;
+  }));
+
+  const allDone = decided() === S.pool.length;
+  const done = $('done');
+  done.hidden = !allDone;
+  if (allDone) {
+    const k = kept().length;
+    done.replaceChildren();
+    const p = document.createElement('p');
+    const btn = (label, fn, cls = '') => { const b = document.createElement('button'); b.textContent = label; b.className = cls; b.onclick = fn; return b; };
+    const row = document.createElement('div'); row.className = 'row';
+    if (k === 0) {
+      p.textContent = 'You cut every voice. Undo a few, or go back a round.';
+    } else if (k === 1 && S.pool.length === 1) {
+      p.textContent = `One voice left: ${kept()[0]}.`;
+      row.append(btn('Reveal the winner', () => reveal(kept()), 'primary'));
+    } else if (k === 1) {
+      p.textContent = `Your pick: ${kept()[0]}.`;
+      row.append(btn('Reveal the winner', () => reveal(kept()), 'primary'));
+    } else {
+      p.textContent = k === S.pool.length
+        ? `You kept all ${k}. Try being stricter, or move on anyway.`
+        : `${k} voices go through to round ${S.round + 1}.`;
+      row.append(btn(`Start round ${S.round + 1}`, nextRound, 'primary'));
+      if (k <= 4) row.append(btn(`Reveal these ${k}`, () => reveal(kept())));
+    }
+    done.append(p, row);
+  }
+
+  const rv = $('reveal');
+  rv.hidden = !S.names;
+  if (S.names) {
+    const entries = Object.entries(S.names);
+    rv.innerHTML = '<table>' + entries.map(([c, n]) => `<tr><td>${c}</td><td>${n.split('-').pop()}</td></tr>`).join('') + '</table>'
+      + (entries.length === 1 ? `<p>Narrate the whole script with it:</p><pre>TTS=chirp CHIRP_VOICE=${entries[0][1]} npm run narrate</pre>` : '');
+  }
+  $('back').disabled = !S.rounds.length;
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  if (k === ' ') { e.preventDefault(); toggle(); }
+  else if (k === 'k') mark('keep');
+  else if (k === 'x') mark('cut');
+  else if (k === 'u') undo();
+  else if (k === 'arrowright') moveTo(S.cursor + 1, true);
+  else if (k === 'arrowleft') moveTo(S.cursor - 1, true);
+});
+$('play').onclick = toggle;
+$('keep').onclick = () => mark('keep');
+$('cut').onclick = () => mark('cut');
+$('back').onclick = backRound;
+$('reset').onclick = () => { if (confirm('Discard all rounds and start over?')) { S = fresh(Object.keys(clips)); stop(); save(); render(); } };
+$('firstOnly').onchange = () => { try { localStorage.setItem(`${storeKey}:firstOnly`, $('firstOnly').checked); } catch {} };
+
+(async () => {
+  const data = await (await fetch('/api/clips')).json();
+  clips = Object.fromEntries(data.clips.map((c) => [c.code, c]));
+  storeKey = `voice-picker:${data.salt}`;
+  S = load(Object.keys(clips));
+  let firstOnly = S.round === 1;
+  try { const v = localStorage.getItem(`${storeKey}:firstOnly`); if (v !== null && S.round === 1) firstOnly = v === 'true'; } catch {}
+  $('firstOnly').checked = firstOnly;
+  render();
+})();
+</script>
+</body>
+</html>

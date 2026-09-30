@@ -18,7 +18,7 @@
 // Chirp auth: see scripts/chirp.js. To audition voices cheaply, see voices.js.
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, unlinkSync} from 'node:fs';
+import {copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync, unlinkSync} from 'node:fs';
 import {SCENES} from '../src/script.js';
 import {chirpSynth} from './chirp.js';
 import {AUDIO_DIR, lineKey} from '../src/timeline.js';
@@ -71,6 +71,14 @@ for (const name of readdirSync(TTS_DIR)) {
   unlinkSync(`${TTS_DIR}/${name}`);
 }
 
+// Existing takes by hash, whatever line they were made for, so inserting or
+// reordering lines (which renumbers keys) reuses audio instead of re-synthesizing.
+const takesByHash = new Map();
+for (const name of readdirSync(TTS_DIR)) {
+  const m = name.match(/\.([0-9a-f]{16})\.wav$/);
+  if (m) takesByHash.set(m[1], `${TTS_DIR}/${name}`);
+}
+
 const timings = {};
 for (const scene of SCENES) {
   timings[scene.id] = [];
@@ -85,7 +93,11 @@ for (const scene of SCENES) {
     const id = ENGINE === 'say' ? `${VOICE}|${RATE}` : `${ENGINE}|${VOICE}|${RATE}`;
     const hash = createHash('sha256').update(`${id}|${text}`).digest('hex');
     const out = takePath(key, hash);
-    if (!existsSync(out)) {
+    const same = takesByHash.get(hash.slice(0, 16));
+    if (!existsSync(out) && same) {
+      copyFileSync(same, out);
+      process.stderr.write(`reuse ${key} (was ${same.split('/').pop()})\n`);
+    } else if (!existsSync(out)) {
       const raw = `${TTS_DIR}/${key}.raw.${ENGINE === 'say' ? 'aiff' : 'wav'}`;
       const part = `${TTS_DIR}/${key}.part.wav`;
       if (ENGINE === 'chirp') await chirpSynth(text, raw, {voice: VOICE, rate: RATE, label: key});
