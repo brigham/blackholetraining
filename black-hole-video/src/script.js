@@ -132,19 +132,6 @@ export const SCENES = [
     ],
   },
   {
-    id: 'small_board',
-    title: 'The small board: a draw',
-    // sources: black-hole-ts/public/smallgame_book.jsonl root: score 0, all 15 openings 0
-    lines: [
-      ['Armed with these tricks, we started small. A five-row board: fifteen cells, pieces one through seven.',
-        'A smaller, 5-row board builds.'],
-      ['A computer can solve that one completely. And the answer is: a draw.',
-        '"DRAW".'],
-      ['Perfect play from both sides ends in a tie, and it does not matter where the first player starts. Every opening is a draw.',
-        'Each of the 15 cells shows 0: the result if blue opens there.'],
-    ],
-  },
-  {
     id: 'big_solve',
     title: 'Solving the full board',
     // sources: opening-book counts (ply 5: 406,920); solve_v4 README (10,173 stateless tasks on Spot VMs);
@@ -177,7 +164,7 @@ export const SCENES = [
         'Caption: "with perfect play, the first player wins by exactly one point".'],
       ['So what is the best first move? Here is the result of every one of the twenty-one openings.',
         'The empty board returns.'],
-      ['Plus one. Plus one. Plus one. Every single opening wins by exactly one. Corners, edges, center: for the first move, it makes no difference. Why plus one, and not a draw like the small board? The computer proved it by checking everything. It cannot tell us why.',
+      ['Plus one. Plus one. Plus one. Every single opening wins by exactly one. Corners, edges, center: for the first move, it makes no difference. Why plus one, and not a draw? The computer proved it by checking everything. It cannot tell us why.',
         'Each cell pops a gold "+1" in turn.'],
       ['And it is a razor\'s edge. Look at every possible position after five moves, good moves and bad: nine out of ten are worth exactly zero or one. That means, with perfect play from there, a draw, or blue by one. A single point is all that separates winning from not winning, and one wrong move is enough to lose it.',
         'Bar chart of all 406,920 positions after five moves by their result with perfect play: two giant bars at 0 and +1, tiny bars elsewhere. "91% are worth exactly 0 or +1".'],
@@ -282,23 +269,6 @@ export const SCENES = [
         '"where they disagreed: new right 52 times, old right 22"'],
       ['The lesson: when an experiment tells you something is impossible, check the ruler before you believe it.',
         'A ruler with one crooked tick mark. "check the ruler first".'],
-    ],
-  },
-  {
-    id: 'future',
-    title: 'Bigger boards',
-    // sources: docs/variants-selfplay.md
-    lines: [
-      ['So what is next? Bigger boards.',
-        'The triangle grows from 6 rows to 9.'],
-      ['The solver\'s reach is measured in empty cells, not board size. It handles roughly the last fifteen.',
-        'A row of boxes, one per move: blue for the opening book, gold for the solver\'s last-fifteen-cells zone.'],
-      ['On our board, the book and the solver meet in the middle, so nothing is left unknown. But add three more rows, forty-five cells, and an opening book is far out of reach. The solver still only covers the last fifteen cells, so about thirty moves are unexplored.',
-        'Two rows of boxes: today (blue meets gold), and 9 rows ("30 unexplored moves").'],
-      ['Another idea, and maybe more fun: a diamond: two triangles sharing their long bottom row, thirty-six cells. The game ends with two empty cells, so two black holes, and a piece touching either one gets swallowed. Same story: about twenty moves in the middle that nobody can reach.',
-        'A third row, diamond ("21 unexplored moves"), then a diamond board with two black holes.'],
-      ['Out there, a computer will have to learn by playing against itself, this time with search and the solver to help, but with no answer key. We honestly do not know what it will find.',
-        'Question marks drift through the unexplored zones.'],
     ],
   },
   {
