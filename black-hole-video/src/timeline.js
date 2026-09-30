@@ -15,7 +15,7 @@ const TAIL = 1.1;  // after the last line
 // Extra beats: [sceneId, lineIndex] -> seconds of silence *before* that line.
 const PAUSE = {
   'cold_open:5': 0.8, 'answer:1': 1.2, 'answer:2': 0.6, 'twist:2': 0.5,
-  'no_rule:6': 0.4, 'rules:5': 0.3,
+  'no_rule:6': 0.4, 'patterns:7': 0.5, 'rules:5': 0.3,
 };
 const EXTRA_TAIL = {cold_open: 1.6, rules: 1.2, answer: 0.8, outro: 3.0};
 

@@ -2,7 +2,7 @@
 
 > Generated from `src/script.js` by `npm run script` — edit the source, not this file.
 
-2165 words · 12:48 runtime with the current narration.
+2541 words · 14:47 runtime with the current narration.
 
 Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the ids below), then
 `npm run narrate && npm run render`. Timing re-flows around the new durations automatically.
@@ -109,11 +109,24 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `answer-04` | Plus one. Plus one. Plus one. Every single opening wins by exactly one. Corners, edges, center: for the first move, it makes no difference. Why plus one, and not a draw like the small board? The computer proved it by checking everything. It cannot tell us why. | *Each cell pops a gold "+1" in turn.* |
 | `answer-05` | And it is a razor's edge. Look at every possible position after five moves, good moves and bad: nine out of ten are worth exactly zero or one. That means, with perfect play from there, a draw, or blue by one. A single point is all that separates winning from not winning, and one wrong move is enough to lose it. | *Bar chart of all 406,920 positions after five moves by their result with perfect play: two giant bars at 0 and +1, tiny bars elsewhere. "91% are worth exactly 0 or +1".* |
 
-## 11. Can a human learn it? — 6:33
+## 11. Patterns in the noise — 6:33
 
 | id | narration | on screen |
 |---|---|---|
-| `no_rule-00` | Which leads to the real question. If the first player always wins, what is the strategy? Can you write it down? | *A blank card titled "How to win as blue", cursor blinking.* |
+| `patterns-00` | But while every opening is worth the same to blue, they are not the same for orange. Say blue opens in a corner. Every empty cell now shows what happens if orange replies there. | *Blue's 1 drops into the top corner. One by one, every empty cell shows blue's final margin if orange replies there: +1 on sixteen cells, then +2 in red on four.* |
+| `patterns-01` | Sixteen replies keep the game at plus one. Four are mistakes that hand blue an extra point. And look where they are: a perfectly straight line across the board. Exactly the cells three steps away from blue's piece. No more, no fewer. | *A line is drawn through the four red cells. Caption: "every cell 3 steps from blue, and nothing else".* |
+| `patterns-02` | Move blue's opening one cell along the edge, and orange has only one bad reply, also three steps away. From the middle of an edge, four bad replies: three of them three steps away, and one only two. And if blue opens anywhere in the middle, orange cannot go wrong at all. | *Four small boards side by side, each with its opening and orange's bad replies in red: corner 4 · beside a corner 1 · middle of an edge 4 · the middle 0.* |
+| `patterns-03` | Now suppose orange replies well, and look at blue's second move. The cells that throw away the win and only draw are not scattered at random. Nine times out of ten, they huddle together in one patch. | *Corner opening, orange's 1 two rows below it. Five cells in the middle show 0, ringed as one patch; the rest show +1. "draws form one patch: 9 times in 10".* |
+| `patterns-04` | After a corner opening, that patch stays small: on average, only one move in ten is a mistake. And if orange answers along the far edge, away from its corners, the patch disappears. All nineteen of blue's moves keep the win. | *Orange's 1 moves to the middle of the bottom edge. The patch dissolves: every empty cell shows +1. "19 of 19 keep the win".* |
+| `patterns-05` | After a middle opening, the patch swells to cover about half the board. Here, blue has nineteen choices, and eighteen of them only draw. The one move that wins is a lonely corner. | *Blue opens in the middle, near the top; orange replies near the bottom-left. Eighteen cells show 0; the bottom-left corner glows gold +1.* |
+| `patterns-06` | So here is some tempting advice: open in a corner. Orange gets four ways to go wrong, and you get room to breathe. That sounds like the start of a strategy. | *A note card: "Open in a corner?"* |
+| `patterns-07` | It is not. Play one more move each, and the corner's head start is nearly gone. On blue's third move, forty-two percent of the choices throw away the win after a corner opening, and forty-seven percent after the middle one. The straight lines and tidy patches blur into noise, and every pattern we have tried to turn into a rule has fallen apart a move or two later. | *Bars for "share of blue's moves that give up the win". Blue's 2nd move: corner 10%, middle 52%. Blue's 3rd move: corner 42%, middle 47%. The note card gets a red ✗.* |
+
+## 12. Can a human learn it? — 8:22
+
+| id | narration | on screen |
+|---|---|---|
+| `no_rule-00` | So we went looking for the real thing. If the first player always wins, what is the strategy? Can you write it down? | *A blank card titled "How to win as blue", cursor blinking.* |
 | `no_rule-01` | Some games have a beautiful trick called a pairing strategy. After blue's first move, twenty cells are left. Pair them up, and whenever orange places a piece in one cell, blue places its next piece in the partner cell. In some games, that alone guarantees you cannot lose, and you never have to think. | *Dotted lines pair up cells (here, mirror images). Orange plays; blue answers in the partner cell.* |
 | `no_rule-02` | There are over six hundred million ways to pair up twenty cells. We checked them. For all twenty-one opening moves, not one pairing keeps blue's win. | *Random pairings flash by rapidly under a big red ✗. "0 keep the win".* |
 | `no_rule-03` | So we tried rules of thumb. Play toward the middle. Stay near your own pieces. Do not leave a big piece exposed. | *Three rule cards.* |
@@ -121,8 +134,9 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `no_rule-05` | Here is why. In this position, blue has seventeen legal moves. Sixteen of them throw away the win. Exactly one keeps it. | *A real early position: four pieces near the top, blue to play its 3. Sixteen empty cells show 0 (draw); the bottom-left corner glows gold +1.* |
 | `no_rule-06` | And up close, that corner looks just like the opposite one. Both are corners, both have two neighbors, and nothing sits next to either. They differ only in where they sit relative to those four pieces at the top, far away. One keeps the win. The other only draws. | *The bottom-left and bottom-right corners, side by side, with identical fact cards (corner cell · 2 neighbors · 0 pieces touching): WINS vs DRAWS.* |
 | `no_rule-07` | So that is the mystery from the start. The computer can prove blue wins by one, but the proof is not a reason. It is the whole opening book, plus a solver for the ending. As far as we can tell, nothing shorter will do. | *The "How to win as blue" card fills with tiny lines of data: "the whole opening book".* |
+| `no_rule-08` | But we would love to be proven wrong. The same hints you saw in this video are hidden in the app, for anyone who knows where to look. Maybe you will spot the pattern we missed. | *The card slides aside. A small board with hint values fades in, with a question mark: "spot the pattern we missed?"* |
 
-## 12. Teaching a machine — 8:08
+## 13. Teaching a machine — 10:07
 
 | id | narration | on screen |
 |---|---|---|
@@ -134,7 +148,7 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `learning-05` | Then we let it think ahead, with a method called Monte Carlo tree search. It plays out moves in its head, spending more time on the ones that look promising. And once twelve cells are empty, it stops guessing and calls the exact solver, which at that size answers in a fraction of a second. | *A search tree grows, going deeper on promising branches. Below a dashed line, "12 empty cells left", the branches turn gold: "exact solver takes over".* |
 | `learning-06` | The network itself is about two hundred kilobytes, a thousand times smaller than the book, and runs in your browser. | *A browser window with a board; "214 KB".* |
 
-## 13. The ceiling that wasn't — 9:25
+## 14. The ceiling that wasn't — 11:24
 
 | id | narration | on screen |
 |---|---|---|
@@ -149,7 +163,7 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `twist-08` | On the positions where the old and new versions disagreed, the new one was right fifty-two times, the old one twenty-two. It is still not perfect, and a perfect opponent could beat it. | *"where they disagreed: new right 52 times, old right 22"* |
 | `twist-09` | The lesson: when an experiment tells you something is impossible, check the ruler before you believe it. | *A ruler with one crooked tick mark. "check the ruler first".* |
 
-## 14. Bigger boards — 11:24
+## 15. Bigger boards — 13:23
 
 | id | narration | on screen |
 |---|---|---|
@@ -159,7 +173,7 @@ Recording your own voice: save each line as `audio/voice/<scene>-<nn>.wav` (the 
 | `future-03` | Another idea, and maybe more fun: a diamond: two triangles sharing their long bottom row, thirty-six cells. The game ends with two empty cells, so two black holes, and a piece touching either one gets swallowed. Same story: about twenty moves in the middle that nobody can reach. | *A third row, diamond ("21 unexplored moves"), then a diamond board with two black holes.* |
 | `future-04` | Out there, a computer will have to learn by playing against itself, this time with search and the solver to help, but with no answer key. We honestly do not know what it will find. | *Question marks drift through the unexplored zones.* |
 
-## 15. Outro — 12:18
+## 16. Outro — 14:17
 
 | id | narration | on screen |
 |---|---|---|

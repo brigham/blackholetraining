@@ -184,13 +184,39 @@ export const SCENES = [
     ],
   },
   {
+    id: 'patterns',
+    title: 'Patterns in the noise',
+    // sources: data/facts.json patterns (opening book, plies 0-4; counts over actual move
+    // sequences where nobody has yet given up the +1). replies = orange's first reply from
+    // openings 0/1/3/4/7; examples 0-4, 0-17, 4-11; onePatch 330/360; byOpening blue2Bad /
+    // blue3Bad (corner 10.5% → 41.8%, middle cell 4: 51.8% → 46.7%).
+    lines: [
+      ['But while every opening is worth the same to blue, they are not the same for orange. Say blue opens in a corner. Every empty cell now shows what happens if orange replies there.',
+        'Blue\'s 1 drops into the top corner. One by one, every empty cell shows blue\'s final margin if orange replies there: +1 on sixteen cells, then +2 in red on four.'],
+      ['Sixteen replies keep the game at plus one. Four are mistakes that hand blue an extra point. And look where they are: a perfectly straight line across the board. Exactly the cells three steps away from blue\'s piece. No more, no fewer.',
+        'A line is drawn through the four red cells. Caption: "every cell 3 steps from blue, and nothing else".'],
+      ['Move blue\'s opening one cell along the edge, and orange has only one bad reply, also three steps away. From the middle of an edge, four bad replies: three of them three steps away, and one only two. And if blue opens anywhere in the middle, orange cannot go wrong at all.',
+        'Four small boards side by side, each with its opening and orange\'s bad replies in red: corner 4 · beside a corner 1 · middle of an edge 4 · the middle 0.'],
+      ['Now suppose orange replies well, and look at blue\'s second move. The cells that throw away the win and only draw are not scattered at random. Nine times out of ten, they huddle together in one patch.',
+        'Corner opening, orange\'s 1 two rows below it. Five cells in the middle show 0, ringed as one patch; the rest show +1. "draws form one patch: 9 times in 10".'],
+      ['After a corner opening, that patch stays small: on average, only one move in ten is a mistake. And if orange answers along the far edge, away from its corners, the patch disappears. All nineteen of blue\'s moves keep the win.',
+        'Orange\'s 1 moves to the middle of the bottom edge. The patch dissolves: every empty cell shows +1. "19 of 19 keep the win".'],
+      ['After a middle opening, the patch swells to cover about half the board. Here, blue has nineteen choices, and eighteen of them only draw. The one move that wins is a lonely corner.',
+        'Blue opens in the middle, near the top; orange replies near the bottom-left. Eighteen cells show 0; the bottom-left corner glows gold +1.'],
+      ['So here is some tempting advice: open in a corner. Orange gets four ways to go wrong, and you get room to breathe. That sounds like the start of a strategy.',
+        'A note card: "Open in a corner?"'],
+      ['It is not. Play one more move each, and the corner\'s head start is nearly gone. On blue\'s third move, forty-two percent of the choices throw away the win after a corner opening, and forty-seven percent after the middle one. The straight lines and tidy patches blur into noise, and every pattern we have tried to turn into a rule has fallen apart a move or two later.',
+        'Bars for "share of blue\'s moves that give up the win". Blue\'s 2nd move: corner 10%, middle 52%. Blue\'s 3rd move: corner 42%, middle 47%. The note card gets a red ✗.'],
+    ],
+  },
+  {
     id: 'no_rule',
     title: 'Can a human learn it?',
     // sources: docs/strategy-compression-report.md, strategy-compression-log.md (twin corners:
     // identical on all 32 local features; distance features separate them; 5 deeper cases survive);
     // data/facts.json twins. 19!! = 654,729,075 pairings of 20 cells.
     lines: [
-      ['Which leads to the real question. If the first player always wins, what is the strategy? Can you write it down?',
+      ['So we went looking for the real thing. If the first player always wins, what is the strategy? Can you write it down?',
         'A blank card titled "How to win as blue", cursor blinking.'],
       ['Some games have a beautiful trick called a pairing strategy. After blue\'s first move, twenty cells are left. Pair them up, and whenever orange places a piece in one cell, blue places its next piece in the partner cell. In some games, that alone guarantees you cannot lose, and you never have to think.',
         'Dotted lines pair up cells (here, mirror images). Orange plays; blue answers in the partner cell.'],
@@ -206,6 +232,8 @@ export const SCENES = [
         'The bottom-left and bottom-right corners, side by side, with identical fact cards (corner cell · 2 neighbors · 0 pieces touching): WINS vs DRAWS.'],
       ['So that is the mystery from the start. The computer can prove blue wins by one, but the proof is not a reason. It is the whole opening book, plus a solver for the ending. As far as we can tell, nothing shorter will do.',
         'The "How to win as blue" card fills with tiny lines of data: "the whole opening book".'],
+      ['But we would love to be proven wrong. The same hints you saw in this video are hidden in the app, for anyone who knows where to look. Maybe you will spot the pattern we missed.',
+        'The card slides aside. A small board with hint values fades in, with a question mark: "spot the pattern we missed?"'],
     ],
   },
   {

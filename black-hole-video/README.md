@@ -1,8 +1,9 @@
 # black-hole-video
 
-An ~11-minute explainer for a general audience: the rules of Black Hole, how we
-solved it, the "+1 from every opening" result, why the strategy won't compress
-into a rule, the neural opponent, and the audit that deleted our own "ceiling."
+An ~15-minute explainer for a general audience: the rules of Black Hole, how we
+solved it, the "+1 from every opening" result, the tempting patterns in the
+solver's hints that never add up to a rule, why the strategy won't compress
+into one, the neural opponent, and the audit that deleted our own "ceiling."
 
 - **Script:** [`SCRIPT.md`](SCRIPT.md), generated from [`src/script.js`](src/script.js)
   (the single source for narration, captions and timing).

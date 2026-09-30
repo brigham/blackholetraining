@@ -65,6 +65,67 @@ def piece(ply):  # ply 0 -> +1, 1 -> -1, 2 -> +2 ...
     v = ply // 2 + 1
     return v if ply % 2 == 0 else -v
 
+def neighbors(n):
+    r, c = CELLS[n]
+    near = [(r - 1, c - 1), (r - 1, c), (r, c - 1), (r, c + 1), (r + 1, c), (r + 1, c + 1)]
+    return [idx(a, b) for a, b in near if 0 <= b <= a < ROWS]
+
+def patches(cells_set):
+    """Number of connected groups in a set of cells."""
+    seen, k = set(), 0
+    for start in cells_set:
+        if start in seen: continue
+        k += 1
+        stack = [start]
+        while stack:
+            x = stack.pop()
+            if x in seen: continue
+            seen.add(x)
+            stack += [y for y in neighbors(x) if y in cells_set]
+    return k
+
+def patterns(book):
+    """What the hint overlay shows over the first few moves (patterns scene).
+
+    Follows every line where nobody has yet thrown the +1 away: blue opens
+    anywhere, orange replies keeping +1, blue keeps +1, orange keeps +1.
+    Counts are over actual (not symmetry-merged) move sequences.
+    """
+    def after(seq):
+        cells = [0] * N
+        for p, m in enumerate(seq): cells[m] = piece(p)
+        return lookup(book, cells)[0]
+
+    out = {"replies": {}, "examples": {}, "byOpening": {}}
+    # Orange's first reply, for one opening from each kind of cell.
+    for o in (0, 1, 3, 4, 7):
+        out["replies"][o] = after([o])
+    for seq in ([0, 4], [0, 17], [4, 11]):
+        out["examples"]["-".join(map(str, seq))] = after(seq)
+    one_patch = with_draws = 0
+    for o in range(N):
+        bad2, bad3, single3, lines3 = [], [], 0, 0
+        for a, va in after([o]).items():
+            if va != 1: continue
+            s2 = after([o, a])
+            draws = {m for m, v in s2.items() if v < 1}
+            bad2.append(len(draws) / len(s2))
+            if draws:
+                with_draws += 1
+                one_patch += patches(draws) == 1
+            for b, vb in s2.items():
+                if vb != 1: continue
+                for d, vd in after([o, a, b]).items():
+                    if vd != 1: continue
+                    s4 = after([o, a, b, d])
+                    lines3 += 1
+                    bad3.append(sum(v < 1 for v in s4.values()) / len(s4))
+                    single3 += sum(v >= 1 for v in s4.values()) == 1
+        out["byOpening"][o] = {"blue2Bad": sum(bad2) / len(bad2), "blue3Bad": sum(bad3) / len(bad3),
+                               "blue3Lines": lines3, "blue3OnlyOne": single3}
+    out["onePatch"] = {"positions": with_draws, "onePatch": one_patch}
+    return out
+
 def main():
     print("loading book...", file=sys.stderr)
     book, dist5 = load_book()
@@ -87,6 +148,7 @@ def main():
     for p, m in enumerate(seq): cells[m] = piece(p)
     scores, val = lookup(book, cells)
     facts["twins"] = {"moves": seq, "value": val, "scores": scores}
+    facts["patterns"] = patterns(book)
 
     # A perfectly played game: each side picks an optimal move; ties are
     # broken by a seeded RNG so the game looks natural but is reproducible. Record the full

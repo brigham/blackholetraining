@@ -68,9 +68,30 @@ export function render(ctx, s) {
   // L6/L7: twins
   const wA = s.win(5, 7);
   if (wA > 0) twins(ctx, s, wA);
-  // L9: strategy card fills
+  // L8: strategy card fills
   const eA = s.win(7, null);
-  if (eA > 0) strategyCard(ctx, s, eA, s.e(7, 4, 1.5));
+  if (eA > 0) {
+    const slide = s.e(8, 0.8, 0.2);
+    ctx.save(); ctx.translate(-420 * slide, 0);
+    strategyCard(ctx, s, eA * (1 - 0.5 * slide), s.e(7, 4, 1.5));
+    ctx.restore();
+    if (slide > 0) invite(ctx, s, eA * slide);
+  }
+}
+
+// L9: the hints are in the app; blue's second move after a corner opening
+function invite(ctx, s, a) {
+  const sc = FACTS.patterns.examples['0-4'];
+  const G = geom(1400, 500, 100);
+  const cells = new Array(21).fill(0); cells[0] = 1; cells[4] = -1;
+  const labels = {};
+  Object.entries(sc).forEach(([k, v], j) => {
+    const la = s.e(8, 0.3, 1 + j * 0.08) * a;
+    labels[k] = {text: v > 0 ? `+${v}` : String(v), color: v >= 1 ? '#1a1400' : C.dim, bg: v >= 1 ? C.gold : 'rgba(40,44,80,0.95)',
+      size: G.R * 0.8, alpha: la, font: 'Rounded Heavy'};
+  });
+  drawBoard(ctx, G, {cells, t: s.t, labels, alpha: a});
+  text(ctx, 'spot the pattern we missed?', 1400, 1000, {size: 46, font: 'Display Bold', color: C.gold, alpha: a * s.e(8, 0.5, 3)});
 }
 
 function strategyCard(ctx, s, a, fill) {
