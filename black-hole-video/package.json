@@ -11,6 +11,7 @@
     "data": "python3 scripts/extract_data.py",
     "script": "node scripts/write_script_md.js",
     "narrate": "node scripts/narrate.js",
+    "voices": "node scripts/voices.js",
     "still": "node scripts/still.js",
     "render": "node scripts/render.js",
     "test": "node --test scripts/*.test.js"

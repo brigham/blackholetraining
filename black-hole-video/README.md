@@ -55,6 +55,7 @@ npm ci
 npm run data                 # re-extract facts (needs opening-book/ + black-hole-go/bin)
 npm run narrate              # TTS any changed/missing lines (macOS `say`)
 TTS=chirp npm run narrate    # …or with Google Cloud TTS Chirp 3 HD (see below)
+npm run voices               # audition Chirp voices on a few lines
 node scripts/still.js answer 4:3 @12   # stills: line 4 + 3 s, and t = 12 s
 npm run render               # everything → out/black-hole.mp4
 npm run render -- rules      # re-render one scene, then re-assemble
@@ -84,3 +85,11 @@ and forth, or reverting a line, reuses takes you already have.
 `npm run narrate -- --prune` deletes takes the current run doesn't use (it
 keeps only the current engine's, so prune with care). Run it on the host:
 the dev sandbox has no Google credentials.
+
+To pick a voice without narrating the whole video, `npm run voices` reads three
+sample lines in every `en-US` Chirp 3 HD voice (about 30; roughly $0.30 for all)
+and writes one clip per voice to `audio/samples/<Name>.wav`. Narrow it with
+`VOICES=Charon,Kore,Puck`, or choose lines with `SAMPLE_LINES=cold_open-00,rules-02`
+(ids from `SCRIPT.md`). It prints the cost before synthesizing, caches every take,
+and doesn't touch `timings.json`. Then narrate with the winner:
+`TTS=chirp CHIRP_VOICE=en-US-Chirp3-HD-<Name> npm run narrate`.
