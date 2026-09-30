@@ -54,6 +54,7 @@ results) come from `docs/` and `black-hole-go/NEURAL_MCTS.md`; each scene in
 npm ci
 npm run data                 # re-extract facts (needs opening-book/ + black-hole-go/bin)
 npm run narrate              # TTS any changed/missing lines (macOS `say`)
+TTS=chirp npm run narrate    # …or with Google Cloud TTS Chirp 3 HD (see below)
 node scripts/still.js answer 4:3 @12   # stills: line 4 + 3 s, and t = 12 s
 npm run render               # everything → out/black-hole.mp4
 npm run render -- rules      # re-render one scene, then re-assemble
@@ -69,3 +70,17 @@ The narration is macOS `say -v Samantha`: fine for timing, not for publishing.
 To use a real voice, record each line as `audio/voice/<id>.wav` (ids are in
 `SCRIPT.md`, e.g. `rules-03.wav`), then `npm run narrate && npm run render`.
 Recorded lines win over TTS line by line, so you can swap them in gradually.
+
+For a better synthetic voice, `TTS=chirp npm run narrate` uses Google Cloud
+Text-to-Speech [Chirp 3 HD](https://cloud.google.com/text-to-speech/docs/chirp3-hd)
+(about $0.42 for the whole ~14k-character script, and within the monthly free tier
+if one applies). Enable the Text-to-Speech API on a project, then authenticate with either
+`GOOGLE_API_KEY=…` or `gcloud auth login` (billed to `GOOGLE_CLOUD_PROJECT`, else
+the gcloud default project). `CHIRP_VOICE` picks the voice (default
+`en-US-Chirp3-HD-Charon`) and `CHIRP_RATE` the speaking rate (default `1.0`).
+Every take is kept in `audio/tts/`, named by a hash of engine + voice + rate +
+text, so only new text or settings are billed: switching engines or voices back
+and forth, or reverting a line, reuses takes you already have.
+`npm run narrate -- --prune` deletes takes the current run doesn't use (it
+keeps only the current engine's, so prune with care). Run it on the host:
+the dev sandbox has no Google credentials.
