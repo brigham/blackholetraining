@@ -128,7 +128,7 @@ function strategyCard(ctx, s, a, fill) {
     for (let j = 0; j < 5; j++) str += Math.floor(r() * 0xffffff).toString(16).padStart(6, '0') + ' → ' + Math.floor(r() * 21).toString().padStart(2, ' ') + '   ';
     text(ctx, str, 600, 300 + i * 22, {size: 16, font: 'Mono', align: 'left', color: C.dim, alpha: a * 0.9, maxWidth: 720});
   }
-  card(ctx, 700, 760, 520, 110, {alpha: a * clamp(fill * 3), fill: 'rgba(10,12,30,0.95)'});
+  card(ctx, 640, 760, 640, 110, {alpha: a * clamp(fill * 3), fill: 'rgba(10,12,30,0.95)'});
   text(ctx, 'the whole opening book', 960, 815, {size: 48, font: 'Display Bold', color: C.gold, alpha: a * clamp(fill * 3)});
 }
 
