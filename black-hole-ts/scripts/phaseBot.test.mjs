@@ -51,15 +51,30 @@ test('opens in a corner', () => {
     }
 });
 
-test('midgame fills the opponent\'s cheapest hole', () => {
+function emptyNeighbours(board, row, col) {
+    return [...around(row, col, board.rows)].filter(cell => board.at(cell.row, cell.col) === 0).length;
+}
+
+test('Blue\'s midgame fills Red\'s cheapest hole', () => {
     const random = rng(1);
     for (let i = 0; i < 200; i++) {
-        const board = randomBoard(random, 10 + Math.floor(random() * 7));
+        const board = randomBoard(random, 11 + 2 * Math.floor(random() * 3));
         const sign = Math.sign(board.nextMove());
         const best = Math.min(...empties(board).map(([r, c]) => sign * holeScore(board, r, c)));
         for (const [r, c] of phaseBotCandidates(board)) {
             assert.equal(sign * holeScore(board, r, c), best);
         }
+    }
+});
+
+test('Red\'s midgame counts its own piece against each cell', () => {
+    const random = rng(4);
+    for (let i = 0; i < 200; i++) {
+        const board = randomBoard(random, 6 + 2 * Math.floor(random() * 6));
+        const piece = board.nextMove();
+        const cost = ([r, c]) => holeScore(board, r, c) + piece * emptyNeighbours(board, r, c);
+        const best = Math.min(...empties(board).map(cost));
+        for (const cell of phaseBotCandidates(board)) assert.equal(cost(cell), best);
     }
 });
 

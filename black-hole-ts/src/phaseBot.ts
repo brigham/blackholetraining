@@ -2,18 +2,22 @@ import { around, Board } from '@brigh-am/black-hole-board/game';
 
 // A small rule-based opponent, ported from black-hole-go/cmd/strat_curve
 // (phasebot.go). The rules come from the game-phase study in
-// docs/strategy-compression-report.md (addenda E and F):
+// docs/strategy-compression-report.md (addenda E to G):
 //
-//   - early game (before SWITCH_PLY): take an empty corner; else complete the
-//     ring around one of your own pieces so it can never touch the hole;
+//   - early game (before ply 6 for Red, ply 10 for Blue): take an empty
+//     corner; else complete the ring around one of your own pieces so it can
+//     never touch the hole;
 //   - midgame: fill the opponent's cheapest hole, the empty cell where the
-//     hole would currently cost them least;
+//     hole would currently cost them least. Red also counts its own piece
+//     against each cell: piece × the cell's empty neighbours, the score the
+//     piece hands to the neighbouring holes;
 //   - endgame (ENDGAME_EMPTY or fewer empty cells): play exactly.
 //
-// Ties go to the cell with the fewest empty neighbours, then at random.
-// Against perfect play it gives up about 2 points as Red and 3 as Blue.
+// Ties go to the plain cheapest hole, then the fewest empty neighbours, then
+// at random. Against perfect play it gives up about 1.6 points as Red and 3
+// as Blue.
 
-const SWITCH_PLY = 10;
+const SWITCH_PLY = { red: 6, blue: 10 };
 const ENDGAME_EMPTY = 4;
 
 type Cell = [number, number];
@@ -54,11 +58,22 @@ function earlyMoves(board: Board, empty: Cell[]): Cell[] {
     return fewestEmptyNeighbours(board, seal.length > 0 ? seal : empty);
 }
 
+function lowest(candidates: Cell[], cost: (cell: Cell) => number): Cell[] {
+    const costs = candidates.map(cost);
+    const min = Math.min(...costs);
+    return candidates.filter((_, i) => costs[i] === min);
+}
+
 function cheapestHoleMoves(board: Board, empty: Cell[]): Cell[] {
     const sign = Math.sign(board.nextMove());
-    const scores = empty.map(cell => sign * holeScore(board, cell));
-    const best = Math.min(...scores);
-    return fewestEmptyNeighbours(board, empty.filter((_, i) => scores[i] === best));
+    const cheapest = (cell: Cell) => sign * holeScore(board, cell);
+    let candidates = empty;
+    if (sign > 0) {
+        // Red's piece counts against it at every empty neighbour.
+        const piece = board.nextMove();
+        candidates = lowest(candidates, cell => cheapest(cell) + piece * emptyNeighbours(board, cell));
+    }
+    return fewestEmptyNeighbours(board, lowest(candidates, cheapest));
 }
 
 function margin(board: Board): number {
@@ -86,7 +101,8 @@ function exactMoves(board: Board, empty: Cell[]): Cell[] {
 export function phaseBotCandidates(board: Board): Cell[] {
     const empty = cells(board).filter(([r, c]) => board.at(r, c) === 0);
     if (empty.length <= ENDGAME_EMPTY) return exactMoves(board, empty);
-    if (board.filled < SWITCH_PLY) return earlyMoves(board, empty);
+    const switchPly = board.nextMove() > 0 ? SWITCH_PLY.red : SWITCH_PLY.blue;
+    if (board.filled < switchPly) return earlyMoves(board, empty);
     return cheapestHoleMoves(board, empty);
 }
 
