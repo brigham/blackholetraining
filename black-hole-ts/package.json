@@ -12,7 +12,8 @@
     "split:solver6-book": "node scripts/split-solver6-book.mjs",
     "deploy": "node ~/.gemini/config/skills/webdav-deploy/scripts/deploy-webdav.mjs",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "deploy:cf": "npm run build && wrangler deploy"
   },
   "dependencies": {
     "@brigh-am/black-hole-board": "file:../black-hole-board",
@@ -33,6 +34,7 @@
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.59.2",
     "vite": "^8.0.12",
-    "vite-plugin-pwa": "^1.3.0"
+    "vite-plugin-pwa": "^1.3.0",
+    "wrangler": "4.146.0"
   }
 }

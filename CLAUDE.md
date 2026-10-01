@@ -79,6 +79,7 @@ npm run dev        # vite dev server on :5173 (loads artifacts from public/)
 npm run build      # tsc -b && vite build  — primary correctness check
 npm run lint       # eslint (may report known pre-existing issues in server/ and Tutorial.tsx)
 npm run deploy     # build dist/ then upload over WebDAV (~/.netrc auth)
+npm run deploy:cf  # build dist/ then `wrangler deploy` to playblackhole.com (Cloudflare; run on host)
 ```
 Build with `VITE_TELEMETRY_URL=...` to point telemetry at the Cloud Run service.
 

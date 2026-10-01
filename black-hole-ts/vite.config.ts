@@ -15,7 +15,9 @@ function gitVersion(): string {
 
 // https://vite.dev/config/
 export default defineConfig({
-  base: '/blackhole/',
+  // Served from the domain root (playblackhole.com). The legacy WebDAV site
+  // lives under /blackhole/: build it with `npm run build -- --base /blackhole/`.
+  base: '/',
   server: {
     allowedHosts: ['your-device.your-tailnet.ts.net'],
   },
@@ -60,7 +62,7 @@ export default defineConfig({
         globIgnores: ['**/books/solver6/*.jsonl', '**/solver6_book.jsonl'],
         runtimeCaching: [
           {
-            urlPattern: /\/blackhole\/.*\.(?:ort|wasm)$/,
+            urlPattern: /\.(?:ort|wasm)$/,
             handler: 'CacheFirst',
             options: {
               cacheName: 'ai-runtime-v1',

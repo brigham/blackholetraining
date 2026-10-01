@@ -154,10 +154,21 @@ type and bundle correctness.
 
 ## Deploy
 
-Build the app, then deploy the contents of `dist/` over WebDAV:
+The site is hosted on Cloudflare (Workers static assets, configured in
+`wrangler.jsonc`) at https://playblackhole.com. Build and deploy from the host
+(the dev sandbox has no credentials) after a one-time `npx wrangler login`:
 
 ```sh
-npm run build
+npm run deploy:cf
+```
+
+### Legacy WebDAV site
+
+The old site is served under `/blackhole/`, so build with that base path, then
+deploy the contents of `dist/` over WebDAV:
+
+```sh
+npm run build -- --base /blackhole/
 npm run deploy
 ```
 

@@ -1,0 +1,14 @@
+// Cloudflare Workers static-assets deploy for playblackhole.com.
+// Deploy from the host (the sandbox has no credentials): `npm run deploy:cf`.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "playblackhole",
+  "compatibility_date": "2026-10-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  },
+  "routes": [
+    { "pattern": "playblackhole.com", "custom_domain": true }
+  ]
+}
