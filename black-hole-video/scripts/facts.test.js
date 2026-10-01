@@ -2,7 +2,7 @@
 // and the shared board model. Run: npm test
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {FACTS, GAME, swallowed, neighbors, rc} from '../src/board.js';
+import {FACTS, GAME, swallowed, neighbors, rc, symMaps} from '../src/board.js';
 
 test('6-row: every one of the 21 openings wins by exactly 1', () => {
   assert.equal(FACTS.root6.score, 1);
@@ -91,4 +91,12 @@ test('patterns: blue\'s second move', () => {
 test('patterns: by blue\'s third move the corner\'s head start is gone', () => {
   assert.equal(Math.round(P.byOpening[0].blue3Bad * 100), 42);
   assert.equal(Math.round(P.byOpening[4].blue3Bad * 100), 47);
+});
+
+test('symmetry: 21 starting cells, only 5 really different', () => {
+  const maps = symMaps(6);
+  const classes = new Set([...Array(21).keys()].map((i) => Math.min(...maps.map((m) => m[i]))));
+  assert.equal(maps.length, 6);
+  assert.equal(classes.size, 5);
+  assert.equal(FACTS.plyCounts[1], 5);
 });

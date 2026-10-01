@@ -39,7 +39,7 @@ export function render(ctx, s) {
   // L4 three tricks
   const cA = s.win(4, null);
   if (cA > 0) {
-    [['THE METHOD', 'Minimax'], ['SHORTCUT', 'Transposition tables'], ['SHORTCUT', 'Symmetry']].forEach(([tag, name], i) => {
+    [['THE METHOD', 'Minimax'], ['SHORTCUT', 'Symmetry'], ['SHORTCUT', 'Locked pieces']].forEach(([tag, name], i) => {
       const a = s.e(4, 0.5, 2.2 + i * 0.35) * cA;
       const x = 330 + i * 630, y = 380;
       const lift = (1 - easeBack(s.p(4, 0.6, 2.2 + i * 0.35))) * 60;

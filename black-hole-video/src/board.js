@@ -91,7 +91,8 @@ export function piece(ctx, x, y, r, v, o = {}) {
   if (locked > 0) {
     ctx.globalAlpha *= locked;
     ctx.beginPath();
-    ctx.arc(x, y, R * (1.28 - 0.1 * locked), -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * easeOut(locked));
+    // a sweep of exactly 2π draws nothing in @napi-rs/canvas, so stop just short
+    ctx.arc(x, y, R * (1.28 - 0.1 * locked), -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(easeOut(locked), 0.9999));
     ctx.strokeStyle = C.good; ctx.lineWidth = R * 0.12; ctx.lineCap = 'round';
     ctx.shadowColor = C.good; ctx.shadowBlur = 16;
     ctx.stroke();

@@ -3,8 +3,8 @@ import * as rules from './rules.js';
 import * as tension from './tension.js';
 import * as size from './size.js';
 import * as minimax from './minimax.js';
-import * as transposition from './transposition.js';
 import * as symmetry from './symmetry.js';
+import * as transposition from './transposition.js';
 import * as big_solve from './big_solve.js';
 import * as answer from './answer.js';
 import * as patterns from './patterns.js';
@@ -14,6 +14,6 @@ import * as twist from './twist.js';
 import * as outro from './outro.js';
 
 export const SCENE_RENDERERS = {
-  cold_open, rules, tension, size, minimax, transposition, symmetry,
+  cold_open, rules, tension, size, minimax, symmetry, transposition,
   big_solve, answer, patterns, no_rule, learning, twist, outro,
 };
