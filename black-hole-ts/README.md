@@ -95,6 +95,45 @@ Useful splitter options:
 npm run split:solver6-book -- --input ../opening-book/book_v3.jsonl --results ../opening-book/results --out public/books/solver6 --slice-length 3 --force
 ```
 
+## Endgame Puzzles
+
+The start screen offers **Puzzles** and **Freeplay**. Puzzles opens the challenges
+directly; Freeplay opens the game setup and offers **Resume game** when a game is
+unfinished. Both modes can return to the start screen, and visiting puzzles
+preserves an unfinished freeplay game.
+
+Choose **Puzzles** on the start screen. Ten levels on the standard
+6-row board progress from two to six placements remaining (both players' moves
+combined). Every position is generated from a legal move sequence and verified
+by the existing exact Go/WASM evaluator. Levels alternate between multiple
+winning opening choices and a single winning opening choice; this does not
+claim a unique winning strategy throughout the entire puzzle.
+
+Any win solves the puzzle. Three stars require the original position's best
+possible winning margin; two require at least half that margin (rounded up);
+one rewards any smaller win. Draws and losses earn no stars. The target stays
+fixed throughout the attempt, including after undo. Hints and undo are labeled
+as help but do not reduce stars. Best star ratings are saved per level and can
+only improve on replay, including alternate positions. Existing completion
+records are preserved without inventing a star rating for old attempts.
+
+The opponent maximizes its exact final
+score without time cutoffs. Players can play mistakes through, undo, retry,
+reveal W/D/L hints, or request another position. Completed levels are saved in
+local storage; the current attempt is not restored after a reload. Puzzle play
+does not submit game telemetry.
+
+Tune depth and winning-choice counts in `src/puzzles.ts`. Default positions use
+stable seeds so a numbered puzzle is reproducible. Run the puzzle verification
+with Node 22.18+ (native TypeScript support):
+
+```sh
+node --test scripts/puzzles.test.mjs
+```
+
+This exercises the shipped WASM solver and independently checks each default
+puzzle's move values against exhaustive play using the web board's scoring.
+
 ## Verification
 
 Run the production build:

@@ -5,12 +5,13 @@ import BlackHoleGame from "./BlackHole.tsx";
 import {Board, DEFAULT_BOARD_ROWS} from './black_hole_game';
 import {ModelLoader} from "./ModelLoader";
 import Tutorial from "./Tutorial";
+import PuzzleMode from './PuzzleMode';
 import {type Opponent} from "./modelService";
 import {buildGameRecord, submitLoss} from "./telemetry";
 import {useSolverHints} from "./useSolverHints";
 import {clearInProgressGame, loadInProgressGame, saveInProgressGame} from "./gamePersistence";
 
-type Page = 'SETUP' | 'TUTORIAL' | 'GAME';
+type Page = 'START' | 'SETUP' | 'TUTORIAL' | 'GAME' | 'PUZZLES';
 
 type ConfigureOptions = { 'destination': Page };
 
@@ -26,7 +27,7 @@ function App() {
     const [restoredGame] = useState(loadInProgressGame);
     const [boardSize, setBoardSize] = useState<number>(restoredGame?.board.rows ?? DEFAULT_BOARD_ROWS);
     const [board, setBoard] = useState(() => restoredGame?.board ?? new Board(DEFAULT_BOARD_ROWS));
-    const [page, setPage] = useState<Page>(restoredGame ? 'GAME' : 'SETUP');
+    const [page, setPage] = useState<Page>('START');
     const [aiPlayers, setAiPlayers] = useState<(1 | 2)[]>(restoredGame?.aiPlayers ?? [2]);
     const [playerName, setPlayerName] = useState(restoredGame?.playerName ?? 'Player');
     const [sawTutorial, setSawTutorial] = useState(Boolean(restoredGame));
@@ -83,7 +84,7 @@ function App() {
     } = useRegisterSW();
 
     const isSmallBoard = boardSize === SMALL_BOARD_ROWS;
-    const showUpdatePrompt = needRefresh && (page !== 'GAME' || board.isGameOver());
+    const showUpdatePrompt = needRefresh && page !== 'PUZZLES' && (page !== 'GAME' || board.isGameOver());
 
     // Solver hints are a cheat for the human: only compute them on a human's
     // turn (never while the AI is thinking or when watching the AI play itself).
@@ -141,10 +142,12 @@ function App() {
     }
 
     useEffect(() => {
-        if (page !== 'GAME' || board.filled === 0 || board.isGameOver()) {
+        if (board.filled === 0 || board.isGameOver()) {
             clearInProgressGame();
             return;
         }
+        // Keep an unfinished freeplay game while visiting the start screen or puzzles.
+        if (page !== 'GAME') return;
         saveInProgressGame(board, {
             aiPlayers,
             playerName,
@@ -201,7 +204,19 @@ function App() {
             </div>
         )}
         <h1>Black Hole</h1>
-        {page === 'GAME' ? (
+        {page === 'START' ? (
+            <section className="start-screen" aria-label="Choose a game mode">
+                <p>How would you like to play?</p>
+                <button className="mode-choice" aria-label="Puzzles" onClick={() => setPage('PUZZLES')}>
+                    <span>Puzzles</span>
+                    <small>Solve short endgames. Aim for three stars.</small>
+                </button>
+                <button className="mode-choice" aria-label="Freeplay" onClick={() => setPage('SETUP')}>
+                    <span>Freeplay</span>
+                    <small>Play a full game, your way.</small>
+                </button>
+            </section>
+        ) : page === 'PUZZLES' ? <PuzzleMode onExit={() => setPage('START')} /> : page === 'GAME' ? (
             <>
                 <section id="center">
                     <BlackHoleGame board={board} setBoard={setBoard} playerNames={derivedPlayerNames}
@@ -233,7 +248,10 @@ function App() {
         ) : page === 'SETUP' ?
             (
                 <section id="center">
-                    <h2>Set Up</h2>
+                    <button className="back-to-start" onClick={() => setPage('START')}>Back to start</button>
+                    <h2>Freeplay setup</h2>
+                    {board.filled > 0 && !board.isGameOver() &&
+                        <button onClick={() => { setBoardSize(board.rows); setPage('GAME'); }}>Resume game</button>}
                     <p className="data-notice">
                         When you beat the AI, we save the game's moves (no personal info) to help improve it.
                     </p>

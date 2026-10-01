@@ -1,3 +1,31 @@
+.start-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  width: min(100%, 440px);
+  padding: 8px 20px 40px;
+  box-sizing: border-box;
+}
+
+.start-screen .mode-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 24px;
+  text-align: left;
+  border: 1px solid var(--accent-border);
+  border-radius: 14px;
+  background: var(--accent-bg);
+  color: var(--text-h);
+}
+
+.mode-choice span { font-size: 1.5rem; font-weight: 600; }
+.mode-choice small { font-size: 0.9rem; line-height: 1.5; color: var(--text); }
+.start-screen .mode-choice:hover { border-color: var(--accent); box-shadow: var(--shadow); }
+.mode-choice:focus-visible, .back-to-start:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.back-to-start, .back-to-start:hover { margin: 0; padding: 6px; background: transparent; color: var(--text); text-decoration: underline; }
+
 .counter {
   font-size: 16px;
   padding: 5px 10px;

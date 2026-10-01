@@ -175,7 +175,16 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsP
             <div
                 key={cellKey}
                 className={`cell ${cellClass}${!canPlay && value === 0 ? ' disabled' : ''}`}
-                aria-disabled={!canPlay && value === 0}
+                role="button"
+                tabIndex={canPlay && !gameOver && value === 0 ? 0 : -1}
+                aria-label={`Row ${row + 1}, space ${col + 1}: ${isBlackHole ? 'black hole' : value === 0 ? 'empty' : `${value > 0 ? 'Red' : 'Blue'} ${Math.abs(value)}`}`}
+                aria-disabled={!canPlay || gameOver || value !== 0}
+                onKeyDown={event => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        handleCellClickInternal();
+                    }
+                }}
                 onClick={handleCellClickInternal}
                 onMouseEnter={handleMouseEnter}
                 onMouseLeave={handleMouseLeave}
