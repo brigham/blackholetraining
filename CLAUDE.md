@@ -33,6 +33,17 @@ The raw 6-row opening book and ply-5 task results live in the shared top-level
 `opening-book/` directory. Use `bash opening-book/download.sh` to refresh them
 from GCS; do not create project-local copies under Go or TypeScript.
 
+Opening-book layering: the GCS `book_v3.jsonl` covers **plies 0–4 only**; the
+ply-5 layer lives in `opening-book/results/task_*.json` (one shard per
+`solve_v4` task) and is merged at consumption time (e.g. by
+`black-hole-ts/scripts/split-solver6-book.mjs`). A local `book_v3.jsonl` that
+already contains ply-5 entries is a historical pre-merged copy — running
+`download.sh` will replace it with the plies-0–4 GCS version, so back it up
+first if you need the merged file. Known gap: ~25 canonical ply-5 positions
+are missing from the task shards (verified against the full canonical
+enumeration); all have been re-solved exactly and are P1 wins by 1, so
+solver fallback covers them, but don't assume the ply-5 layer is complete.
+
 Regenerate from the Go repo via `cd black-hole-ts && npm run build:solver`
 (expects `../black-hole-go`, override with `GO_REPO=`; add `-- --book` for the
 5-row book). `black-hole-ts` depends on `black-hole-board` via a `file:` path, so
