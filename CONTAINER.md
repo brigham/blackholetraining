@@ -5,7 +5,7 @@ compromised dependency — across npm (3 JS subprojects), PyPI (the ML package),
 Go — or a coding agent gone wrong, can't reach anything on the host: `~/.ssh`,
 `~/.aws`, tokens, shell history. Only this repo is mounted. Never ship the image.
 
-Tooling is shared from `~/Development/devsandbox`; this repo carries only the thin
+Tooling is shared from `~/Projects/devsandbox`; this repo carries only the thin
 `./dev` wrapper and `devsandbox.toml`.
 
 ## Subprojects

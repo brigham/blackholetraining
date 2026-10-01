@@ -1,5 +1,5 @@
 # Dev sandbox config — blackholetraining (polyglot monorepo).
-# Shared tooling: ~/Development/devsandbox. See CONTAINER.md.
+# Shared tooling: ~/Projects/devsandbox. See CONTAINER.md.
 
 # Node is always in the base (the agents are npm packages); add Go + Python + Rust.
 # Rust has no crate yet — the toolchain is here so it's ready when one lands.
