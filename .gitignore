@@ -6,3 +6,5 @@
 
 # zsh
 .zsh-history/
+# IntelliJ
+.idea/
