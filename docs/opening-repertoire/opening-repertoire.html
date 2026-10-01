@@ -1,0 +1,204 @@
+<title>Black Hole Opening Repertoire</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* Layout: one reading column; each opening line is a card holding two boards (the move, then the follow-up map). */
+:root{
+  --bg:#f6f7fa; --surface:#ffffff; --ink:#161a2b; --muted:#5b6178; --rule:#dfe2ea;
+  --empty:#e6e9f0; --p1:#e74c3c; --p2:#3498db; --piece-text:#ffffff;
+  --ring:#161a2b; --alt1:#d18a00; --alt2:#1f9d62; --alt3:#8a4fd8; --warn:#e74c3c;
+  --tint-a:rgba(209,138,0,.28); --tint-b:rgba(31,157,98,.26); --tint-c:rgba(138,79,216,.26);
+  --danger:rgba(231,76,60,.30); --slip:#161a2b;
+  --display:"Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --body:"IBM Plex Sans", system-ui, "Segoe UI", sans-serif;
+  --mono:"IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#12141d; --surface:#1a1d29; --ink:#eceef5; --muted:#a2a8bd; --rule:#2c3040;
+  --empty:#2a2e3d; --ring:#eceef5; --alt1:#f0a92a; --alt2:#3cc987; --alt3:#b089f0;
+  --tint-a:rgba(240,169,42,.30); --tint-b:rgba(60,201,135,.26); --tint-c:rgba(176,137,240,.28);
+  --danger:rgba(231,76,60,.42); --slip:#eceef5; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#12141d; --surface:#1a1d29; --ink:#eceef5; --muted:#a2a8bd; --rule:#2c3040;
+  --empty:#2a2e3d; --ring:#eceef5; --alt1:#f0a92a; --alt2:#3cc987; --alt3:#b089f0;
+  --tint-a:rgba(240,169,42,.30); --tint-b:rgba(60,201,135,.26); --tint-c:rgba(176,137,240,.28);
+  --danger:rgba(231,76,60,.42); --slip:#eceef5; color-scheme:dark}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.55}
+.wrap{max-width:1040px;margin:0 auto;padding-inline:16px;padding-block:40px 80px}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;line-height:1.15;margin:0}
+h1{font-size:clamp(2rem,5vw,3.1rem);font-weight:700;letter-spacing:-.01em}
+h2{font-size:1.75rem;font-weight:700;margin-top:56px}
+h3{font-size:1.1rem;font-weight:700}
+p{margin:0;max-width:66ch}
+.lede{font-size:1.1rem;color:var(--muted);margin-top:12px}
+.stack{display:flex;flex-direction:column;gap:14px}
+.eyebrow{font-family:var(--mono);font-size:.78rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.seat{display:inline-flex;align-items:center;gap:8px}
+.dot{width:14px;height:14px;border-radius:50%;display:inline-block}
+.dot.p1{background:var(--p1)} .dot.p2{background:var(--p2)}
+.keyrow{display:flex;flex-wrap:wrap;gap:10px 22px;font-size:.9rem;color:var(--muted)}
+.keyrow span{display:inline-flex;align-items:center;gap:7px}
+.sw{width:16px;height:16px;border-radius:50%;display:inline-block;flex:none}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,470px),1fr));gap:18px;margin-top:22px}
+.card{background:var(--surface);border:1px solid var(--rule);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.card .boards{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card figure{margin:0;display:flex;flex-direction:column;gap:4px;min-width:0}
+.card figcaption{font-size:.82rem;color:var(--muted);line-height:1.4}
+.card .note{font-size:.9rem}
+.tag{font-family:var(--mono);font-size:.72rem;padding:2px 7px;border-radius:99px;border:1px solid var(--rule);color:var(--muted);white-space:nowrap}
+.tag.win2{border-color:var(--p1);color:var(--p1)}
+.headrow{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.overview{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:24px;align-items:center;margin-top:18px}
+@media (max-width:640px){.overview{grid-template-columns:1fr}}
+.legend{display:flex;flex-direction:column;gap:10px}
+.legend div{display:flex;gap:10px;align-items:flex-start}
+.legend b{font-weight:600}
+svg.board{width:100%;height:auto;display:block}
+svg.board text{font-family:var(--body);font-weight:600}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:24px}
+.facts div{border-top:2px solid var(--ink);padding-top:8px;font-size:.92rem;color:var(--muted)}
+.facts b{display:block;color:var(--ink);font-family:var(--display);font-size:1.15rem}
+.coords{font-family:var(--mono);font-size:.85em}
+hr{border:0;border-top:1px solid var(--rule);margin:48px 0 0}
+</style>
+
+<div class="wrap">
+  <header class="stack">
+    <div class="eyebrow">6-row Black Hole · from the exact opening book</div>
+    <h1>Opening Repertoire</h1>
+    <p class="lede">With perfect play, the first player wins by exactly one point. These maps are the book's best moves for your first few pieces, picked so there's as little to memorize as possible. Every move shown keeps the book result.</p>
+    <div class="facts">
+      <div><b>First player: 3 moves</b>One opening, one answer per reply, then a default third move with a few exceptions.</div>
+      <div><b>Second player: 2 moves</b>Where not to play against each opening, then a fixed reply with a second-move map.</div>
+      <div><b>After that</b>The book's result still holds, but these maps stop. The first player's win has no room for error.</div>
+    </div>
+  </header>
+
+  <section class="stack">
+    <h2>Reading the boards</h2>
+    <p>Rows are counted from the top, so row 1 is the single cell at the apex. Diagrams show one orientation. If the game in front of you is rotated or mirrored, turn the diagram to match. Red pieces belong to the first player and blue to the second. The numbers are piece values.</p>
+    <div class="keyrow">
+      <span><svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7" fill="none" stroke="var(--ring)" stroke-width="2.6"/></svg>Play here by default</span>
+      <span><svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7" fill="none" stroke="var(--alt1)" stroke-width="2.6" stroke-dasharray="3 2"/></svg>Alternate answer</span>
+      <span><span class="sw" style="background:var(--tint-a)"></span>If their piece lands on a tinted cell, play the ring of the same color</span>
+      <span><span class="sw" style="background:var(--danger)"></span>Mistake: the opponent gains a point</span>
+    </div>
+  </section>
+
+  <section class="stack">
+    <h2><span class="seat"><span class="dot p1"></span>Playing first</span></h2>
+    <h3>Move 1: a corner</h3>
+    <p>Take any corner. It's worth the same +1 as every other opening, and it gives the second player the most ways to go wrong on their first piece. The diagrams put it at the top.</p>
+    <h3 style="margin-top:12px">Move 2: answer by where their 1 lands</h3>
+    <div class="overview">
+      <div id="p1-overview"></div>
+      <div class="legend" id="p1-legend"></div>
+    </div>
+    <h3 style="margin-top:24px">Move 3: one card per reply</h3>
+    <p>Only the left half and the center line are shown. If their 1 is on the right half, use the mirror image of the card for the matching left-side cell.</p>
+    <div class="cards" id="p1-cards"></div>
+  </section>
+
+  <hr>
+  <section class="stack">
+    <h2><span class="seat"><span class="dot p2"></span>Playing second</span></h2>
+    <p>There are five kinds of opening, up to rotation and mirroring. For each one, the left board shows where your 1 hands the first player a second point, and the ring marks the reply this guide uses. The right board is your second move, keyed to where their 2 lands. A dot means their 2 was a slip: with best play from both sides the game is now a draw.</p>
+    <div class="cards" id="p2-cards"></div>
+  </section>
+
+  <hr>
+  <section class="stack">
+    <h2>Where this comes from</h2>
+    <p>Every recommendation is checked against the exact 6-row opening book, which is solved to the end of the game for every position through ply 5. Where several moves are equally good, the guide picks the ones that let a single ring cover the most replies. It doesn't try to steer toward positions that are easier to play later. That comes next.</p>
+  </section>
+</div>
+
+<script>
+const DATA = {"p1":{"second":{"pos":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"answers":{"1":3,"2":5,"3":14,"5":10,"4":3,"6":18,"9":17,"7":14,"8":10,"10":4,"14":4,"11":3,"13":5,"12":14,"15":3,"20":5,"16":4,"19":4,"17":4,"18":4},"values":{"1":1,"2":1,"3":1,"5":1,"4":1,"6":2,"9":2,"7":2,"8":2,"10":1,"14":1,"11":1,"13":1,"12":1,"15":1,"20":1,"16":1,"19":1,"17":1,"18":1}},"third":[{"pos":[1,-1,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"answers":{"2":5,"4":6,"5":6,"6":5,"7":6,"8":6,"9":5,"10":5,"11":6,"12":5,"13":6,"14":5,"15":5,"16":5,"17":5,"18":5,"19":5,"20":5},"values":{"2":1,"4":1,"5":1,"6":1,"7":1,"8":1,"9":1,"10":1,"11":1,"12":1,"13":1,"14":1,"15":1,"16":1,"17":1,"18":1,"19":1,"20":1},"cover":[5,6],"reply":1,"answer":3},{"pos":[1,0,0,-1,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0],"answers":{"1":20,"2":20,"4":20,"5":20,"6":20,"7":20,"8":20,"9":20,"10":20,"11":20,"12":20,"13":20,"15":17,"16":20,"17":20,"18":20,"19":20,"20":17},"values":{"1":1,"2":1,"4":1,"5":1,"6":1,"7":2,"8":2,"9":2,"10":2,"11":2,"12":2,"13":3,"15":2,"16":2,"17":2,"18":2,"19":1,"20":1},"cover":[20,17],"reply":3,"answer":14},{"pos":[1,0,0,2,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"answers":{"1":6,"2":6,"5":6,"6":20,"7":6,"8":6,"9":6,"10":6,"11":6,"12":20,"13":6,"14":6,"15":6,"16":6,"17":6,"18":6,"19":6,"20":6},"values":{"1":1,"2":1,"5":1,"6":1,"7":1,"8":1,"9":1,"10":1,"11":1,"12":2,"13":1,"14":2,"15":1,"16":1,"17":1,"18":1,"19":2,"20":1},"cover":[6,20],"reply":4,"answer":3},{"pos":[1,0,0,0,0,0,-1,0,0,0,0,0,0,0,0,0,0,0,2,0,0],"answers":{"1":9,"2":9,"3":9,"4":15,"5":9,"7":9,"8":9,"9":20,"10":9,"11":20,"12":9,"13":8,"14":9,"15":9,"16":20,"17":9,"19":9,"20":15},"values":{"1":2,"2":2,"3":2,"4":2,"5":3,"7":2,"8":3,"9":2,"10":2,"11":2,"12":2,"13":2,"14":2,"15":2,"16":2,"17":3,"19":2,"20":2},"cover":[9,20,15,8],"reply":6,"answer":18},{"pos":[1,0,0,0,0,0,0,-1,0,0,0,0,0,0,2,0,0,0,0,0,0],"answers":{"1":15,"2":15,"3":15,"4":15,"5":15,"6":15,"8":15,"9":15,"10":15,"11":10,"12":15,"13":15,"15":20,"16":15,"17":15,"18":20,"19":15,"20":15},"values":{"1":2,"2":2,"3":2,"4":2,"5":2,"6":2,"8":2,"9":2,"10":2,"11":3,"12":2,"13":2,"15":2,"16":3,"17":3,"18":3,"19":2,"20":2},"cover":[15,20,10],"reply":7,"answer":14},{"pos":[1,0,0,0,2,0,0,0,0,0,-1,0,0,0,0,0,0,0,0,0,0],"answers":{"1":20,"2":18,"3":20,"5":18,"6":20,"7":20,"8":20,"9":18,"11":20,"12":20,"13":20,"14":18,"15":20,"16":20,"17":20,"18":20,"19":20,"20":18},"values":{"1":1,"2":2,"3":1,"5":2,"6":1,"7":1,"8":2,"9":2,"11":2,"12":2,"13":2,"14":1,"15":1,"16":1,"17":2,"18":3,"19":1,"20":1},"cover":[20,18],"reply":10,"answer":4},{"pos":[1,0,0,2,0,0,0,0,0,0,0,-1,0,0,0,0,0,0,0,0,0],"answers":{"1":20,"2":20,"4":20,"5":20,"6":20,"7":20,"8":20,"9":20,"10":9,"12":20,"13":20,"14":20,"15":20,"16":9,"17":20,"18":20,"19":20,"20":9},"values":{"1":1,"2":1,"4":1,"5":1,"6":2,"7":1,"8":1,"9":2,"10":2,"12":1,"13":1,"14":1,"15":1,"16":2,"17":2,"18":1,"19":1,"20":1},"cover":[20,9],"reply":11,"answer":3},{"pos":[1,0,0,0,0,0,0,0,0,0,0,0,-1,0,2,0,0,0,0,0,0],"answers":{"1":15,"2":15,"3":15,"4":15,"5":15,"6":19,"7":15,"8":15,"9":15,"10":15,"11":19,"13":15,"15":19,"16":15,"17":15,"18":15,"19":15,"20":15},"values":{"1":3,"2":2,"3":2,"4":1,"5":2,"6":2,"7":2,"8":2,"9":2,"10":1,"11":2,"13":1,"15":1,"16":1,"17":2,"18":1,"19":2,"20":1},"cover":[15,19],"reply":12,"answer":14},{"pos":[1,0,0,2,0,0,0,0,0,0,0,0,0,0,0,-1,0,0,0,0,0],"answers":{"1":18,"2":18,"4":18,"5":18,"6":18,"7":18,"8":20,"9":18,"10":18,"11":18,"12":18,"13":18,"14":18,"16":9,"17":18,"18":9,"19":18,"20":18},"values":{"1":1,"2":1,"4":1,"5":1,"6":1,"7":2,"8":2,"9":2,"10":2,"11":1,"12":2,"13":2,"14":1,"16":2,"17":2,"18":2,"19":1,"20":1},"cover":[18,20,9],"reply":15,"answer":3},{"pos":[1,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,-1,0,0,0,0],"answers":{"1":20,"2":20,"3":20,"5":20,"6":20,"7":20,"8":20,"9":20,"10":20,"11":20,"12":20,"13":20,"14":20,"15":20,"17":20,"18":20,"19":20,"20":1},"values":{"1":1,"2":1,"3":1,"5":1,"6":1,"7":2,"8":2,"9":1,"10":1,"11":1,"12":2,"13":1,"14":1,"15":1,"17":1,"18":2,"19":1,"20":1},"cover":[20,1],"reply":16,"answer":4},{"pos":[1,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,-1,0,0,0],"answers":{"1":2,"2":3,"3":2,"5":2,"6":2,"7":2,"8":2,"9":2,"10":2,"11":2,"12":3,"13":2,"14":2,"15":2,"16":2,"18":2,"19":2,"20":2},"values":{"1":1,"2":1,"3":1,"5":1,"6":2,"7":1,"8":1,"9":2,"10":2,"11":1,"12":1,"13":1,"14":3,"15":1,"16":1,"18":1,"19":2,"20":1},"cover":[2,3],"reply":17,"answer":4}]},"p2":[{"opening":0,"first":{"pos":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"values":{"1":1,"2":1,"3":1,"4":1,"5":1,"6":2,"7":2,"8":2,"9":2,"10":1,"11":1,"12":1,"13":1,"14":1,"15":1,"16":1,"17":1,"18":1,"19":1,"20":1}},"reply":1,"second":{"pos":[1,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"answers":{"2":16,"3":16,"4":16,"5":16,"6":16,"7":16,"8":19,"9":16,"10":16,"11":16,"12":16,"13":16,"14":16,"15":16,"16":19,"17":16,"18":16,"19":16,"20":16},"values":{"2":1,"3":1,"4":1,"5":1,"6":1,"7":0,"8":0,"9":1,"10":1,"11":1,"12":1,"13":1,"14":1,"15":1,"16":1,"17":1,"18":1,"19":1,"20":1},"cover":[16,19]}},{"opening":1,"first":{"pos":[0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"values":{"0":1,"2":1,"3":1,"4":1,"5":1,"6":1,"7":1,"8":1,"9":1,"10":1,"11":1,"12":2,"13":1,"14":1,"15":1,"16":1,"17":1,"18":1,"19":1,"20":1}},"reply":4,"second":{"pos":[0,1,0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"answers":{"0":11,"2":11,"3":11,"5":11,"6":11,"7":11,"8":11,"9":11,"10":11,"11":0,"12":11,"13":11,"14":11,"15":11,"16":11,"17":11,"18":11,"19":11,"20":11},"values":{"0":1,"2":1,"3":1,"5":1,"6":1,"7":0,"8":0,"9":1,"10":1,"11":0,"12":0,"13":0,"14":1,"15":1,"16":1,"17":1,"18":1,"19":1,"20":1},"cover":[11,0]}},{"opening":3,"first":{"pos":[0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"values":{"0":1,"1":1,"2":1,"4":1,"5":1,"6":1,"7":1,"8":1,"9":2,"10":1,"11":1,"12":2,"13":1,"14":1,"15":1,"16":1,"17":2,"18":2,"19":1,"20":1}},"reply":11,"second":{"pos":[0,0,0,1,0,0,0,0,0,0,0,-1,0,0,0,0,0,0,0,0,0],"answers":{"0":13,"1":0,"2":13,"4":13,"5":13,"6":13,"7":13,"8":13,"9":13,"10":13,"12":13,"13":0,"14":13,"15":13,"16":13,"17":13,"18":13,"19":13,"20":13},"values":{"0":1,"1":0,"2":0,"4":0,"5":0,"6":1,"7":0,"8":0,"9":1,"10":1,"12":0,"13":0,"14":1,"15":1,"16":1,"17":1,"18":1,"19":1,"20":1},"cover":[13,0]}},{"opening":4,"first":{"pos":[0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"values":{"0":1,"1":1,"2":1,"3":1,"5":1,"6":1,"7":1,"8":1,"9":1,"10":1,"11":1,"12":1,"13":1,"14":1,"15":1,"16":1,"17":1,"18":1,"19":1,"20":1}},"reply":11,"second":{"pos":[0,0,0,0,1,0,0,0,0,0,0,-1,0,0,0,0,0,0,0,0,0],"answers":{"0":13,"1":13,"2":13,"3":13,"5":13,"6":13,"7":13,"8":13,"9":13,"10":13,"12":13,"13":8,"14":13,"15":13,"16":13,"17":13,"18":13,"19":13,"20":13},"values":{"0":0,"1":0,"2":0,"3":0,"5":0,"6":0,"7":0,"8":0,"9":0,"10":0,"12":0,"13":0,"14":0,"15":1,"16":0,"17":0,"18":0,"19":0,"20":0},"cover":[13,8]}},{"opening":7,"first":{"pos":[0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0],"values":{"0":1,"1":1,"2":1,"3":1,"4":1,"5":1,"6":1,"8":1,"9":1,"10":1,"11":1,"12":1,"13":1,"14":1,"15":1,"16":1,"17":1,"18":1,"19":1,"20":1}},"reply":13,"second":{"pos":[0,0,0,0,0,0,0,1,0,0,0,0,0,-1,0,0,0,0,0,0,0],"answers":{"0":4,"1":11,"2":11,"3":11,"4":11,"5":4,"6":4,"8":4,"9":4,"10":4,"11":4,"12":4,"14":4,"15":4,"16":4,"17":4,"18":11,"19":4,"20":4},"values":{"0":1,"1":0,"2":0,"3":0,"4":0,"5":0,"6":0,"8":0,"9":0,"10":0,"11":0,"12":0,"14":0,"15":1,"16":0,"17":0,"18":0,"19":0,"20":1},"cover":[4,11]}}]};
+const MIR=[0,2,1,5,4,3,9,8,7,6,14,13,12,11,10,20,19,18,17,16,15];
+const RC=[];for(let r=0;r<6;r++)for(let c=0;c<=r;c++)RC.push([r,c]);
+const S=36, R=15.5, PAD=20, W=5*S+2*PAD+2*R, H=5*S*0.866+2*PAD+2*R;
+function xy(i){const [r,c]=RC[i];return [W/2+(c-r/2)*S, PAD+R+r*S*0.866];}
+const ALT=['var(--ring)','var(--alt1)','var(--alt2)','var(--alt3)'];
+const TINT=[null,'var(--tint-a)','var(--tint-b)','var(--tint-c)'];
+function where(i){const [r,c]=RC[i];const n=r+1;
+  if(n===1)return 'the top corner';
+  if(n===6&&c===0)return 'the bottom-left corner';
+  if(n===6&&c===5)return 'the bottom-right corner';
+  const pos=c===0?'left end':c===r?'right end':`cell ${c+1} from the left`;
+  return `row ${n}, ${pos}`;}
+function board(pos,o={}){
+  let s=`<svg class="board" viewBox="0 0 ${W.toFixed(0)} ${H.toFixed(0)}" role="img" aria-label="${o.label||'board'}">`;
+  for(let i=0;i<21;i++){const [x,y]=xy(i);const v=pos[i];
+    let fill='var(--empty)';
+    if(v>0)fill='var(--p1)';else if(v<0)fill='var(--p2)';
+    s+=`<circle cx="${x}" cy="${y}" r="${R}" fill="${fill}"/>`;
+    if(!v&&o.tint&&o.tint[i])s+=`<circle cx="${x}" cy="${y}" r="${R}" fill="${o.tint[i]}"/>`;
+    if(v)s+=`<text x="${x}" y="${y+5.5}" text-anchor="middle" font-size="15" fill="var(--piece-text)">${Math.abs(v)}</text>`;
+    if(!v&&o.label2&&o.label2[i])s+=`<text x="${x}" y="${y+5}" text-anchor="middle" font-size="13" fill="var(--ink)">${o.label2[i]}</text>`;
+    if(!v&&o.dot&&o.dot[i])s+=`<circle cx="${x}" cy="${y}" r="3.2" fill="var(--slip)"/>`;
+  }
+  for(const [i,k] of Object.entries(o.rings||{})){const [x,y]=xy(+i);
+    s+=`<circle cx="${x}" cy="${y}" r="${R+3.5}" fill="none" stroke="${ALT[k]}" stroke-width="3" ${k?'stroke-dasharray="4 3"':''}/>`;
+    if(o.ringText)s+=`<text x="${x}" y="${y+5}" text-anchor="middle" font-size="14" fill="${ALT[k]}">${o.ringText}</text>`;}
+  return s+'</svg>';
+}
+function followMap(m, piece){
+  // rings for each cover cell; tint the opponent cells that need a non-default answer
+  const rings={},tint={};m.cover.forEach((c,k)=>rings[c]=k);
+  for(const [x,a] of Object.entries(m.answers)){const k=m.cover.indexOf(a);if(k>0)tint[x]=TINT[k];}
+  return {rings,tint,ringText:String(piece)};
+}
+function exceptionText(m, who){
+  const CN=['','amber','green','violet'];const parts=[];m.cover.slice(1).forEach((a,k)=>{
+    const n=Object.values(m.answers).filter(b=>b===a).length;
+    parts.push(`on ${CN[k+1]} cell${n>1?'s':''} (${n}), play ${where(a)}`);});
+  const def=m.cover[0];
+  const n=Object.values(m.answers).filter(a=>a===def).length;
+  return `Default: <b>${where(def)}</b> (${n} of ${Object.keys(m.answers).length} replies)` + (parts.length?`. If ${who} lands ${parts.join('; ')}.`:'.');
+}
+// ---------- P1 overview
+const GROUPS=[
+  {name:'Same side, row 3 end',desc:'Play the end of row 3 on <b>their</b> side. If their 1 is on the center line (row 3 middle), either end works.',cells:[1,11,15,2,13,20,4],color:'var(--tint-a)',solid:'var(--alt1)'},
+  {name:'Far side, row 5 end',desc:'Play the end of row 5 on the <b>other</b> side. On the center line (row 5 middle), either end works.',cells:[3,7,5,8,12],color:'var(--tint-b)',solid:'var(--alt2)'},
+  {name:'Row 3 middle',desc:'Play the middle of row 3.',cells:[10,16,17,14,19,18],color:'var(--tint-c)',solid:'var(--alt3)'},
+  {name:'Row 6 middle, far side',desc:'Play the middle cell of row 6 on the <b>other</b> side.',cells:[6,9],color:'var(--danger)',solid:'var(--p1)'},
+];
+(function(){
+  const d=DATA.p1.second;const tint={},lab={};
+  GROUPS.forEach((g,k)=>g.cells.forEach(c=>{tint[c]=g.color;lab[c]='ABCD'[k];}));
+  const dot={};for(const [x,v] of Object.entries(d.values))if(v>1)dot[x]=true;
+  document.getElementById('p1-overview').innerHTML=board(d.pos,{tint,label2:lab,dot,label:'Where their 1 lands decides your 2'});
+  document.getElementById('p1-legend').innerHTML=GROUPS.map((g,k)=>
+    `<div><span class="sw" style="background:${g.color};margin-top:4px"></span><p><b>${'ABCD'[k]} · ${g.name}.</b> ${g.desc}</p></div>`).join('')
+    + `<p class="note" style="color:var(--muted)">Dotted: any cell in row 4 is a mistake by them. After it, these answers win by 2 instead of 1.</p>`;
+  const html=DATA.p1.third.map(m=>{
+    const p2pos=[...m.pos];p2pos[m.answer]=0;
+    const first=board(p2pos,{rings:{[m.answer]:0},ringText:'2',label:'your second move'});
+    const f=followMap(m,3);
+    const second=board(m.pos,{...f,label:'your third move'});
+    const v=DATA.p1.second.values[m.reply];
+    return `<article class="card"><div class="headrow"><h3>Their 1: ${where(m.reply)}</h3>${v>1?'<span class="tag win2">you win by 2</span>':'<span class="tag">you win by 1</span>'}</div>
+      <div class="boards"><figure>${first}<figcaption>Your 2 goes on ${where(m.answer)}.</figcaption></figure>
+      <figure>${second}<figcaption>Your 3, keyed to where their 2 lands.</figcaption></figure></div>
+      <p class="note">${exceptionText(m,'their 2')}</p></article>`;}).join('');
+  document.getElementById('p1-cards').innerHTML=html;
+})();
+// ---------- P2
+const ONAMES={0:'Corner',1:'Beside a corner',3:'Middle of a side',4:'Interior, near a corner',7:'Interior, center'};
+(function(){
+  const html=DATA.p2.map(e=>{
+    const tint={};let bad=0;
+    for(const [x,s] of Object.entries(e.first.values)){if(s>1){tint[x]='var(--danger)';bad++;}}
+    const b1=board(e.first.pos,{tint,rings:{[e.reply]:0},ringText:'1',label:'your first move'});
+    const m=e.second;const f=followMap(m,2);const dot={};
+    for(const [x,v] of Object.entries(m.values))if(v<1)dot[x]=true;
+    const b2=board(m.pos,{...f,dot,label:'your second move'});
+    const slips=Object.keys(dot).length;
+    return `<article class="card"><div class="headrow"><h3>${ONAMES[e.opening]}</h3><span class="tag">${bad?bad+' losing cells':'no losing cells'}</span></div>
+      <div class="boards"><figure>${b1}<figcaption>${bad?`Red cells give away a point. `:'Every cell holds the loss to 1. '}Reply on ${where(e.reply)}.</figcaption></figure>
+      <figure>${b2}<figcaption>Your 2, keyed to where their 2 lands.${slips?` A dot means their 2 there only draws.`:''}</figcaption></figure></div>
+      <p class="note">${exceptionText(m,'their 2')}</p></article>`;}).join('');
+  document.getElementById('p2-cards').innerHTML=html;
+})();
+</script>
