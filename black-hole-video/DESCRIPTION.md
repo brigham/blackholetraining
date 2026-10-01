@@ -4,7 +4,7 @@ Black Hole fits on a napkin: 21 circles, two players, twenty moves. We solved it
 exactly. With perfect play, the first player wins by one point, from every
 opening. We still can't explain why.
 
-Play it in your browser: https://example.invalid/blackhole
+Play it in your browser: https://playblackhole.com
 
 Credits
 - Black Hole was invented by Walter Joris.

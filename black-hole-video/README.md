@@ -68,7 +68,7 @@ Each segment remembers the timing it was rendered for, and any segment whose
 timing changed (edited or re-voiced narration) is re-rendered even on a partial
 or `--audio-only` run. Changes to scene *code* aren't detected, so name those
 scenes or re-render everything.
-`SITE_URL` sets the URL on the outro cards (default `example.invalid/blackhole`).
+`SITE_URL` sets the URL on the outro cards (default `playblackhole.com`).
 
 ## Replacing the scratch voice
 

@@ -2,7 +2,7 @@ import {C, text, clamp, easeBack, card, blackHole} from '../gfx.js';
 import {GAME, geom, drawBoard} from '../board.js';
 import {moveTimes, playback} from '../anim.js';
 
-export const SITE = process.env.SITE_URL ?? 'example.invalid/blackhole';
+export const SITE = process.env.SITE_URL ?? 'playblackhole.com';
 
 export function render(ctx, s) {
   const {t} = s;
