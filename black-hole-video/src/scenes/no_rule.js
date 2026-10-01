@@ -86,7 +86,7 @@ function playWell(ctx, s, a) {
   const x = 980, y = 200, w = 860;
   card(ctx, x, y, w, 680, {alpha: a, stroke: 'rgba(94,224,160,0.6)', glow: 'rgba(94,224,160,0.2)'});
   text(ctx, 'HOW TO PLAY WELL', x + w / 2, y + 70, {size: 36, spacing: 6, color: C.good, alpha: a});
-  [['early game', 'take the corners'], ['midgame', 'fill their best hole'], ['last 4 circles', 'add it up exactly']].forEach(([when, rule], k) => {
+  [['early game', 'take the corners'], ['midgame: where the black hole would cost them least', 'take their favorite spot'], ['last 4 circles', 'add it up exactly']].forEach(([when, rule], k) => {
     const ra = s.e(8, 0.5, [5.8, 7.6, 13.5][k]) * a; // as each rule is spoken
     const ry = y + 170 + k * 120;
     text(ctx, `${k + 1}.`, x + 60, ry, {size: 44, font: 'Display Bold', align: 'left', color: C.good, alpha: ra});
