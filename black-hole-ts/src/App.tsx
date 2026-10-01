@@ -30,10 +30,10 @@ function App() {
     const [aiPlayers, setAiPlayers] = useState<(1 | 2)[]>(restoredGame?.aiPlayers ?? [2]);
     const [playerName, setPlayerName] = useState(restoredGame?.playerName ?? 'Player');
     const [sawTutorial, setSawTutorial] = useState(Boolean(restoredGame));
-    const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'medium' | 'hard' | 'nightmare' | 'mcts'>(() => {
+    const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'heuristic' | 'medium' | 'hard' | 'nightmare' | 'mcts'>(() => {
         if (restoredGame) {
             const id = restoredGame.selectedModelId;
-            if (id === 'easy' || id === 'medium' || id === 'hard' || id === 'nightmare' || id === 'mcts') {
+            if (id === 'easy' || id === 'heuristic' || id === 'medium' || id === 'hard' || id === 'nightmare' || id === 'mcts') {
                 return id;
             }
             if (restoredGame.useBookOpponent) {
@@ -100,6 +100,11 @@ function App() {
         switch (aiDifficulty) {
             case 'easy':
                 return {kind: 'book-easy', name: 'Easy'};
+            case 'heuristic':
+                // Rule-based, no search until the last 4 empty cells
+                // (src/phaseBot.ts). About as likely to win as Easy, but it
+                // never throws a game away with a random move.
+                return {kind: 'phase', name: 'Heuristic'};
             case 'medium':
                 return {kind: 'book-medium', name: 'Medium'};
             case 'hard':
@@ -251,7 +256,7 @@ function App() {
                                     Perfect AI
                                 </button>
                             ) : (
-                                ((['easy', 'medium', 'hard', 'nightmare', 'mcts'] as const).map(diff => (
+                                ((['easy', 'heuristic', 'medium', 'hard', 'nightmare', 'mcts'] as const).map(diff => (
                                     <button
                                         key={diff}
                                         className={aiDifficulty === diff ? "selected" : ""}

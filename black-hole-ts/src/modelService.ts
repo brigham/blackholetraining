@@ -47,6 +47,7 @@ export type Opponent =
     | { kind: 'book-nightmare'; name: string }
     | { kind: 'book-random'; name: string }
     | { kind: 'solver'; name: string }
+    | { kind: 'phase'; name: string }
     | { kind: 'mcts'; name: string; sims?: number; maxMillis?: number; k?: number };
 
 const MODEL_URLS: Record<string, string> = {

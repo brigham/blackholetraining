@@ -3,6 +3,7 @@ import {type Dispatch, type SetStateAction, useEffect, useState} from "react";
 import {getModelSession, runInference, type Opponent} from "./modelService";
 import {getBookMoveScores, getMctsMoveResult, getSolver6BookDepth, getSolverMoveResult, getSolverReady} from "./solverService";
 import {getBookBackedMoveResult} from "./bookBackedOpening"; // TEMP: early-ply book bridge, remove with its call site
+import {phaseBotMove} from "./phaseBot";
 
 interface ModelLoaderProps {
     board: Board;
@@ -18,7 +19,7 @@ interface ModelLoaderProps {
     };
 }
 
-type AIMoveSource = "model" | "book" | "minmax" | "mcts" | "random";
+type AIMoveSource = "model" | "book" | "minmax" | "mcts" | "random" | "rules";
 
 interface AIMoveDecision {
     move: [number, number];
@@ -111,6 +112,11 @@ async function chooseAIMove(
     if (opponent.kind === "model") {
         const move = await runInference(board, opponent.model);
         return move ? { move, source: "model" } : null;
+    }
+
+    if (opponent.kind === "phase") {
+        const move = phaseBotMove(board);
+        return move ? { move, source: "rules" } : null;
     }
 
     if (opponent.kind === "solver") {
@@ -329,7 +335,9 @@ export function ModelLoader({board, setBoard, players, opponent, solverLimits}: 
 
         const load = opponent.kind === "model"
             ? getModelSession(opponent.model.path).then(() => undefined)
-            : getSolverReady(board);
+            : opponent.kind === "phase"
+                ? Promise.resolve() // pure rules: no solver or book to fetch
+                : getSolverReady(board);
 
         load
             .then(() => {
