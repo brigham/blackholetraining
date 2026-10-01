@@ -15,6 +15,8 @@ func runMore(cmd string, args []string) bool {
 		cmdVerify(args)
 	case "match":
 		cmdMatch(args)
+	case "blame":
+		cmdBlame(args)
 	default:
 		return false
 	}
@@ -54,7 +56,7 @@ func evalByName(n string) Eval {
 	panic("unknown eval " + n)
 }
 func moreKnown() []string {
-	return []string{"phase[:switch=N,tail=N,book=0|1]", "random", "perfect", "noisy:PCT"}
+	return []string{"phase[:switch=N,switch1=N,switch2=N,expose=N,tail=N,book=0|1]", "random", "perfect", "noisy:PCT"}
 }
 
 func parseInts(s string) []int {

@@ -330,15 +330,17 @@ about 60–70% of the time, against a base rate of about 35%.
 ### F. A phase bot
 
 `strat_curve` strategy `phase` (`black-hole-go/cmd/strat_curve/phasebot.go`)
-plays the phase rules from E:
+plays the phase rules from E. (This section describes the first version,
+now `phase:switch=10,expose=0`; G changes P1's rules and the default.)
 
 1. Before ply 10, take an empty corner. Otherwise complete the ring around
    one of your own pieces. Break ties by the fewest empty neighbors.
 2. From ply 10, fill the opponent's cheapest hole, with the same tie-break.
 3. With 4 or fewer empty cells, play exactly.
 
-Options: `switch=N` (the ply where rule 2 starts), `tail=N` (empty cells
-solved exactly), `book=1` (play book-optimal moves through ply 5).
+Options: `switch=N` (the ply where rule 2 starts; `switch1`/`switch2` set
+one seat), `expose=N` (G), `tail=N` (empty cells solved exactly), `book=1`
+(play book-optimal moves through ply 5).
 
 Results, 150 games per seat against a perfect player (random among optimal
 moves), and 300 per seat against the baselines. "Points lost" is the mean
@@ -382,10 +384,73 @@ Findings:
   occasionally cost 20+ points, while its median result is 0 and −1.
 
 **In the web app** the bot is the "Heuristic" difficulty, between Easy and
-Medium: `black-hole-ts/src/phaseBot.ts`, a straight port that returns the
-same candidate moves as the Go bot in 2,000 random positions across all
-plies. It needs no solver or book download; the exact endgame is a
-brute-force search over at most 4 empty cells.
+Medium: `black-hole-ts/src/phaseBot.ts`, a straight port (with G's P1 rule)
+that returns the same candidate moves as the Go bot in 2,000 random
+positions across all plies. It needs no solver or book download; the exact
+endgame is a brute-force search over at most 4 empty cells.
+
+### G. Where the phase bot loses points, and a fix for P1 (exact, sampled)
+
+`strat_curve blame` plays the bot against `perfect` and scores every bot
+move exactly. Points lost per game by the rule that chose the move (150
+games per seat, the F bot):
+
+| rule | as P1 | as P2 |
+|---|---|---|
+| empty corner | 0.08 | 0.32 |
+| complete own ring, or fallback | 0.55 | 1.00 |
+| **cheapest hole** | **1.25** | **1.79** |
+| exact endgame | 0 | 0 |
+
+The midgame rule is two-thirds of the loss. For P2 it is only a little
+better than chance in the positions P2 actually reaches: 1.80 points lost
+over plies 11–15 against 2.52 for a random move.
+
+**The hole in the rule: your own piece.** Filling the opponent's cheapest
+hole puts your piece next to the other empty cells, and it counts against
+you at each one (D). For P1 the fix is to charge for that:
+
+> cost(X) = P1's margin if X were the hole + (P1's piece) × (empty
+> neighbors of X); fill the cell with the lowest cost.
+
+Ties go to the plain cheapest hole, then the fewest empty neighbors. The
+same cost also works at plies 6–8 (on the labeled positions it loses 1.60
+points over plies 6–8 against 2.03 for corners and rings), so P1 switches at
+ply 6. This is the default `phase` bot now (`switch1=6, switch2=10,
+expose=1`). Only P1 changed:
+
+| P1 result | F bot | G bot |
+|---|---|---|
+| points lost vs perfect (150 games) | 1.89 | 1.61 |
+| vs Easy (`noisy:20`, 150 games): W/D/L, mean, median | 73/37/40, +5.5, 0 | 84/35/31, +6.3, +4 |
+| vs the F bot as P2 (300 games): W/L, mean | 57/229, −1.4 | 109/190, +0.2 |
+
+Close variants (switch 0, 6 or 8; weight ½ or 1) all landed between 1.49
+and 1.63 points lost against perfect, within noise of each other.
+
+**Why P2 is different.** The same term makes P2 worse: 3.38 points lost
+against 3.11. Summary card rule 5's "prefer the outside of the empty group"
+held on the self-play sample for both seats, but on the positions the bots
+actually reach it helps P1 only. P2 places the last piece, so keeping the
+empty cells in one clump plays into P1's hands; a direct "split the empty
+group" term, though, didn't help P2 either.
+
+**What didn't work for P2.** On P2's real positions (1,260 positions at
+plies 7–15, every move solved) no rule in the cell-score family beat the
+cheapest hole by more than about 0.2 points per game. The best, "fill the
+cell touching the fewest of P1's points", lost 2.97 against `perfect`
+(against 3.11), but did worse against Easy (mean +2.2 against +4.0) and
+against the F bot. A rule tuned against perfect play alone can lose to
+weaker players, so changes are checked against all three opponents. P2's
+ply 9, still under the early rules, costs about 0.57 per game; no
+alternative beat it.
+
+Two cautions for future rule fitting:
+
+- **The self-play gap labels mislead for P2.** They favored the exposure
+  term at every P2 ply, while on-policy positions disfavored it. Fit on
+  positions the bot actually reaches against the intended opponent.
+- **Perfect play is not the only benchmark.** The app's bot plays people.
 
 ### Summary card
 
@@ -394,8 +459,9 @@ brute-force search over at most 4 empty cells.
    the far edge, usually a far corner, and keep your 3 and 4 away from it.
 3. From 4 empty cells, compute exactly: cell scores, the pair value (with
    +10 when the last two cells are adjacent), then the 3- and 4-cell procedures.
-4. Until about 11 empty cells (ply 10), prefer empty corners and completing
-   rings around your own pieces (E).
-5. From 11 empty cells on, fill the opponent's best hole; from 5–7, prefer
-   cells on the outside of the empty group, and expect to lose a point
-   sometimes.
+4. Early on, prefer empty corners and completing rings around your own
+   pieces (E): until ply 10 (11 empty cells) as P2, but only until ply 6 as
+   P1.
+5. After that, fill the opponent's best hole. As P1, count your own piece
+   against each cell: add piece × empty neighbors to its score (G). Expect
+   to lose a point sometimes, and more often as P2.

@@ -8,30 +8,34 @@ import (
 )
 
 // PhaseBot is a small heuristic player built from the game-phase study
-// (docs/strategy-compression-report.md, addendum E):
+// (docs/strategy-compression-report.md, addenda E–G):
 //
 //   - book (optional): plies 0..5 play a book-optimal move;
-//   - early game (ply < Switch): take an empty corner; else complete the ring
-//     around one of your own pieces; ties go to the cell with the fewest
-//     empty neighbours;
-//   - midgame (ply >= Switch): fill the opponent's cheapest hole, i.e. the
-//     empty cell whose current hole score is best for the opponent; ties go
+//   - early game (ply < Switch1 for P1, < Switch2 for P2): take an empty
+//     corner; else complete the ring around one of your own pieces; ties go
 //     to the cell with the fewest empty neighbours;
+//   - midgame: fill the opponent's cheapest hole, i.e. the empty cell whose
+//     current hole score is best for the opponent. P1 adds Expose × (its
+//     piece) × (the cell's empty neighbours) to that cost: the score its own
+//     piece hands to the neighbouring holes. Ties go to the plain cheapest
+//     hole, then the fewest empty neighbours;
 //   - endgame (at most Tail empty cells before the move): exact.
 //
 // Remaining ties are broken by a hash of the position and Seed, so a bot is
 // deterministic for a fixed seed (as Strategy requires) but varies by game.
 type PhaseBot struct {
-	Switch int
-	Tail   int
-	Book   bool
-	Seed   int64
+	Switch1 int // P1's first midgame ply
+	Switch2 int // P2's first midgame ply
+	Expose  int // P1's weight on piece × empty neighbours (0 = plain cheapest hole)
+	Tail    int
+	Book    bool
+	Seed    int64
 }
 
-func defaultPhaseBot() PhaseBot { return PhaseBot{Switch: 10, Tail: 4} }
+func defaultPhaseBot() PhaseBot { return PhaseBot{Switch1: 6, Switch2: 10, Expose: 1, Tail: 4} }
 
 func (p PhaseBot) Name() string {
-	n := fmt.Sprintf("phase:switch=%d,tail=%d", p.Switch, p.Tail)
+	n := fmt.Sprintf("phase:switch1=%d,switch2=%d,expose=%d,tail=%d", p.Switch1, p.Switch2, p.Expose, p.Tail)
 	if p.Book {
 		n += ",book=1"
 	}
@@ -54,10 +58,21 @@ func (p PhaseBot) candidates(b *Board) []int8 {
 	if Cells-int(b.Ply) <= p.Tail {
 		return optimalMoves(b, exactChildValues(b))
 	}
-	if int(b.Ply) < p.Switch {
+	if int(b.Ply) < p.switchPly(b) {
 		return earlyMoves(b)
 	}
+	if b.Mover() > 0 && p.Expose != 0 {
+		return exposedHoleMoves(b, p.Expose)
+	}
 	return cheapestHoleMoves(b)
+}
+
+// switchPly is the mover's first midgame ply.
+func (p PhaseBot) switchPly(b *Board) int {
+	if b.Mover() > 0 {
+		return p.Switch1
+	}
+	return p.Switch2
 }
 
 // earlyMoves: empty corners; else moves that complete the ring around an own
@@ -114,6 +129,39 @@ func cheapestHoleMoves(b *Board) []int8 {
 		}
 	}
 	return fewestOpen(b, out)
+}
+
+// exposedHoleMoves: the cheapest hole, counting the mover's own piece against
+// it: cost(X) = mover's margin if X were the hole + w·v·(empty neighbours of
+// X), minimised. Ties go to the plain cheapest hole, then fewest empty
+// neighbours.
+func exposedHoleMoves(b *Board, w int) []int8 {
+	s := int(b.Mover())
+	v := int(b.Ply/2 + 1)
+	best := 1 << 30
+	var out []int8
+	for m := b.Empty; m != 0; m &= m - 1 {
+		c := int8(trailing(m))
+		x := s*holeScore(b, c) + w*v*int(b.Open[c])
+		if x < best {
+			best, out = x, out[:0]
+		}
+		if x == best {
+			out = append(out, c)
+		}
+	}
+	best = 1 << 30
+	var cheap []int8
+	for _, c := range out {
+		x := s * holeScore(b, c)
+		if x < best {
+			best, cheap = x, cheap[:0]
+		}
+		if x == best {
+			cheap = append(cheap, c)
+		}
+	}
+	return fewestOpen(b, cheap)
 }
 
 func fewestOpen(b *Board, cs []int8) []int8 {
@@ -246,7 +294,8 @@ type Seeded interface {
 	WithSeed(int64) Strategy
 }
 
-// parsePhaseBot parses "phase" or "phase:switch=11,tail=4,book=1".
+// parsePhaseBot parses "phase" or e.g. "phase:switch=10,expose=0,tail=4,book=1"
+// (switch sets both seats; switch1/switch2 set one).
 func parsePhaseBot(name string) (Strategy, bool) {
 	if name != "phase" && !strings.HasPrefix(name, "phase:") {
 		return nil, false
@@ -263,7 +312,13 @@ func parsePhaseBot(name string) (Strategy, bool) {
 		}
 		switch k {
 		case "switch":
-			p.Switch = n
+			p.Switch1, p.Switch2 = n, n
+		case "switch1":
+			p.Switch1 = n
+		case "switch2":
+			p.Switch2 = n
+		case "expose":
+			p.Expose = n
 		case "tail":
 			p.Tail = n
 		case "book":

@@ -373,3 +373,35 @@ cheapest-hole rule, exact endgame against `Value`).
   standard error is about 0.15 per 150-game cell. The switch-8/10/11/13
   differences at P2 (≤0.2) are noise; the P1 gap between 10 and 11 (0.44)
   is about three standard errors.
+
+### Phase bot holes (2026-10-01)
+
+Report addendum G. Code: `cmd/strat_curve/blame.go` (command `blame`),
+`phasebot.go` (options `switch1`, `switch2`, `expose`; new default
+`switch1=6,switch2=10,expose=1,tail=4`), `phasebot_test.go`.
+
+- **Blame.** `blame -a phase:switch=10,expose=0 -n 150` (base seed 1):
+  each bot move gets FastValue before and after, plus every equally ranked
+  candidate, so the per-move losses add up to the game's shortfall.
+- **Screening.** Rule variants were first scored on the gap labels (plies
+  6–8, 10–18). The exposure term cut midgame loss there by about a third
+  for both seats, but the P2 gain didn't hold in play. Re-fitting on
+  on-policy positions (the children of every bot position at plies 10–16
+  in the blame games, 12,101 exact solves; then P2's positions at plies
+  7–15 from three bots' games, 11,648 solves) showed the P1/P2 split.
+- **Weights.** On-policy, P1's best exposure weight was ½–1 (sum over
+  plies 10–16 of 0.99 against 1.23 at weight 0); in play, weight 1 with the
+  switch at 6 was as good as anything tried. P2 variants tried: exposure
+  weights −1 to 1.5, weighting own against opponent pieces (β 0–1),
+  splitting the empty group (components, isolated cells), one-ply
+  lookahead, and the earlier single features.
+- **Equivalence.** The new default reproduces the tested hybrid game for
+  game (head-to-head against `phase:switch=10,expose=0`: 109/1/190 as P1,
+  222/14/64 as P2), so the P1 numbers against `perfect` and `noisy:20` come
+  from that run. The TS port matches the Go candidates in 2,000 random
+  positions (seed 11).
+- **Statistics.** Same SE as before (about 0.15 per 150-game cell against
+  `perfect`). The P1 gain against `perfect` (0.28) is about two SE; the
+  Easy and head-to-head gains are larger.
+- Analysis scripts and game records: scratchpad only.
+
