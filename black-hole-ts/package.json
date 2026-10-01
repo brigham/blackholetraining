@@ -2,7 +2,7 @@
   "name": "black-hole-ts",
   "private": true,
   "version": "0.0.0",
-  "type": "module",
+  "webdavUrl": "https://webdav.example.com/user/files/example.invalid/blackhole",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",
@@ -10,7 +10,7 @@
     "book:download": "bash ../opening-book/download.sh",
     "analyze:solver6-shards": "node scripts/analyze-solver6-shards.mjs",
     "split:solver6-book": "node scripts/split-solver6-book.mjs",
-    "deploy": "node scripts/deploy-webdav.mjs",
+    "deploy": "node ~/.gemini/config/skills/webdav-deploy/scripts/deploy-webdav.mjs",
     "lint": "eslint .",
     "preview": "vite preview"
   },
