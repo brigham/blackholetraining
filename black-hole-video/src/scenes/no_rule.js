@@ -68,15 +68,33 @@ export function render(ctx, s) {
   // L6/L7: twins
   const wA = s.win(5, 7);
   if (wA > 0) twins(ctx, s, wA);
-  // L8: strategy card fills
+  // L8: strategy card fills, then slides aside for the play-well card
   const eA = s.win(7, null);
   if (eA > 0) {
     const slide = s.e(8, 0.8, 0.2);
     ctx.save(); ctx.translate(-420 * slide, 0);
     strategyCard(ctx, s, eA * (1 - 0.5 * slide), s.e(7, 4, 1.5));
     ctx.restore();
-    if (slide > 0) invite(ctx, s, eA * slide);
+    const iA = eA * s.e(9, 0.6);
+    if (slide > 0) playWell(ctx, s, eA * slide * (1 - iA));
+    if (iA > 0) invite(ctx, s, iA);
   }
+}
+
+// L8: you can't play perfectly from rules, but you can play well
+function playWell(ctx, s, a) {
+  const x = 980, y = 200, w = 860;
+  card(ctx, x, y, w, 680, {alpha: a, stroke: 'rgba(94,224,160,0.6)', glow: 'rgba(94,224,160,0.2)'});
+  text(ctx, 'HOW TO PLAY WELL', x + w / 2, y + 70, {size: 36, spacing: 6, color: C.good, alpha: a});
+  [['early game', 'take the corners'], ['midgame', 'fill their best hole'], ['last 4 circles', 'add it up exactly']].forEach(([when, rule], k) => {
+    const ra = s.e(8, 0.5, [5.8, 7.6, 13.5][k]) * a; // as each rule is spoken
+    const ry = y + 170 + k * 120;
+    text(ctx, `${k + 1}.`, x + 60, ry, {size: 44, font: 'Display Bold', align: 'left', color: C.good, alpha: ra});
+    text(ctx, rule, x + 120, ry - 14, {size: 44, font: 'Display Semibold', align: 'left', alpha: ra});
+    text(ctx, when, x + 120, ry + 32, {size: 28, align: 'left', color: C.dim, alpha: ra});
+  });
+  const pa = s.e(8, 0.5, 18.8) * a;
+  text(ctx, '≈ 2–3 points behind perfect', x + w / 2, y + 600, {size: 44, font: 'Display Bold', color: C.gold, alpha: pa});
 }
 
 // L9: the hints are in the app; blue's second move after a corner opening
@@ -86,12 +104,12 @@ function invite(ctx, s, a) {
   const cells = new Array(21).fill(0); cells[0] = 1; cells[4] = -1;
   const labels = {};
   Object.entries(sc).forEach(([k, v], j) => {
-    const la = s.e(8, 0.3, 1 + j * 0.08) * a;
+    const la = s.e(9, 0.3, 1 + j * 0.08) * a;
     labels[k] = {text: v > 0 ? `+${v}` : String(v), color: v >= 1 ? '#1a1400' : C.dim, bg: v >= 1 ? C.gold : 'rgba(40,44,80,0.95)',
       size: G.R * 0.8, alpha: la, font: 'Rounded Heavy'};
   });
   drawBoard(ctx, G, {cells, t: s.t, labels, alpha: a});
-  text(ctx, 'spot the pattern we missed?', 1400, 1000, {size: 46, font: 'Display Bold', color: C.gold, alpha: a * s.e(8, 0.5, 3)});
+  text(ctx, 'spot the pattern we missed?', 1400, 1000, {size: 46, font: 'Display Bold', color: C.gold, alpha: a * s.e(9, 0.5, 3)});
 }
 
 function strategyCard(ctx, s, a, fill) {

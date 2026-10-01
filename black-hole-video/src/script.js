@@ -195,7 +195,7 @@ export const SCENES = [
         'Blue opens in the middle, near the top; orange replies near the bottom-left. Eighteen cells show 0; the bottom-left corner glows gold +1.'],
       ['So here is some tempting advice: open in a corner. Orange gets four ways to go wrong, and you get room to breathe. That sounds like the start of a strategy.',
         'A note card: "Open in a corner?"'],
-      ['It is not. Play one more move each, and the corner\'s head start is nearly gone. On blue\'s third move, forty-two percent of the choices throw away the win after a corner opening, and forty-seven percent after the middle one. The straight lines and tidy patches blur into noise, and every pattern we have tried to turn into a rule has fallen apart a move or two later.',
+      ['It is not. Play one more move each, and the corner\'s head start is nearly gone. On blue\'s third move, forty-two percent of the choices throw away the win after a corner opening, and forty-seven percent after the middle one. The straight lines and tidy patches blur into noise, and every pattern we have tried to turn into a rule for perfect play has fallen apart a move or two later.',
         'Bars for "share of blue\'s moves that give up the win". Blue\'s 2nd move: corner 10%, middle 52%. Blue\'s 3rd move: corner 42%, middle 47%. The note card gets a red ✗.'],
     ],
   },
@@ -205,6 +205,8 @@ export const SCENES = [
     // sources: docs/strategy-compression-report.md, strategy-compression-log.md (twin corners:
     // identical on all 32 local features; distance features separate them; 5 deeper cases survive);
     // data/facts.json twins. 19!! = 654,729,075 pairings of 20 cells.
+    // Playing well: docs/strategy-compression-report.md sections E-F (phase bot: 1.89 / 3.11 points
+    // lost vs. a perfect player as P1 / P2; black-hole-ts/src/phaseBot.ts).
     // Connect Four: solved first-player win (Allen; Allis 1988, whose odd/even threat rules explain much of it).
     lines: [
       ['So we went looking for the real thing. If the first player always wins, what is the strategy? Can you write it down?',
@@ -221,9 +223,11 @@ export const SCENES = [
         'A real early position: four pieces near the top, blue to play its 3. Sixteen empty cells show 0 (draw); the bottom-left corner glows gold +1.'],
       ['And up close, that corner looks just like the opposite one. Both are corners, both have two neighbors, and nothing sits next to either. They differ only in where they sit relative to those four pieces at the top, far away. One keeps the win. The other only draws.',
         'The bottom-left and bottom-right corners, side by side, with identical fact cards (corner cell · 2 neighbors · 0 pieces touching): WINS vs DRAWS.'],
-      ['So that is the mystery from the start. The computer can prove blue wins by one, but the proof is not a reason. It is the whole opening book, plus a solver for the ending. To be fair, that is normal for solved games. Connect Four is a first-player win too, and nobody plays it perfectly from memory. But Connect Four at least comes with a theory of why. For Black Hole, as far as we can tell, nothing shorter than the whole book will do.',
+      ['So that is the mystery from the start. The computer can prove blue wins by one, but the proof is not a reason. It is the whole opening book, plus a solver for the ending. To be fair, that is normal for solved games. Connect Four is a first-player win too, and nobody plays it perfectly from memory. But Connect Four at least comes with a theory of why. For perfect Black Hole, as far as we can tell, nothing shorter than the whole book will do.',
         'The "How to win as blue" card fills with tiny lines of data: "the whole opening book".'],
-      ['But we would love to be proven wrong. The same hints you saw in this video are hidden in the app, for anyone who knows where to look. Maybe you will spot the pattern we missed.',
+      ['But perfect is a very high bar. If you just want to play well, a few rules get you surprisingly far. Early on, grab the corners. In the middle of the game, fill the circle your opponent would most like to see become the black hole. And once four circles are left, stop guessing and add it up: the ending fits on a napkin. Against a perfect opponent, those rules give up only about two points a game as blue, and three as orange. That story deserves a video of its own.',
+        'The book card slides left and shrinks. A small card on the right, "HOW TO PLAY WELL": 1. early: take corners · 2. midgame: fill their best hole · 3. last 4 circles: add it up. Below: "≈ 2–3 points behind perfect".'],
+      ['And we would still love to be proven wrong about the perfect version. The same hints you saw in this video are hidden in the app, for anyone who knows where to look. Maybe you will spot the pattern we missed.',
         'The card slides aside. A small board with hint values fades in, with a question mark: "spot the pattern we missed?"'],
     ],
   },
