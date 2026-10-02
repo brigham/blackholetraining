@@ -12,7 +12,8 @@
 //  2. Cross-check against ply 4: for every ply-4 position, each child's ply-5
 //     score must match the ply-4 entry's recorded moves[] score; when the full
 //     child set is present the children are min/maxed against the official
-//     ply-4 score.
+//     ply-4 score. Ply-4 positions whose ply-5 children are missing from the
+//     task files are reported and fail the run unless -allow-missing is set.
 //
 // All findings are aggregated by the (provenance, commit) of the task file each
 // ply-5 entry came from, so a regression can be pinned to the build that
@@ -63,12 +64,12 @@ type ply5Rec struct {
 
 // groupStats accumulates per-(provenance,commit) findings.
 type groupStats struct {
-	entries     int
-	structErr   map[string]int // category -> count
-	childFound  int
-	childCmp    int
-	childMatch  int
-	childBad    int
+	entries    int
+	structErr  map[string]int // category -> count
+	childFound int
+	childCmp   int
+	childMatch int
+	childBad   int
 }
 
 func newGroupStats() *groupStats {
@@ -79,6 +80,7 @@ func main() {
 	bookPath := flag.String("book", "../opening-book/book_v3.jsonl", "solve_v3 ply 0..4 book (jsonl)")
 	resultsDir := flag.String("results", "../opening-book/results", "solve_v4 ply-5 task result dir")
 	maxMismatch := flag.Int("max-mismatch", 50, "max detail lines to print per category")
+	allowMissing := flag.Bool("allow-missing", false, "don't fail when ply-5 children are missing (partial download)")
 	flag.Parse()
 
 	groups := make(map[source]*groupStats)
@@ -267,6 +269,7 @@ func main() {
 		scoreOK    int
 		scoreBad   int
 	)
+	missingChildren := make(map[uint64]bool)
 	sc := bufio.NewScanner(bf)
 	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
 	for sc.Scan() {
@@ -279,14 +282,31 @@ func main() {
 			fmt.Fprintf(os.Stderr, "parse book line: %v\n", err)
 			os.Exit(1)
 		}
-		if e.Ply != 4 || len(e.Line) != 4 {
+		if e.Ply != 4 {
 			continue
+		}
+		// solve_v3 book entries carry no `line`; rebuild it from cells.
+		moveLine := e.Line
+		if len(moveLine) == 0 {
+			var ok bool
+			if moveLine, ok = lineFromCells(e.Cells); !ok {
+				fmt.Fprintf(os.Stderr, "ply-4 entry %s: cannot rebuild line from cells %v\n", e.Hash, e.Cells)
+				os.Exit(1)
+			}
+		}
+		if len(moveLine) != 4 {
+			fmt.Fprintf(os.Stderr, "ply-4 entry %s: line %v is not 4 moves\n", e.Hash, moveLine)
+			os.Exit(1)
 		}
 		ply4Total++
 
 		*board = *blackhole.NewMutableBoard()
-		for _, m := range e.Line {
+		for _, m := range moveLine {
 			board.Play(m)
+		}
+		if fmt.Sprintf("%016x", board.CanonicalHash()) != strings.ToLower(e.Hash) {
+			fmt.Fprintf(os.Stderr, "ply-4 entry %s: rebuilt hash %016x does not match\n", e.Hash, board.CanonicalHash())
+			os.Exit(1)
 		}
 		recorded := make(map[int8]int, len(e.Moves))
 		for _, ms := range e.Moves {
@@ -309,6 +329,10 @@ func main() {
 			child, ok := ply5[h]
 			if !ok {
 				allPresent = false
+				if !missingChildren[h] {
+					missingChildren[h] = true
+					report("missing", fmt.Sprintf("ply4=%s line=%v move=%d child=%016x", e.Hash, moveLine, idx, h))
+				}
 				continue
 			}
 			gs := g(child.src)
@@ -339,7 +363,7 @@ func main() {
 			scoreOK++
 		} else {
 			scoreBad++
-			report("backup", fmt.Sprintf("ply4=%s line=%v official=%d backedup=%d", e.Hash, e.Line, e.Score, best))
+			report("backup", fmt.Sprintf("ply4=%s line=%v official=%d backedup=%d", e.Hash, moveLine, e.Score, best))
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -388,14 +412,52 @@ func main() {
 	fmt.Printf("Ply-4 entries examined:    %d\n", ply4Total)
 	fmt.Printf("  with all children:       %d\n", complete)
 	fmt.Printf("  missing some children:   %d (skipped)\n", incomplete)
+	fmt.Printf("Missing ply-5 positions:   %d\n", len(missingChildren))
 	fmt.Printf("Minmax-backup matches:     %d\n", scoreOK)
 	fmt.Printf("Minmax-backup MISMATCH:    %d\n", scoreBad)
 	fmt.Printf("Total structural errors:   %d\n", totalStructBad)
 	fmt.Printf("Total cross-check errors:  %d\n", totalXcheckBad)
 	fmt.Println("========================================")
+	if ply4Total == 0 {
+		fmt.Println("RESULT: no ply-4 entries found in the book; nothing was cross-checked.")
+		os.Exit(2)
+	}
+	if len(missingChildren) > 0 && !*allowMissing {
+		fmt.Println("RESULT: ply-5 data is INCOMPLETE (see [missing] lines; -allow-missing to ignore).")
+		os.Exit(2)
+	}
 	if totalStructBad > 0 || totalXcheckBad > 0 || scoreBad > 0 {
 		fmt.Println("RESULT: ply-5 data did NOT validate cleanly (see groups above).")
 		os.Exit(2)
 	}
 	fmt.Println("RESULT: ply-5 data is structurally sound and consistent with ply 4.")
+}
+
+// lineFromCells recovers a move sequence from a board's cells. Pieces are
+// played in the order +1, -1, +2, -2, ... (P1 positive, P2 negative), so the
+// cell holding each value in that order is the move that placed it.
+func lineFromCells(cells [blackhole.CellCount]int8) ([]int8, bool) {
+	where := make(map[int8]int8)
+	for i, v := range cells {
+		if v != 0 {
+			if _, dup := where[v]; dup {
+				return nil, false
+			}
+			where[v] = int8(i)
+		}
+	}
+	line := make([]int8, 0, len(where))
+	for k := int8(1); len(line) < len(where); k++ {
+		for _, v := range []int8{k, -k} {
+			if len(line) == len(where) {
+				break
+			}
+			idx, ok := where[v]
+			if !ok {
+				return nil, false
+			}
+			line = append(line, idx)
+		}
+	}
+	return line, true
 }

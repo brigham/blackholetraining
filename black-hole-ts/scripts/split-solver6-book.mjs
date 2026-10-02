@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createInterface } from 'node:readline';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const DEFAULT_INPUT = '../opening-book/book_v3.jsonl';
@@ -13,7 +13,7 @@ const SHARD_VERSION_PREFIX = 'v2-';
 
 function usage() {
   console.log(`Usage:
-  node scripts/split-solver6-book.mjs [--input <file>] [--results <dir>] [--out <dir>] [--slice-length <n>] [--slice-start <n>] [--force]
+  node scripts/split-solver6-book.mjs [--input <file>] [--results <dir>] [--out <dir>] [--slice-length <n>] [--slice-start <n>] [--force] [--allow-shrink]
 
 The base book (--input) is complete through ply 4. The ply-5 layer is merged in
 from the per-task JSON files (task_*.json) under --results, each produced by
@@ -26,6 +26,11 @@ Defaults:
   --out ${DEFAULT_OUTPUT}
   --slice-length ${DEFAULT_SLICE_LENGTH}
   --slice-start 13 (defaults to the suffix: 16 - slice length)
+
+Replacing existing shards requires --force. Shards are built in a staging
+directory and swapped in only on success, and the swap is refused if the new
+book would have fewer entries or a lower (complete) max ply than the existing
+manifest, unless --allow-shrink is also passed.
 `);
 }
 
@@ -37,6 +42,7 @@ function parseArgs(argv) {
     sliceLength: DEFAULT_SLICE_LENGTH,
     sliceStart: null,
     force: false,
+    allowShrink: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -47,6 +53,10 @@ function parseArgs(argv) {
     }
     if (arg === '--force') {
       options.force = true;
+      continue;
+    }
+    if (arg === '--allow-shrink') {
+      options.allowShrink = true;
       continue;
     }
     if (arg === '--input' || arg === '--results' || arg === '--out' || arg === '--slice-length' || arg === '--slice-start' || arg === '--prefix-length') {
@@ -76,11 +86,16 @@ function parseArgs(argv) {
   return options;
 }
 
-async function ensureCleanOutputDir(outDir, force) {
+function isGeneratedFile(name) {
+  return name === MANIFEST_NAME || (name.startsWith(SHARD_VERSION_PREFIX) && name.endsWith('.jsonl'));
+}
+
+// Check the output directory before doing any work. Returns the existing
+// manifest (or null when there is nothing to replace). Never deletes anything.
+async function checkOutputDir(outDir, force) {
   const existing = await stat(outDir).catch(() => null);
   if (!existing) {
-    await mkdir(outDir, { recursive: true });
-    return;
+    return null;
   }
   if (!existing.isDirectory()) {
     throw new Error(`output path exists and is not a directory: ${outDir}`);
@@ -88,13 +103,61 @@ async function ensureCleanOutputDir(outDir, force) {
 
   const entries = await readdir(outDir);
   if (entries.length === 0) {
-    return;
+    return null;
   }
   if (!force) {
     throw new Error(`output directory is not empty: ${outDir}; pass --force to replace generated shards`);
   }
-  await rm(outDir, { recursive: true });
-  await mkdir(outDir, { recursive: true });
+  const foreign = entries.filter((name) => !isGeneratedFile(name));
+  if (foreign.length > 0) {
+    throw new Error(`output directory contains files this script did not generate (${foreign.slice(0, 5).join(', ')}); refusing to replace ${outDir}`);
+  }
+  try {
+    return JSON.parse(await readFile(path.join(outDir, MANIFEST_NAME), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+// Refuse to replace a book with a smaller one: that almost always means a
+// missing --results dir or a plies-0-4-only input, not an intentional change.
+function checkNotShrinking(previous, next, allowShrink) {
+  if (!previous) {
+    return;
+  }
+  const problems = [];
+  for (const key of ['totalEntries', 'maxPly', 'completeMaxPly']) {
+    if (Number.isFinite(previous[key]) && !(next[key] >= previous[key])) {
+      problems.push(`${key} ${previous[key]} -> ${next[key]}`);
+    }
+  }
+  if (problems.length === 0) {
+    return;
+  }
+  const message = `new book is smaller than the existing one (${problems.join(', ')})`;
+  if (!allowShrink) {
+    throw new Error(`${message}; existing shards left untouched. Pass --allow-shrink to replace them anyway.`);
+  }
+  console.warn(`warning: ${message}; replacing anyway (--allow-shrink)`);
+}
+
+// Move the fully written staging dir into place, removing only generated
+// files from the old output.
+async function swapInOutput(stagingDir, outDir) {
+  const existing = await stat(outDir).catch(() => null);
+  if (!existing) {
+    await rename(stagingDir, outDir);
+    return;
+  }
+  const retiredDir = `${outDir}.old-${process.pid}`;
+  await rename(outDir, retiredDir);
+  await rename(stagingDir, outDir);
+  const leftovers = (await readdir(retiredDir)).filter((name) => !isGeneratedFile(name));
+  if (leftovers.length > 0) {
+    console.warn(`warning: kept ${retiredDir}; it contains unexpected files: ${leftovers.join(', ')}`);
+    return;
+  }
+  await rm(retiredDir, { recursive: true });
 }
 
 function validateEntry(entry, where, sliceStart, sliceLength) {
@@ -164,6 +227,7 @@ async function mergeResults(resultsDir, sliceStart, sliceLength, addEntry) {
   const dir = path.resolve(resultsDir);
   const dirStat = await stat(dir).catch(() => null);
   if (!dirStat || !dirStat.isDirectory()) {
+    console.warn(`warning: ply-5 results dir not found: ${dir}; the book will only contain the input's plies`);
     return 0;
   }
 
@@ -172,6 +236,9 @@ async function mergeResults(resultsDir, sliceStart, sliceLength, addEntry) {
   const files = (await readdir(dir))
     .filter((name) => name.startsWith('task_') && name.endsWith('.json'))
     .sort();
+  if (files.length === 0) {
+    console.warn(`warning: no task_*.json files in ${dir}; the book will only contain the input's plies`);
+  }
 
   let added = 0;
   for (const name of files) {
@@ -201,7 +268,7 @@ async function main() {
   const inputPath = path.resolve(options.input);
   const outDir = path.resolve(options.out);
 
-  await ensureCleanOutputDir(outDir, options.force);
+  const previousManifest = await checkOutputDir(outDir, options.force);
 
   const buckets = new Map();
   const seen = new Set();
@@ -251,31 +318,45 @@ async function main() {
   let minPly = plyRange.min;
   let maxPly = plyRange.max;
 
-  const shards = {};
-  let totalBytes = 0;
   let totalEntries = 0;
-  for (const shardKey of [...buckets.keys()].sort()) {
-    const shard = await writeShard(shardKey, buckets.get(shardKey), outDir);
-    shards[shardKey] = shard;
-    totalBytes += shard.bytes;
-    totalEntries += shard.entries;
+  for (const lines of buckets.values()) {
+    totalEntries += lines.length;
+  }
+  checkNotShrinking(previousManifest, { totalEntries, maxPly, completeMaxPly }, options.allowShrink);
+
+  const stagingDir = `${outDir}.staging-${process.pid}`;
+  await rm(stagingDir, { recursive: true, force: true });
+  await mkdir(stagingDir, { recursive: true });
+  try {
+    const shards = {};
+    let totalBytes = 0;
+    for (const shardKey of [...buckets.keys()].sort()) {
+      const shard = await writeShard(shardKey, buckets.get(shardKey), stagingDir);
+      shards[shardKey] = shard;
+      totalBytes += shard.bytes;
+    }
+
+    const manifest = {
+      version: 2,
+      format: 'jsonl',
+      hashSliceStart: options.sliceStart,
+      hashSliceLength: options.sliceLength,
+      totalEntries,
+      totalBytes,
+      minPly,
+      maxPly,
+      completeMaxPly,
+      shards,
+    };
+    await writeFile(path.join(stagingDir, MANIFEST_NAME), `${JSON.stringify(manifest, null, 2)}\n`);
+    await swapInOutput(stagingDir, outDir);
+  } catch (error) {
+    await rm(stagingDir, { recursive: true, force: true });
+    throw error;
   }
 
-  const manifest = {
-    version: 2,
-    format: 'jsonl',
-    hashSliceStart: options.sliceStart,
-    hashSliceLength: options.sliceLength,
-    totalEntries,
-    totalBytes,
-    minPly,
-    maxPly,
-    completeMaxPly,
-    shards,
-  };
-  await writeFile(path.join(outDir, MANIFEST_NAME), `${JSON.stringify(manifest, null, 2)}\n`);
-
-  console.log(`Wrote ${Object.keys(shards).length} shard(s), ${totalEntries} entries (${ply5Added} merged from ply-5 task results; complete through ply ${completeMaxPly}, partial to ply ${maxPly}) to ${path.relative(process.cwd(), outDir)}`);
+  const shardCount = new Set(buckets.keys()).size;
+  console.log(`Wrote ${shardCount} shard(s), ${totalEntries} entries (${ply5Added} merged from ply-5 task results; complete through ply ${completeMaxPly}, partial to ply ${maxPly}) to ${path.relative(process.cwd(), outDir)}`);
 }
 
 main().catch((error) => {

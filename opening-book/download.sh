@@ -44,6 +44,14 @@ download_atomically() {
 
   CURRENT_TEMP="$destination.tmp.$$"
   gsutil cp "$source" "$CURRENT_TEMP"
+  # Never discard a local file that differs from GCS (e.g. a pre-merged book
+  # that already carries the ply-5 layer): move it aside instead.
+  if [[ -f "$destination" ]] && ! cmp -s "$CURRENT_TEMP" "$destination"; then
+    local backup
+    backup="$destination.bak.$(date +%Y%m%d-%H%M%S)"
+    mv -- "$destination" "$backup"
+    echo "Local $(basename "$destination") differs from GCS; kept it as $backup"
+  fi
   mv -f "$CURRENT_TEMP" "$destination"
   CURRENT_TEMP=""
 }

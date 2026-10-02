@@ -23,6 +23,10 @@ The downloader uses the same defaults as the Go solver:
 - `BOOK_FILE=book_v3.jsonl`
 - `RESULTS_PREFIX=results`
 
+If a local `book_v3.jsonl` (or progress file) differs from the GCS copy, it is
+moved aside as `<name>.bak.<timestamp>` rather than overwritten. Task results
+and gap labels are only added, never replaced.
+
 Override any of those environment variables when using another project,
 bucket, book, or results prefix. `LOCAL_BOOK_FILE` can override the local book
 filename without changing the GCS object name.

@@ -38,11 +38,13 @@ ply-5 layer lives in `opening-book/results/task_*.json` (one shard per
 `solve_v4` task) and is merged at consumption time (e.g. by
 `black-hole-ts/scripts/split-solver6-book.mjs`). A local `book_v3.jsonl` that
 already contains ply-5 entries is a historical pre-merged copy — running
-`download.sh` will replace it with the plies-0–4 GCS version, so back it up
-first if you need the merged file. Known gap: ~25 canonical ply-5 positions
-are missing from the task shards (verified against the full canonical
-enumeration); all have been re-solved exactly and are P1 wins by 1, so
-solver fallback covers them, but don't assume the ply-5 layer is complete.
+`download.sh` replaces it with the plies-0–4 GCS version, moving any local
+file that differs aside as `book_v3.jsonl.bak.<timestamp>`. The splitter
+builds into a staging dir and refuses to replace shards with a smaller book
+(fewer entries or lower max ply) unless passed `--allow-shrink`.
+The task shards cover all 406,920 canonical ply-5 positions (the book is
+complete through ply 5); check with `cd black-hole-go && go run
+./cmd/validate_ply5`, which fails if any ply-4 child is missing.
 
 Regenerate from the Go repo via `cd black-hole-ts && npm run build:solver`
 (expects `../black-hole-go`, override with `GO_REPO=`; add `-- --book` for the
