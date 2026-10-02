@@ -217,6 +217,10 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsP
 
     return (
         <div className={`board${gameOver ? ' board-finished' : ''}`} style={{'--board-rows': board.rows} as React.CSSProperties} role="group" aria-label="Triangular Black Hole board">
+            <svg className="board-plate" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <polygon className="board-plate-halo" points="50,0 100,100 0,100"/>
+                <polygon className="board-plate-face" points="50,0 100,100 0,100"/>
+            </svg>
             {renderBoard()}
         </div>
     );

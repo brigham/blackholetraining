@@ -16,8 +16,14 @@
 .turn-eyebrow { font-size: .7rem; color: #a7aec8; letter-spacing: .1em; }
 .next-piece { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; color: #05060f; font-size: 1.5rem; font-weight: 800; }
 .next-piece-1 { background: #4da3ff; } .next-piece-2 { background: #ff8a3d; }
-.board { --cell-size: min(60px, calc((100vw - 76px) / var(--board-rows) - 6px)); --pitch: calc(var(--cell-size) + 8px); isolation: isolate; position: relative; display: flex; flex-direction: column; align-items: center; width: fit-content; max-width: 100%; margin: 14px auto 0; padding: 20px 12px 14px; }
-.board::before { content: ''; position: absolute; z-index: -1; inset: -14px -20px -10px; clip-path: polygon(50% 0, 100% 100%, 0 100%); background: linear-gradient(180deg, #22325170, #14203870); }
+.board { --cell-size: min(60px, calc((100vw - 76px) / var(--board-rows) - 6px)); --pitch: calc(var(--cell-size) + 8px); isolation: isolate; position: relative; display: flex; flex-direction: column; align-items: center; width: fit-content; max-width: 100%; margin: 14px auto 0; padding: calc(var(--pitch) * .897 - var(--cell-size) / 2) calc(var(--pitch) * .78 - var(--cell-size) / 2) calc(var(--pitch) * .484 - var(--cell-size) / 2); }
+/* Triangle plate, matching black-hole-video's board frame: corners sit .78 pitch
+   outside the corner cells (top vertex .897 above, base .484 below), and the
+   board's padding reserves exactly that space. */
+.board-plate { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.board-plate polygon { stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.board-plate .board-plate-halo { fill: none; stroke: #28306e59; stroke-width: calc(var(--pitch) * .28); }
+.board-plate .board-plate-face { fill: #0e122e8c; stroke: #8ca0ff38; stroke-width: 2px; }
 .board-row { display: flex; justify-content: center; gap: 8px; margin-top: calc(var(--pitch) * .8660254 - var(--cell-size)); }
 .board-row:first-child { margin-top: 0; }
 .board .cell { position: relative; width: var(--cell-size); height: var(--cell-size); min-width: 0; min-height: 0; padding: 0; margin: 0; border-radius: 50%; display: flex; justify-content: center; align-items: center; font-size: clamp(1rem, 4.2vw, 1.55rem); font-weight: 850; line-height: 1; user-select: none; border: 1px solid transparent; color: #071020; transition: transform .18s, opacity .25s; }
