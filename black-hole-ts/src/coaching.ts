@@ -64,6 +64,18 @@ function explanation(moment: Omit<CoachingMoment, 'explanation'>): string {
     return `With perfect play, ${name} would ${playedOutcome} after the recorded move. Playing in row ${best.row + 1}, space ${best.col + 1} instead would ${describeOutcome(best.score, player)}.${safety}`;
 }
 
+/** Build a decision only after every legal alternative has an exact score. */
+export function coachingMoment(board: Board, row: number, col: number, supplied: CoachingMove[]): CoachingMoment | null {
+    const moves = verifiedCoachingMoves(board, supplied);
+    const played = moves?.find(move => move.row === row && move.col === col);
+    if (!moves || !played) return null;
+    const player: CoachingPlayer = board.nextMove() > 0 ? 1 : 2;
+    const best = moves.reduce((best, move) => perspective(move.score, player) > perspective(best.score, player) ? move : best, played);
+    const loss = Math.max(0, perspective(best.score - played.score, player));
+    const base = { board, moveNumber: board.filled + 1, player, played, best, moves, loss };
+    return { ...base, explanation: explanation(base) };
+}
+
 /** Inspect only human decisions with at most six empty spaces, using exact scores. */
 export async function analyzeCoaching(
     finalBoard: Board,
@@ -106,11 +118,8 @@ export async function analyzeCoaching(
         const moves = verifiedCoachingMoves(candidate.board, await evaluate(candidate.board));
         checkAbort(options.signal);
         if (!moves) return null;
-        const played = moves.find(move => move.row === candidate.row && move.col === candidate.col)!;
-        const best = moves.reduce((best, move) => perspective(move.score, candidate.player) > perspective(best.score, candidate.player) ? move : best, played);
-        const loss = Math.max(0, perspective(best.score - played.score, candidate.player));
-        const momentBase = {board: candidate.board, moveNumber: candidate.board.filled + 1, player: candidate.player, played, best, moves, loss};
-        const moment: CoachingMoment = {...momentBase, explanation: explanation(momentBase)};
+        const moment = coachingMoment(candidate.board, candidate.row, candidate.col, moves)!;
+        const {loss, best} = moment;
         if (!chosen || loss > chosen.loss || (loss === 0 && chosen.loss === 0 && perspective(best.score, candidate.player) > perspective(chosen.best.score, chosen.player))) chosen = moment;
         options.onProgress?.(index + 1, candidates.length);
     }

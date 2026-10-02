@@ -1,54 +1,20 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {Board} from './black_hole_game';
 import BoardView from './BoardView';
-import {analyzeCoaching, describeOutcome, verifiedCoachingMoves} from './coaching';
+import {describeOutcome, verifiedCoachingMoves} from './coaching';
 import type {CoachingMoment, CoachingMove, CoachingReview} from './coaching';
-import {getSolverMoveScores} from './solverService';
+import {createReviewSolver} from './solverService';
 import './Coaching.css';
 
 const color = (player: 1 | 2) => player === 1 ? 'Blue' : 'Orange';
 
-export default function Coaching({board: finalBoard, players, onBack, onPlay}: {
-    board: Board; players: readonly (1 | 2)[]; onBack: () => void; onPlay: () => void;
+export default function ReviewDecision({review, multiplePlayers, onExit, onExampleChange, initialAction}: {
+    review: CoachingReview; multiplePlayers: boolean; onExit: () => void; initialAction: 'try' | 'show';
+    onExampleChange: (active: boolean) => void;
 }) {
-    const [retry, setRetry] = useState(0);
-    const [progress, setProgress] = useState<{board: Board; done: number; total: number; retry: number} | null>(null);
-    const [result, setResult] = useState<{board: Board; retry: number; review?: CoachingReview | null; error?: string} | null>(null);
-    const current = result?.board === finalBoard && result.retry === retry ? result : null;
-
-    useEffect(() => {
-        const controller = new AbortController();
-        analyzeCoaching(finalBoard, players, getSolverMoveScores, {
-            signal: controller.signal,
-            onProgress: (done, total) => {
-                if (!controller.signal.aborted) setProgress({board: finalBoard, done, total, retry});
-            },
-        }).then(review => {
-            if (!controller.signal.aborted) setResult({board: finalBoard, retry, review});
-        }).catch(() => {
-            if (!controller.signal.aborted) setResult({board: finalBoard, retry,
-                error: 'The ending couldn’t be checked. Check your connection and try again.'});
-        });
-        return () => controller.abort();
-    }, [finalBoard, players, retry]);
-
-    return <section className="coaching-screen" aria-label="Review one decision">
-        <div className="coaching-heading"><button className="text-button" onClick={onBack}>← Back to game</button><p className="eyebrow">One decision to explore</p></div>
-        {!current ? <div className="coaching-panel coaching-loading" role="status">
-            <h1>Finding a moment to revisit…</h1><p>Checking a few late decisions against every legal alternative.</p>
-            <p>{progress?.board === finalBoard && progress.retry === retry ? `${progress.done} / ${progress.total} positions checked` : 'Preparing the ending…'}</p>
-            <p className="coaching-note">You can leave at any time. Your completed game stays as it was.</p>
-        </div> : current.error ? <div className="coaching-panel" role="alert"><h1>Let’s try that again.</h1><p>{current.error}</p><button className="primary" onClick={() => setRetry(value => value + 1)}>Retry review</button></div>
-            : current.review ? <Decision key={`${current.review.moment.moveNumber}-${retry}`} review={current.review} multiplePlayers={players.length > 1}/>
-                : <div className="coaching-panel"><h1>No verified decision to show yet.</h1><p>This review checks only small endings with complete exact results. It couldn’t verify a suitable position in this game.</p><button className="secondary" onClick={() => setRetry(value => value + 1)}>Try review again</button></div>}
-        <div className="coaching-actions"><button className="secondary" onClick={onBack}>Back to game</button><button className="primary" onClick={onPlay}>Play again</button></div>
-    </section>;
-}
-
-function Decision({review, multiplePlayers}: {review: CoachingReview; multiplePlayers: boolean}) {
     const moment = review.moment;
-    const [revealed, setRevealed] = useState(false);
-    const [training, setTraining] = useState(false);
+    const [revealed, setRevealed] = useState(initialAction === 'show');
+    const [training, setTraining] = useState(initialAction === 'try');
     const [attempt, setAttempt] = useState<CoachingMove | null>(null);
     const [view, setView] = useState<'before' | 'played' | 'best'>('best');
     const [example, setExample] = useState(false);
@@ -71,8 +37,8 @@ function Decision({review, multiplePlayers}: {review: CoachingReview; multiplePl
         boardContainer.current?.scrollIntoView({block: 'center'});
     }, [training, attempt, revealed]);
 
-    function reveal() { setRevealed(true); setTraining(false); setExample(false); setView('best'); }
-    function retryPosition() { setRevealed(false); setTraining(true); setAttempt(null); setExample(false); }
+    function reveal() { setRevealed(true); setTraining(false); setExample(false); onExampleChange(false); setView('best'); }
+    function retryPosition() { setRevealed(false); setTraining(true); setAttempt(null); setExample(false); onExampleChange(false); }
     function choose(row: number, col: number) {
         if (!training || attempt || revealed) return;
         const move = moment.moves.find(move => move.row === row && move.col === col);
@@ -80,14 +46,14 @@ function Decision({review, multiplePlayers}: {review: CoachingReview; multiplePl
     }
 
     return <>
-        <div className="coaching-intro"><h1>{review.kind === 'improvement' ? 'A different way to finish.' : 'A strong move worth revisiting.'}</h1>
+        <div className="coaching-intro"><h2>{review.kind === 'improvement' ? 'A stronger move.' : 'An optimal move.'}</h2>
             <p>Move {moment.moveNumber} · <span className={`coaching-player coaching-player-${moment.player}`}>{playerColor}</span> places {Math.abs(moment.board.nextMove())}.</p>
-            {!revealed && <p>{training ? 'Choose a space. Can you find a move that keeps the best possible result?' : review.kind === 'best-play' ? 'Your checked endgame moves kept the best available results. Revisit one of those choices.' : 'Try this endgame decision for yourself, then compare the two choices.'}</p>}
+            {!revealed && <p>Choose a space. Can you find a move that keeps the best possible result?</p>}
         </div>
         {revealed && <div className="coaching-tabs" role="group" aria-label="Compare this decision">
-            <button className="secondary" aria-pressed={view === 'before'} onClick={() => {setView('before'); setExample(false);}}>Before the move</button>
-            <button className="secondary" aria-pressed={view === 'played'} onClick={() => {setView('played'); setExample(false);}}>{moveLabel}</button>
-            <button className="secondary" aria-pressed={view === 'best'} onClick={() => {setView('best'); setExample(false);}}>{review.kind === 'best-play' ? 'Verified best move' : 'Stronger alternative'}</button>
+            <button className="secondary" aria-pressed={view === 'before'} onClick={() => {setView('before'); setExample(false); onExampleChange(false);}}>Before the move</button>
+            <button className="secondary" aria-pressed={view === 'played'} onClick={() => {setView('played'); setExample(false); onExampleChange(false);}}>{moveLabel}</button>
+            <button className="secondary" aria-pressed={view === 'best'} onClick={() => {setView('best'); setExample(false); onExampleChange(false);}}>{review.kind === 'best-play' ? 'Verified best move' : 'Stronger alternative'}</button>
         </div>}
         <div className="coaching-board" ref={boardContainer}><BoardView board={shownBoard} canPlay={training && !attempt && !revealed} onCellClick={choose}
             suggestedCell={revealed && view === 'before' ? `${moment.best.row}-${moment.best.col}` : undefined}/></div>
@@ -104,10 +70,11 @@ function Decision({review, multiplePlayers}: {review: CoachingReview; multiplePl
             <p className="coaching-note">Outcomes assume best play by both sides from this position. Your actual game may have ended differently.</p>
         </div>}
         <div className="coaching-actions">
+            <button className="text-button" onClick={onExit}>Return to replay</button>
             {!revealed && !training && <button className="primary" onClick={retryPosition}>Try this position</button>}
             {!revealed && <button className={training ? 'secondary' : 'text-button'} onClick={reveal}>Show the move</button>}
             {(revealed || attempt) && <button className="secondary" onClick={retryPosition}>Try again</button>}
-            {revealed && view !== 'before' && <button className="secondary" aria-expanded={example} onClick={() => setExample(value => !value)}>{example ? 'Hide example ending' : 'Step through an example ending'}</button>}
+            {revealed && view !== 'before' && <button className="secondary" aria-expanded={example} onClick={() => { onExampleChange(!example); setExample(!example); }}>{example ? 'Hide example ending' : 'Step through an example ending'}</button>}
         </div>
         {example && revealed && view !== 'before' && <Continuation key={view} board={displayBoard} moment={moment}/>}
     </>;
@@ -123,12 +90,13 @@ function Continuation({board: firstBoard, moment}: {board: Board; moment: Coachi
 
     useEffect(() => {
         const controller = new AbortController();
+        const solver = createReviewSolver();
         const run = async () => {
             let board = firstBoard;
             const boards = [board];
             while (!board.isGameOver()) {
                 if (controller.signal.aborted) return;
-                const moves = verifiedCoachingMoves(board, await getSolverMoveScores(board));
+                const moves = verifiedCoachingMoves(board, await solver.evaluate(board));
                 if (controller.signal.aborted) return;
                 if (!moves?.length) throw new Error('The exact comparison was incomplete.');
                 const sign = board.nextMove() > 0 ? 1 : -1;
@@ -141,8 +109,8 @@ function Continuation({board: firstBoard, moment}: {board: Board; moment: Coachi
         run().catch(() => {
             if (!controller.signal.aborted) setResult({retry, boards: [firstBoard],
                 error: 'This example couldn’t be prepared. Please try again.'});
-        });
-        return () => controller.abort();
+        }).finally(() => solver.dispose());
+        return () => { controller.abort(); solver.dispose(); };
     }, [firstBoard, retry]);
 
     const scores = board.isGameOver() ? board.scores() : null;

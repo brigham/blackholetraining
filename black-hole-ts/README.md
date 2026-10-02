@@ -109,9 +109,12 @@ provide undo and progressive hints. The first hint offers a rule-based idea to
 consider; the next highlights a best move once every legal move has an exact
 score; the last reveals all outcomes and margins. Hints reset when the board
 changes, including after undo or an opponent move. Incomplete searches never
-claim a best move. Live hints search only small endings
-(up to six empty cells on the standard board); opening-book hints remain available
-when the book covers the position. A move's hints always refer to the side to move.
+claim a best move. Opening-book hints cover the opening, with live exact search
+continuing from five moves played (up to sixteen empty cells on the standard
+board). Live results fill in progressively; midgame searches can take longer.
+A move's hints always refer to the side to move.
+Board overlay selections persist across moves and undo. Selecting final margins
+requests fresh exact scores on each human turn, independently of the hint panel.
 Midgame scores are labeled **Safe points**. Newly safe pieces briefly gain a
 ring. The ending stages the black hole, swallowed neighbors, and counting of
 points kept, followed by the result and losses. Reduced-motion preferences show
@@ -154,24 +157,41 @@ node --test scripts/puzzles.test.mjs
 This exercises the shipped WASM solver and independently checks each default
 puzzle's move values against exhaustive play using the web board's scoring.
 
-## Postgame coaching
+## Game review
 
-After a completed game, **Review my game** opens an optional endgame lesson.
-Analysis starts only when the review is opened. It checks the human player's
-decisions with at most six empty spaces, using complete exact move scores, and
-selects one opportunity to improve. Pass-and-play and watched games review both
-colors. If all checked choices were optimal, the review highlights a good move
-without claiming the entire game was perfect.
+**Review game** combines replay, move analysis, and practice for completed or
+unfinished games. The timeline starts at the latest recorded move. Its markers
+identify suboptimal decisions: a diamond means a win or draw was lost; a dot
+means a smaller final margin. Previous/next mistake buttons and keyboard-accessible
+markers navigate directly to those decisions. Against the computer, markers
+initially show the human player's moves; **Both players** includes the opponent.
+Shared replays and local two-player games show both colors.
 
-Players can retry the decision before revealing the alternative. Any equally
-good move is accepted. The review compares the recorded move with a best move
-and shows their outcomes with best play; these are not the actual game's final
-score. Example continuations are separate from the original replay. Retry and
-comparison never change the recorded game or puzzle progress.
+Opening-book positions are analyzed first. Live exact searches then run one at
+a time from the last recorded decision backward toward the opening. Results
+appear progressively, and scrubbing never changes that search order. Checked,
+pending, and unavailable positions are distinguished; absence of a marker does
+not imply an unchecked move was optimal. Without book coverage, standard-board
+positions with more than sixteen empty cells are marked unavailable rather than
+starting impractical early-game searches. The small board can be solved throughout.
 
-Review URLs contain the completed move sequence and reviewed color, so refresh
-and browser history preserve the review's starting point. Analysis and retry
-choices run locally and do not require an account or an external AI service.
+Review uses a separate WASM worker with a smaller transposition table (32 MiB,
+or the existing 8 MiB Safari limit). UI updates are batched every 100 ms; replay
+positions are reconstructed once and scrubbing uses array lookups. Leaving review
+terminates its worker, including a live search. Verified scores are retained in
+a bounded in-memory cache, so revisiting checked positions needs no new solve.
+
+At a verified decision, **Try another move** restores the position before that
+move and accepts any equally optimal placement. **Show best move** opens a
+comparison of the recorded choice and a best alternative. Example endings use
+their own disposable worker while background analysis is paused, then analysis
+resumes from cached results. Practice and comparisons preserve the recording.
+Outcomes assume perfect play by both sides and can differ from the actual final
+score.
+
+Existing replay and review links open this combined screen, preserving the game
+sequence and reviewed color. Shared game links default to both players. Review
+and practice run locally without an account or an external AI service.
 
 ## Verification
 
@@ -194,10 +214,10 @@ reports five pre-existing errors in `server/src/blunder_detector.ts` and
 Run behavior checks with Node 22.18+:
 
 ```sh
-node --test scripts/puzzles.test.mjs scripts/phaseBot.test.mjs scripts/share-links.test.mjs scripts/game-persistence.test.mjs scripts/progressive-hints.test.mjs scripts/coaching.test.mjs
+node --test scripts/puzzles.test.mjs scripts/phaseBot.test.mjs scripts/share-links.test.mjs scripts/game-persistence.test.mjs scripts/progressive-hints.test.mjs scripts/solver-hints.test.mjs scripts/coaching.test.mjs scripts/review-analysis.test.mjs scripts/review-worker.test.mjs
 ```
 
-The current behavior suite contains 44 tests, including coaching choices checked
+The current behavior suite contains 62 tests, including coaching choices checked
 against independent exhaustive endgame search. Browser checks also cover the
 ending animation, reduced motion, safe-piece rings, and recovery after a solver
 worker crashes. Production-site checks cover shared puzzles, replays, AI play,

@@ -101,10 +101,9 @@ export function useSolverHints(board: Board, enabled: boolean): HintState {
         };
     }, [board.rows]);
 
-    // Keep practice hints responsive: book hits are cheap, but solving an
-    // uncovered midgame can monopolize the same worker the opponent needs.
-    // Only search all alternatives live once the ending is small.
-    const maxEmpty = board.rows === 6 ? 6 : HINT_MAX_EMPTY;
+    // Start live hints at ply 5 (16 empties) on the standard board, so book
+    // misses at its frontier and every later position can still be evaluated.
+    const maxEmpty = board.rows === 6 ? 16 : HINT_MAX_EMPTY;
     const liveOk = board.cellCount - board.filled <= maxEmpty;
     // Each book entry holds the per-move scores for its own position, so the
     // book covers this position's hints when its ply is within the book's range.

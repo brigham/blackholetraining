@@ -23,7 +23,7 @@ type BookManifest = {
 
 type MctsOptions = { sims?: number; maxMillis?: number; k?: number; exploration?: number; scale?: number; winloss?: boolean; seed?: number };
 
-interface InitMessage { type: "init"; baseUrl: string; rows: number }
+interface InitMessage { type: "init"; baseUrl: string; rows: number; review?: boolean }
 interface SolveMessage { type: "solve"; id: number; cells: number[]; limits?: { winSeconds?: number; drawSeconds?: number; limitSeconds?: number } }
 interface MctsMessage { type: "mcts"; id: number; cells: number[]; opts?: MctsOptions }
 interface BookMessage { type: "book"; id: number; cells: number[] }
@@ -96,7 +96,7 @@ function isSafari(): boolean {
     return /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
 }
 
-async function init(baseUrl: string, rows: number): Promise<void> {
+async function init(baseUrl: string, rows: number, review = false): Promise<void> {
     workerRows = rows;
     workerBaseUrl = baseUrl;
 
@@ -112,12 +112,14 @@ async function init(baseUrl: string, rows: number): Promise<void> {
             run: (i: WebAssembly.Instance) => void;
         }
     }).Go();
-    if (rows !== SMALL_BOARD_ROWS && isSafari()) {
+    if (rows !== SMALL_BOARD_ROWS && (isSafari() || review)) {
         // The default 6-row WASM table is 2^24 uint64s (~128 MiB before Go
         // overhead). Safari is prone to killing/reloading the page process on
         // that first cold allocation; use a much smaller browser table there
         // (2^20 uint64s, ~8 MiB before overhead).
-        go.env = { ...go.env, TT_BITS: SAFARI_SOLVER_TT_BITS };
+        // Review is an additional worker; cap its table at ~32 MiB, or the
+        // existing ~8 MiB Safari limit, instead of doubling the 128 MiB table.
+        go.env = { ...go.env, TT_BITS: isSafari() ? SAFARI_SOLVER_TT_BITS : '22' };
     }
     const result = await instantiate(`${baseUrl}${wasmFile}`, go.importObject);
     // main() blocks forever (select{}); do not await go.run.
@@ -218,7 +220,7 @@ async function loadSolver6BookShard(cells: number[]): Promise<boolean> {
 self.onmessage = (event: MessageEvent<InMessage>) => {
     const msg = event.data;
     if (msg.type === "init") {
-        ready = init(msg.baseUrl, msg.rows);
+        ready = init(msg.baseUrl, msg.rows, msg.review);
         ready.then(
             () => self.postMessage({ type: "ready" }),
             (err: unknown) => self.postMessage({ type: "ready", error: String(err) }),

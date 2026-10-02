@@ -79,6 +79,8 @@ export interface SolverLimits {
 interface SolverHandle {
     worker: Worker;
     ready: Promise<void>;
+    disposed: boolean;
+    dispose: () => void;
 }
 
 // One solver worker per board size; each loads its own WASM binary.
@@ -87,8 +89,8 @@ let nextRequestId = 0;
 const pending = new Map<number, { worker: Worker; resolve: (result: ResultMessage) => void }>();
 let solver6BookDepth: Promise<BookDepth | null> | null = null;
 
-function getHandle(rows: number): SolverHandle {
-    const existing = handles.get(rows);
+function getHandle(rows: number, registry = handles): SolverHandle {
+    const existing = registry.get(rows);
     if (existing) {
         return existing;
     }
@@ -103,7 +105,8 @@ function getHandle(rows: number): SolverHandle {
     });
 
     const fail = (message: string) => {
-        if (handles.get(rows)?.worker === worker) handles.delete(rows);
+        handle.disposed = true;
+        if (registry.get(rows)?.worker === worker) registry.delete(rows);
         worker.terminate();
         rejectReady(new Error(message));
         // A failure after initialization must also settle queued requests so
@@ -137,10 +140,9 @@ function getHandle(rows: number): SolverHandle {
     worker.onerror = (event) => fail(event.message || "The opponent stopped unexpectedly. Please try again.");
     worker.onmessageerror = () => fail("The opponent sent an unreadable response. Please try again.");
 
-    worker.postMessage({ type: "init", baseUrl: base, rows });
-
-    const handle: SolverHandle = { worker, ready };
-    handles.set(rows, handle);
+    const handle: SolverHandle = { worker, ready, disposed: false, dispose: () => fail('Review cancelled') };
+    registry.set(rows, handle);
+    worker.postMessage({ type: "init", baseUrl: base, rows, review: registry !== handles });
     return handle;
 }
 
@@ -201,9 +203,11 @@ async function request(
     board: Board,
     type: "solve" | "mcts" | "book" | "evaluate" | "bookEvaluate",
     extra?: { limits?: SolverLimits; opts?: MctsOptions },
+    registry = handles,
 ): Promise<ResultMessage> {
-    const handle = getHandle(board.rows);
+    const handle = getHandle(board.rows, registry);
     await handle.ready;
+    if (handle.disposed) throw new Error('Review cancelled');
     const cells = cellsOf(board);
     const id = nextRequestId++;
     const result = await new Promise<ResultMessage>((resolve) => {
@@ -219,6 +223,30 @@ async function request(
         throw new Error(result.error);
     }
     return result;
+}
+
+/** An isolated, disposable solver: review searches never queue ahead of gameplay. */
+export function createReviewSolver() {
+    const registry = new Map<number, SolverHandle>();
+    let disposed = false;
+    const evaluate = async (board: Board, bookOnly: boolean) => {
+        if (disposed) throw new Error('Review cancelled');
+        const result = await request(board, bookOnly ? 'bookEvaluate' : 'evaluate', undefined, registry);
+        if (bookOnly && (!result.fromBook || !result.moves)) return null;
+        return (result.moves ?? []).map(({ move, score }) => {
+            const [row, col] = rowColFromIndex(move);
+            return { row, col, score };
+        });
+    };
+    return {
+        book: (board: Board) => evaluate(board, true),
+        evaluate: async (board: Board) => (await evaluate(board, false)) ?? [],
+        dispose() {
+            disposed = true;
+            for (const handle of registry.values()) handle.dispose();
+            registry.clear();
+        },
+    };
 }
 
 /**

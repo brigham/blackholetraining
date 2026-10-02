@@ -19,11 +19,9 @@ interface BlackHoleGameProps {
     numericOverlay?: 'off' | 'margins' | 'cellpoints';
     canPlay?: boolean;
     suggestedCell?: string;
-    onReview?: () => void;
-    reviewLabel?: string;
 }
 
-const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNames, showUndoButton, humanPlayer, hints, hintsPending, numericOverlay, canPlay = true, suggestedCell, onReview, reviewLabel = 'Review my game'}) => {
+const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNames, showUndoButton, humanPlayer, hints, hintsPending, numericOverlay, canPlay = true, suggestedCell}) => {
     const gameOver = board.isGameOver();
     const endingProgress = useEndingProgress(board);
     const resultReady = endingProgress === 1;
@@ -117,7 +115,6 @@ const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNam
             <div className="game-actions">
                 {showUndoButton && <button type="button" onClick={handleUndo} disabled={(!canPlay && !gameOver) || board.filled === 0}>Undo move</button>}
                 {gameOver && resultReady && <button type="button" className="rematch-button" onClick={handleRestart}>Play again</button>}
-                {gameOver && resultReady && onReview && <button type="button" onClick={onReview}>{reviewLabel}</button>}
             </div>
         </section>
     );

@@ -16,7 +16,6 @@ import type {HintStage} from './progressiveHints'
 const Tutorial = lazy(() => import('./Tutorial'))
 const PuzzleMode = lazy(() => import('./PuzzleMode'))
 const Replay = lazy(() => import('./Replay'))
-const Coaching = lazy(() => import('./CoachingScreen'))
 const ModelLoader = lazy(() => import('./ModelLoader').then(module => ({default: module.ModelLoader})))
 
 type Difficulty = 'easy' | 'medium' | 'hard' | 'nightmare' | 'mcts' | 'heuristic'
@@ -55,6 +54,7 @@ export default function App() {
     const hintStage = hintRequest?.board === board ? hintRequest.stage : 0
     const setHintStage = (stage: HintStage) => setHintRequest({board, stage})
     const [numericOverlay, setNumericOverlay] = useState<'off' | 'margins' | 'cellpoints'>('off')
+    const showAllHints = hintStage === 3 || numericOverlay === 'margins'
     const [learned, setLearned] = useState(() => readFlag('black-hole:learned'))
     const [sound, setSound] = useState(() => readFlag('black-hole:sound'))
     const [shareStatus, setShareStatus] = useState('')
@@ -69,7 +69,7 @@ export default function App() {
     const {needRefresh: [needRefresh], updateServiceWorker} = useRegisterSW()
     useGameSound(board, sound && isGame)
     const humanTurn = isGame && !settings.players.includes(board.nextMove() > 0 ? 1 : 2)
-    const {hints, pending: hintsPending} = useSolverHints(board, hintStage >= 2 && humanTurn)
+    const {hints, pending: hintsPending} = useSolverHints(board, (hintStage >= 2 || numericOverlay === 'margins') && humanTurn)
     const bestCell = verifiedBestCell(board, hints, hintsPending)
     const opponent = useMemo<Opponent>(() => {
         if (settings.rows === 5) return {kind: 'solver', name: 'Perfect'}
@@ -94,7 +94,7 @@ export default function App() {
     }, [board, settings])
     useEffect(() => {
         const title = page === 'play' ? 'Play' : page === 'learn' ? 'Learn to play' : page === 'puzzles' || page === 'puzzle' ? 'Puzzles'
-            : page === 'replay' ? 'Replay' : page === 'review' ? 'Game review' : page === 'explore' ? 'Explore' : page === 'rules' ? 'How to play' : ''
+            : page === 'replay' || page === 'review' ? 'Game review' : page === 'explore' ? 'Explore' : page === 'rules' ? 'How to play' : ''
         document.title = title ? `${title} · Black Hole` : 'Black Hole · Twenty pieces. One empty space.'
         document.getElementById('main')?.focus({preventScroll: true})
         window.scrollTo({top: 0})
@@ -165,19 +165,16 @@ export default function App() {
                 </> : page === 'learn' ? <Tutorial onFinish={finishLesson}/>
                     : page === 'puzzles' ? <PuzzleMode onExit={() => navigate('')}/>
                     : page === 'puzzle' ? (sharedBoard ? <PuzzleMode key={payload} sharedBoard={sharedBoard} onExit={() => navigate('')}/> : <InvalidLink/>)
-                    : page === 'replay' ? (sharedBoard ? <Replay key={payload} board={sharedBoard} onBack={() => navigate('')} onPlay={() => resumable ? navigate('play') : startGame()}/> : <InvalidLink/>)
-                    : page === 'review' ? (sharedBoard?.isGameOver() ? <Coaching key={route} board={sharedBoard} players={reviewPlayers}
-                        onBack={() => navigate(board.isGameOver() && encodeBoard(board) === reviewPayload ? 'play' : `replay/${reviewPayload}`)}
-                        onPlay={() => startGame()}/> : <InvalidLink/>)
+                    : page === 'replay' || page === 'review' ? (sharedBoard ? <Replay key={route} board={sharedBoard} players={page === 'review' ? reviewPlayers : undefined}
+                        onBack={() => navigate(board.filled > 0 && encodeBoard(board) === encodeBoard(sharedBoard) ? 'play' : '')}
+                        onPlay={() => resumable ? navigate('play') : startGame()}/> : <InvalidLink/>)
                     : page === 'play' ? <section className="play-screen" aria-label="Play Black Hole">
                         <div className="play-heading"><a className="back-link" href="#/">← Home</a><p className="eyebrow">{settings.players.length === 0 ? 'Pass & play' : settings.players.length === 2 ? 'Watch a game' : `${opponentName} · Practice`}</p><button className="icon-button" aria-pressed={sound} onClick={toggleSound}>{sound ? 'Sound on' : 'Sound off'}</button></div>
                         {!learned && board.filled < 3 && <div className="first-game-tip">The last empty space swallows its neighbors. <a href="#/learn">Quick lesson</a><button className="text-button" aria-label="Dismiss introduction" onClick={() => {setLearned(true); writeFlag('black-hole:learned', true)}}>Got it</button></div>}
                         <BlackHoleGame board={board} setBoard={setBoard} playerNames={playerNames}
                             showUndoButton={false}
-                            onReview={() => navigate(`review/${settings.players.length === 1 ? settings.players[0] === 1 ? '2' : '1' : 'both'}/${encodeBoard(board)}`)}
-                            reviewLabel={settings.players.length === 1 ? 'Review my game' : 'Review this game'}
                             humanPlayer={settings.players.length === 1 ? settings.players[0] === 1 ? 2 : 1 : undefined}
-                            hints={hintStage === 3 ? hints : undefined} hintsPending={hintStage === 3 && hintsPending} suggestedCell={hintStage === 2 ? bestCell : undefined} numericOverlay={hintStage === 3 ? 'margins' : numericOverlay === 'margins' ? 'off' : numericOverlay} canPlay={humanTurn && !board.isGameOver()}/>
+                            hints={showAllHints ? hints : undefined} hintsPending={showAllHints && hintsPending} suggestedCell={hintStage === 2 ? bestCell : undefined} numericOverlay={hintStage === 3 ? 'margins' : numericOverlay} canPlay={humanTurn && !board.isGameOver()}/>
                         {settings.players.length > 0 && !board.isGameOver() && <div className="opponent-status"><ModelLoader key={`${settings.rows}-${settings.difficulty}`} board={board} setBoard={setBoard} players={settings.players} opponent={opponent} solverLimits={SOLVER_LIMITS}/></div>}
                         <div className="game-toolbar">
                             {settings.players.length < 2 && <button className="secondary" disabled={(!humanTurn && !board.isGameOver()) || board.filled === 0} onClick={() => {
@@ -187,12 +184,12 @@ export default function App() {
                                 setShareStatus('')
                             }}>Undo move</button>}
                             {!board.isGameOver() && settings.players.length < 2 && <button className="secondary" aria-pressed={hintStage > 0} onClick={() => setHintStage(hintStage ? 0 : 1)}>{hintStage ? 'Hide hint' : 'Hint'}</button>}
-                            {board.filled > 0 && <><button className="secondary" onClick={() => navigate(`replay/${encodeBoard(board)}`)}>Review moves</button><button className="secondary" onClick={() => void shareGame()}>Share game</button></>}
+                            {board.filled > 0 && <><button className="secondary" onClick={() => navigate(`review/${settings.players.length === 1 ? settings.players[0] === 1 ? '2' : '1' : 'both'}/${encodeBoard(board)}`)}>Review game</button><button className="secondary" onClick={() => void shareGame()}>Share game</button></>}
                             <a className="button text-button" href="#/setup">New game options</a>
                         </div>
                         <p className="share-status" role="status">{shareStatus}</p>
                         <HintPanel board={board} stage={hintStage} onStage={setHintStage} pending={hintsPending} bestCell={bestCell} available={humanTurn}/>
-                        <details className="analysis-options"><summary>Board overlays</summary><label htmlFor="overlay">Show on empty spaces</label><select id="overlay" value={numericOverlay === 'margins' && hintStage !== 3 ? 'off' : numericOverlay} onChange={event => {const value = event.target.value as typeof numericOverlay; setNumericOverlay(value); if (value === 'margins') setHintStage(3)}}><option value="off">No numbers</option><option value="margins">Final margin with perfect play</option><option value="cellpoints">Points at risk around each space</option></select><p>Points at risk compares the adjacent totals. On touch screens, tap once to preview and again to place.</p></details>
+                        <details className="analysis-options"><summary>Board overlays</summary><label htmlFor="overlay">Show on empty spaces</label><select id="overlay" value={numericOverlay} onChange={event => setNumericOverlay(event.target.value as typeof numericOverlay)}><option value="off">No numbers</option><option value="margins">Final margin with perfect play</option><option value="cellpoints">Points at risk around each space</option></select><p>Points at risk compares the adjacent totals. On touch screens, tap once to preview and again to place.</p></details>
                     </section>
                     : page === 'setup' ? <section className="setup-screen panel">
                         <p className="eyebrow">Make yourself at home</p><h1>Your next game.</h1><p>Pick an opponent, or share the board with a friend.</p>

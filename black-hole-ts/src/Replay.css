@@ -12,4 +12,24 @@
 .replay-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; }
 .replay-blue { color: #4da3ff; }.replay-orange { color: #ff8a3d; }
 .replay-share-status { min-height: 1.5em; color: #bac7dc; font-size: .9rem; }
+.replay-actions button:disabled { opacity: .4; cursor: default; }
+.review-timeline { position: relative; margin: 20px 16px 0; padding-bottom: 38px; }
+.review-timeline label { display: block; text-align: left; color: var(--text); font-size: .85rem; }
+.review-timeline input { display: block; width: 100%; height: 44px; margin: 0; accent-color: #ffd166; }
+.review-markers { position: absolute; bottom: 0; left: 8px; right: 8px; height: 40px; }
+.review-marker { position: absolute; transform: translateX(-50%); width: 24px; height: 40px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.review-marker.margin { color: #ffd166; font-size: .7rem; }
+.review-marker.outcome { color: #ff8a75; font-size: 1rem; }
+.review-marker[aria-pressed="true"] span { outline: 2px solid currentColor; outline-offset: 4px; border-radius: 2px; }
+.review-marker:focus-visible { outline: 2px solid #ffd166; outline-offset: 1px; border-radius: 6px; }
+.review-legend, .review-progress { color: var(--text); font-size: .85rem; line-height: 1.5; }
+.review-legend { margin: 4px 0 16px; }
+.review-progress { min-height: 3em; }
+.review-scope { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.review-scope input { accent-color: #ffd166; }
+.review-decision { margin: 20px 0; text-align: left; }
+.review-practice { display: flex; flex-direction: column; gap: 18px; margin-bottom: 24px; }
+.review-practice .coaching-intro { text-align: left; }
+.review-practice button { min-height: 44px; }
+.replay-screen .board { margin-inline: auto; }
 @media (max-width: 380px) { .replay-controls { gap: 4px; }.replay-controls button { padding: 8px; } }
