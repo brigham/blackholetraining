@@ -2,6 +2,8 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { execSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 
 // Git short SHA so each telemetry record ties to the exact deployed build
 // (and thus the exact model files). Falls back to 'dev' outside a git checkout.
@@ -12,6 +14,16 @@ function gitVersion(): string {
     return 'dev'
   }
 }
+
+// Stable public filenames need a content-derived cache version when artifacts
+// are rebuilt. Hash actual bytes rather than the git revision (dirty builds and
+// downloaded books can differ while the revision stays the same).
+const runtimeDigest = createHash('sha256')
+for (const filename of ['solver.wasm', 'solver6.wasm', 'wasm_exec.js', 'smallgame_book.jsonl']) {
+  runtimeDigest.update(filename)
+  runtimeDigest.update(readFileSync(new URL(`./public/${filename}`, import.meta.url)))
+}
+const runtimeCacheName = `ai-runtime-${runtimeDigest.digest('hex').slice(0, 16)}`
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -28,13 +40,13 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'prompt',
-      includeAssets: ['favicon.svg', 'icons.svg', 'solver.wasm', 'wasm_exec.js', 'smallgame_book.jsonl'],
+      includeAssets: ['favicon.svg', 'icons.svg', 'wasm_exec.js'],
       manifest: {
-        name: 'Black Hole AI',
+        name: 'Black Hole',
         short_name: 'Black Hole',
-        description: 'A strategic board game played against a reinforcement learning AI.',
-        theme_color: '#000000',
-        background_color: '#000000',
+        description: 'Twenty pieces. One empty space. Keep your biggest numbers out of the black hole.',
+        theme_color: '#05060f',
+        background_color: '#05060f',
         display: 'standalone',
         icons: [
           {
@@ -56,19 +68,19 @@ export default defineConfig({
         ]
       },
       workbox: {
-        // Models and ONNX Runtime WASM are fetched and cached on first use.
-        // Solver assets listed in includeAssets remain explicitly precached.
+        // Solver binaries, models and the five-row book load on first use.
+        // Visiting the homepage should not download either solver or book.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,jsonl}'],
-        globIgnores: ['**/books/solver6/*.jsonl', '**/solver6_book.jsonl'],
+        globIgnores: ['**/books/solver6/*.jsonl', '**/solver6_book.jsonl', '**/smallgame_book.jsonl'],
         runtimeCaching: [
           {
-            urlPattern: /\.(?:ort|wasm)$/,
+            urlPattern: /(?:\.(?:ort|wasm)|\/smallgame_book\.jsonl)$/,
             handler: 'CacheFirst',
             options: {
-              cacheName: 'ai-runtime-v1',
+              cacheName: runtimeCacheName,
               expiration: {
-                // Four model files plus the ONNX Runtime WASM binary.
-                maxEntries: 5,
+                // Four models, ONNX runtime, two solvers and the five-row book.
+                maxEntries: 8,
                 purgeOnQuotaError: true,
               },
             },
@@ -89,8 +101,9 @@ export default defineConfig({
             },
           },
         ],
-        // Keep the explicitly precached solver WASM below Workbox's size cap.
-        maximumFileSizeToCacheInBytes: 30 * 1024 * 1024,
+        // Catch accidentally bundled large files instead of downloading them
+        // during service worker installation. Runtime assets are excluded.
+        maximumFileSizeToCacheInBytes: 2 * 1024 * 1024,
       }
     })
   ],

@@ -1,187 +1,72 @@
-.game-container {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    font-family: sans-serif;
-    margin-top: 2rem;
-}
+.black-hole-game { width: min(100%, 640px); margin: 0 auto; color: #eef0fa; }
+.player-panels { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.player-panel { display: flex; flex-direction: column; gap: 5px; padding: 14px; border: 1px solid #273049; border-radius: 16px; background: #101525a6; min-width: 0; }
+.player-panel-1 { --player-color: #4da3ff; } .player-panel-2 { --player-color: #ff8a3d; }
+.active-player { border-color: var(--player-color); box-shadow: 0 0 22px color-mix(in srgb, var(--player-color) 12%, transparent); }
+.player-label { font-size: .68rem; letter-spacing: .12em; color: var(--player-color); font-weight: 800; }
+.player-panel strong { overflow-wrap: anywhere; }
+.safe-score { color: #a7aec8; font-size: .8rem; } .safe-score b { color: #eef0fa; margin-left: 4px; }
+.piece-tray { display: flex; gap: 3px; flex-wrap: wrap; margin-top: 4px; }
+.piece-tray span { color: var(--player-color); font-size: .65rem; border: 1px solid #39405b; border-radius: 50%; width: 19px; height: 19px; display: grid; place-items: center; }
+.piece-tray .piece-used { opacity: .3; background: var(--player-color); color: #05060f; }
+.turn-banner { min-height: 100px; display: flex; justify-content: center; align-items: center; gap: 14px; padding: 16px 0; }
+.turn-banner h2 { font-size: clamp(1.2rem, 4vw, 1.8rem); margin: 2px 0; color: #eef0fa; }
+.turn-banner:has(> .turn-eyebrow) { flex-direction: column; gap: 2px; text-align: center; }
+.turn-banner p { color: #a7aec8; margin: 4px 0; font-size: .85rem; }
+.turn-eyebrow { font-size: .7rem; color: #a7aec8; letter-spacing: .1em; }
+.next-piece { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; color: #05060f; font-size: 1.5rem; font-weight: 800; }
+.next-piece-1 { background: #4da3ff; } .next-piece-2 { background: #ff8a3d; }
+.board { --cell-size: min(60px, calc((100vw - 76px) / var(--board-rows) - 6px)); --pitch: calc(var(--cell-size) + 8px); isolation: isolate; position: relative; display: flex; flex-direction: column; align-items: center; width: fit-content; max-width: 100%; margin: 14px auto 0; padding: 20px 12px 14px; }
+.board::before { content: ''; position: absolute; z-index: -1; inset: -14px -20px -10px; clip-path: polygon(50% 0, 100% 100%, 0 100%); background: linear-gradient(180deg, #22325170, #14203870); }
+.board-row { display: flex; justify-content: center; gap: 8px; margin-top: calc(var(--pitch) * .8660254 - var(--cell-size)); }
+.board-row:first-child { margin-top: 0; }
+.board .cell { position: relative; width: var(--cell-size); height: var(--cell-size); min-width: 0; min-height: 0; padding: 0; margin: 0; border-radius: 50%; display: flex; justify-content: center; align-items: center; font-size: clamp(1rem, 4.2vw, 1.55rem); font-weight: 850; line-height: 1; user-select: none; border: 1px solid transparent; color: #071020; transition: transform .18s, opacity .25s; }
+.board .cell:disabled { cursor: default; opacity: 1; }
+.board .cell.empty { background: #080d1d; border: 1px solid #52617e; box-shadow: inset 0 2px 8px #0009; color: #eef0fa; cursor: pointer; }
+.board .cell.empty:disabled { cursor: default; }
+.board .cell.empty:not(:disabled):hover { border-color: #ffd166; transform: scale(1.06); }
+.board .cell:focus-visible { outline: 3px solid #ffd166; outline-offset: 3px; }
+.board .cell.player1 { background: radial-gradient(circle at 35% 25%, #90c8ff, #4da3ff 55%, #2471cc); box-shadow: 0 3px 8px #0008, inset 0 1px 1px #ffffff70; }
+.board .cell.player2 { background: radial-gradient(circle at 35% 25%, #ffc58d, #ff8a3d 55%, #b7501a); box-shadow: 0 3px 8px #0008, inset 0 1px 1px #ffffff70; }
+.piece-marker { position: absolute; bottom: 4px; font-size: .46rem; opacity: .8; }
+.board .cell.latest-move { outline: 2px solid #eef0fa; outline-offset: 3px; }
+.board .cell.preview { opacity: .65; }
+.board .cell.black-hole { background: radial-gradient(circle, #000 54%, #211006 72%, #ff8a3d 87%, #ffd166 97%); box-shadow: 0 0 20px #ff8a3d55, inset 0 0 12px #000; border: 1px solid #ffd166; z-index: 2; animation: hole-open .9s ease-out; }
+.board .cell.black-hole::after { content: ''; position: absolute; width: 145%; height: 34%; border: 2px solid #ffd166; border-radius: 50%; transform: rotate(-22deg); box-shadow: 0 0 10px #ff8a3d88; pointer-events: none; }
+.board .cell.sucked-in { opacity: .35; transform: scale(.78); text-decoration: line-through; animation: swallowed 1.2s ease-in-out; }
+.board .hint { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.board .hint-result { font-size: clamp(.9rem, 3.5vw, 1.4rem); }
+.board .hint-value { font-size: .65rem; }
+.board .hint-w { color: #82e6b8; } .board .hint-d { color: #ffd166; } .board .hint-l { color: #ff9696; }
+.board .hint-pending { color: #8a90ab; animation: hint-pulse 1s infinite; }
+.board .cell-value-player1 { color: #4da3ff; } .board .cell-value-player2 { color: #ff8a3d; } .board .cell-value-equal { color: #eef0fa; }
+.black-hole-game .board-caption { text-align: center; color: #a7aec8; font-size: .8rem; margin: 24px 0 12px; }
+.safe-explanation { max-width: 400px; margin: 0 auto; color: #a7aec8; font-size: .8rem; text-align: center; }
+.safe-explanation summary { cursor: pointer; color: #c8cde0; }
+.safe-explanation p { line-height: 1.55; }
+.game-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 16px 0; }
+.game-actions .rematch-button { background: #ffd166; color: #05060f; }
+@keyframes hole-open { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes swallowed { 0%, 25% { opacity: 1; transform: translate(0, 0) scale(1); } 70%, 80% { opacity: 0; transform: translate(var(--swallow-x), var(--swallow-y)) scale(.1); } 81% { opacity: 0; transform: translate(0, 0) scale(.78); } 100% { opacity: .35; transform: translate(0, 0) scale(.78); } }
+@keyframes hint-pulse { 50% { opacity: .35; } }
+@media (max-width: 380px) { .player-panel { padding: 10px; } .piece-tray { gap: 2px; } .piece-tray span { width: 16px; height: 16px; } }
+@media (prefers-reduced-motion: reduce) { .board .cell, .board .cell.black-hole, .board .cell.sucked-in, .board .hint-pending { animation: none; transition: none; } }
 
-.game-info {
-    margin-bottom: 2rem;
-    text-align: center;
+.game-actions:empty { display: none; }
+@media (max-width: 440px) {
+    .player-panels { gap: 8px; }
+    .player-panel { padding: 9px 10px; gap: 2px; border-radius: 12px; }
+    .player-panel strong { font-size: .88rem; }
+    .player-label { font-size: .6rem; }
+    .safe-score { font-size: .72rem; }
+    .piece-tray { margin-top: 2px; }
+    .turn-banner { min-height: 76px; padding: 10px 0; }
+    .next-piece { width: 42px; height: 42px; font-size: 1.3rem; }
+    .black-hole-game .board-caption { margin-top: 18px; font-size: .72rem; }
 }
-
-.scores {
-    font-size: 1.2rem;
-    font-weight: 500;
-}
-
-.scores p {
-    margin: 4px 0;
-}
-
-.winner {
-    color: #f1c40f;
-    font-weight: bold;
-    font-size: 1.5rem;
-    margin-bottom: 10px;
-}
-
-.board {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px; /* Spacing between rows */
-}
-
-.board-row {
-    display: flex;
-    justify-content: center;
-    gap: 8px; /* Spacing between cells in a row */
-}
-
-.cell {
-    width: 60px;
-    height: 60px;
-    border-radius: 50%;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    font-size: 1.5rem;
-    font-weight: bold;
-    cursor: default;
-    user-select: none;
-    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-    transition: transform 0.1s ease-in-out, background-color 0.2s, opacity 0.5s;
-    color: white;
-}
-
-.cell.empty {
-    background-color: #ecf0f1;
-    color: transparent;
-    cursor: pointer;
-    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.1);
-}
-
-.cell.empty:hover {
-    background-color: #bdc3c7;
-    transform: scale(1.05);
-}
-
-.cell.empty.disabled {
-    cursor: default;
-    pointer-events: none;
-}
-
-.cell.empty.disabled:hover {
-    background-color: #ecf0f1;
-    transform: none;
-}
-
-/* Solver hint badges: W/D/L for win/draw/loss under perfect play, with the
-   perfect-play margin in small text beneath (omitted on a draw). */
-.cell .hint {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    line-height: 1;
-}
-
-.cell .hint-result {
-    font-size: 1.5rem;
-    font-weight: bold;
-}
-
-.cell .hint-value {
-    font-size: 0.7rem;
-    font-weight: bold;
-}
-
-.hint-w { color: #27ae60; } /* green: can win */
-.hint-d { color: #b7950b; } /* amber: draw at best */
-.hint-l { color: #c0392b; } /* red: guaranteed loss */
-
-/* Placeholder shown on a cell whose hint is still being computed during a slow
-   live search; the overlay fills these in one by one as each cell resolves. */
-.cell .hint-pending {
-    font-size: 1.5rem;
-    font-weight: bold;
-    color: #95a5a6; /* grey: not yet known */
-    animation: hint-pending-pulse 1s ease-in-out infinite;
-}
-
-@keyframes hint-pending-pulse {
-    0%, 100% { opacity: 0.25; }
-    50% { opacity: 0.8; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .cell .hint-pending { animation: none; opacity: 0.5; }
-}
-
-.cell.player1 {
-    background-color: #e74c3c; /* Red for player 1 (positive values) */
-}
-
-.cell.player2 {
-    background-color: #3498db; /* Blue for player 2 (negative values) */
-}
-
-.cell.black-hole {
-    background-color: #000;
-    box-shadow: 0 0 15px 5px rgba(0,0,0,0.8), inset 0 0 20px rgba(255,255,255,0.2);
-    color: transparent;
-}
-
-.cell.sucked-in {
-    opacity: 0.2;
-    transform: scale(0.8);
-    box-shadow: none;
-    text-decoration: line-through;
-}
-
-button {
-    padding: 10px 20px;
-    font-size: 1rem;
-    border: none;
-    border-radius: 5px;
-    background-color: #2ecc71;
-    color: white;
-    cursor: pointer;
-    transition: background-color 0.2s;
-    margin-top: 1rem;
-}
-
-button:hover {
-    background-color: #27ae60;
-}
-
-/* Styles for cell point value cheat inside empty cells */
-.cell.empty .cell-value-centered {
-    font-size: 1.5rem;
-    font-weight: bold;
-}
-
-.cell-value-player1 {
-    color: #e74c3c !important;
-}
-
-.cell-value-player2 {
-    color: #3498db !important;
-}
-
-.cell-value-equal {
-    color: #000000 !important;
-}
-
-/* Styling for preview tiles */
-.cell.preview {
-    opacity: 0.6;
-    animation: preview-pulse 1.5s ease-in-out infinite;
-    box-shadow: 0 0 10px 3px var(--accent-border);
-}
-
-@keyframes preview-pulse {
-    0%, 100% { opacity: 0.5; transform: scale(1.0); }
-    50% { opacity: 0.8; transform: scale(1.03); }
-}
+.board .cell.newly-safe::after { content: ''; position: absolute; inset: -5px; border: 2px solid #ffd166; border-radius: 50%; pointer-events: none; opacity: 0; animation: safe-ring .85s ease-out; }
+.board .cell.suggested-cell { outline: 3px solid #ffd166; outline-offset: 3px; box-shadow: 0 0 20px #ffd16633; }
+.board .cell.suggested-cell::before { content: '★'; font-size: .85rem; color: #ffd166; position: absolute; top: -7px; right: -4px; background: #05060f; border-radius: 50%; padding: 2px; }
+.game-announcement { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+@keyframes safe-ring { 0% { opacity: 0; transform: scale(.9); } 25% { opacity: 1; } 100% { opacity: 0; transform: scale(1.25); } }
+@media (prefers-reduced-motion: reduce) { .board .cell.newly-safe::after { animation: none; } }

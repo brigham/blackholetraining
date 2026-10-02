@@ -3,6 +3,7 @@ import {Board} from './black_hole_game';
 import type {Hint} from './useSolverHints';
 import './BlackHole.css';
 import BoardView from './BoardView';
+import {useEndingProgress} from './useGamePresentation';
 
 interface BlackHoleGameProps {
     board: Board;
@@ -15,15 +16,17 @@ interface BlackHoleGameProps {
     /** A live hint search is in progress; show placeholders on unresolved cells. */
     hintsPending?: boolean;
     /** Which numeric overlay to show on empty cells. */
-    numericOverlay?: 'off' | 'margins' | 'cellpoints' | 'selfharm';
+    numericOverlay?: 'off' | 'margins' | 'cellpoints';
     canPlay?: boolean;
+    suggestedCell?: string;
+    onReview?: () => void;
+    reviewLabel?: string;
 }
 
-const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNames, showUndoButton, humanPlayer, hints, hintsPending, numericOverlay, canPlay = true}) => {
-    const getPlayer1Name = () => `${playerNames[0]} (Red)`;
-    const getPlayer2Name = () => `${playerNames[1]} (Blue)`;
-
+const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNames, showUndoButton, humanPlayer, hints, hintsPending, numericOverlay, canPlay = true, suggestedCell, onReview, reviewLabel = 'Review my game'}) => {
     const gameOver = board.isGameOver();
+    const endingProgress = useEndingProgress(board);
+    const resultReady = endingProgress === 1;
 
     const handleCellClick = (row: number, col: number) => {
         if (!canPlay || gameOver || board.at(row, col) !== 0) {
@@ -58,66 +61,65 @@ const BlackHoleGame: React.FC<BlackHoleGameProps> = ({board, setBoard, playerNam
         setBoard(target);
     }
 
-    const scores: { player1: number, player2: number } | null = (() => {
-        try {
-            return board.scores();
-        } catch {
-            return null;
-        }
-    })();
-
-    const scoreDisplay = scores
-        ? (
-            <div className="scores">
-                <p>{getPlayer1Name()}: {scores.player1}</p>
-                <p>{getPlayer2Name()}: {scores.player2}</p>
-            </div>
-        )
-        : (
-            <div className="scores">
-                <p>{getPlayer1Name()}: N/A</p>
-                <p>{getPlayer2Name()}: N/A</p>
-            </div>
-        );
-
-    let winnerDisplay = null;
-    if (gameOver && scores) {
-        if (scores.player1 > scores.player2) {
-            winnerDisplay = <div className="winner">{getPlayer1Name()} Wins!</div>;
-        } else if (scores.player2 > scores.player1) {
-            winnerDisplay = <div className="winner">{getPlayer2Name()} Wins!</div>;
-        } else {
-            winnerDisplay = <div className="winner">It's a Tie!</div>;
+    // Calculate kept points directly so this display is consistent for both
+    // normal boards and saved positions using sparse scoring.
+    const scores = {player1: 0, player2: 0};
+    for (let row = 0; row < board.rows; row++) {
+        for (let col = 0; col <= row; col++) {
+            const value = board.at(row, col);
+            if (value !== 0 && board.isSafe(row, col)) {
+                if (value > 0) scores.player1 += value;
+                else scores.player2 += Math.abs(value);
+            }
         }
     }
 
     const nextValue = board.nextMove();
-    const nextPlayer = nextValue > 0 ? getPlayer1Name() : getPlayer2Name();
+    const nextIndex = nextValue > 0 ? 0 : 1;
+    const totalPieces = [Math.ceil((board.cellCount - 1) / 2), Math.floor((board.cellCount - 1) / 2)];
+    const placedPieces = [Math.ceil(board.filled / 2), Math.floor(board.filled / 2)];
+    const losses = [0, 0];
+    if (gameOver) {
+        for (let row = 0; row < board.rows; row++) {
+            for (let col = 0; col <= row; col++) {
+                const value = board.at(row, col);
+                if (value !== 0 && !board.isSafe(row, col)) losses[value > 0 ? 0 : 1] += Math.abs(value);
+            }
+        }
+    }
+    const margin = Math.abs(scores.player1 - scores.player2);
+    const result = scores.player1 === scores.player2 ? "It's a draw" : `${playerNames[scores.player1 > scores.player2 ? 0 : 1]} ${playerNames[scores.player1 > scores.player2 ? 0 : 1] === 'You' ? 'win' : 'wins'} by ${margin}`;
 
     return (
-        <>
-            <div className="game-info">
-                {gameOver ? (
-                    <div>
-                        <h2>Game Over!</h2>
-                        {winnerDisplay}
-                        {scoreDisplay}
-                        <button onClick={handleRestart}>Play Again</button>
+        <section className="black-hole-game" aria-label="Black Hole game">
+            <div className="player-panels">
+                {playerNames.map((name, index) => (
+                    <div key={index} className={`player-panel player-panel-${index + 1}${!gameOver && nextIndex === index ? ' active-player' : ''}`}>
+                        <span className="player-label">{index === 0 ? 'I · BLUE' : 'II · ORANGE'}</span>
+                        <strong>{name}</strong>
+                        <span className="safe-score">{gameOver ? 'Points kept' : 'Safe points'} <b>{Math.round((index === 0 ? scores.player1 : scores.player2) * (gameOver ? endingProgress : 1))}</b></span>
+                        <div className="piece-tray" aria-label={`${placedPieces[index]} of ${totalPieces[index]} pieces placed`}>
+                            {Array.from({length: totalPieces[index]}, (_, piece) => <span key={piece} className={piece < placedPieces[index] ? 'piece-used' : ''}>{piece + 1}</span>)}
+                        </div>
                     </div>
-                ) : (
-                    <div>
-                        <h3>Next Move: {Math.abs(nextValue)} - {nextPlayer}</h3>
-                        {scoreDisplay}
-                    </div>
-                )}
+                ))}
             </div>
-            {showUndoButton &&
-                // canPlay is false once the game is over, but undo must still
-                // work then (taking back the final move); it's only unsafe
-                // mid-AI-turn, which game-over isn't.
-                <><button onClick={handleUndo} disabled={(!canPlay && !gameOver) || board.filled === 0}>Undo</button></>}
-            <BoardView board={board} onCellClick={handleCellClick} hints={hints} hintsPending={hintsPending} numericOverlay={numericOverlay} canPlay={canPlay}/>
-        </>
+            <div className="turn-banner" aria-live={gameOver ? 'off' : 'polite'} aria-atomic="true">
+                {gameOver ? <><span className="turn-eyebrow">THE BLACK HOLE HAS OPENED</span><h2>{resultReady ? result : endingProgress > 0 ? 'Counting the points…' : 'Into the black hole…'}</h2><p aria-hidden={!resultReady}>{playerNames[0]} lost {Math.round(losses[0] * endingProgress)} · {playerNames[1]} lost {Math.round(losses[1] * endingProgress)}</p></> : <>
+                    <span className={`next-piece next-piece-${nextIndex + 1}`} aria-hidden="true">{Math.abs(nextValue)}</span>
+                    <div><span className="turn-eyebrow">{canPlay ? humanPlayer === undefined ? `${playerNames[nextIndex]}'s turn` : 'Your turn' : `${playerNames[nextIndex]} is thinking`}</span><h2>{canPlay ? `Place ${Math.abs(nextValue)}` : 'Finding a move…'}</h2></div>
+                </>}
+            </div>
+            <span className="game-announcement" role="status" aria-live="polite" aria-atomic="true">{gameOver && resultReady ? `${result}. ${playerNames[0]} kept ${scores.player1} and lost ${losses[0]}. ${playerNames[1]} kept ${scores.player2} and lost ${losses[1]}.` : ''}</span>
+            <BoardView board={board} onCellClick={handleCellClick} hints={hints} hintsPending={hintsPending} numericOverlay={numericOverlay} canPlay={canPlay} suggestedCell={suggestedCell}/>
+            <p className="board-caption">{gameOver ? 'Dimmed pieces were swallowed. The remaining pieces are safe.' : 'One space stays empty. Its neighbors will be swallowed.'}</p>
+            <details className="safe-explanation"><summary>What are safe points?</summary><p>A piece is safe once all its neighboring spaces are filled. It can no longer fall into the black hole. Keep more points than your opponent to win.</p></details>
+            <div className="game-actions">
+                {showUndoButton && <button type="button" onClick={handleUndo} disabled={(!canPlay && !gameOver) || board.filled === 0}>Undo move</button>}
+                {gameOver && resultReady && <button type="button" className="rematch-button" onClick={handleRestart}>Play again</button>}
+                {gameOver && resultReady && onReview && <button type="button" onClick={onReview}>{reviewLabel}</button>}
+            </div>
+        </section>
     );
 };
 

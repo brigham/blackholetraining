@@ -1,374 +1,223 @@
-import {useEffect, useMemo, useRef, useState} from 'react'
+import {lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore} from 'react'
 import {useRegisterSW} from 'virtual:pwa-register/react'
 import './App.css'
-import BlackHoleGame from "./BlackHole.tsx";
-import {Board, DEFAULT_BOARD_ROWS} from './black_hole_game';
-import {ModelLoader} from "./ModelLoader";
-import Tutorial from "./Tutorial";
-import PuzzleMode from './PuzzleMode';
-import {type Opponent} from "./modelService";
-import {buildGameRecord, submitLoss} from "./telemetry";
-import {useSolverHints} from "./useSolverHints";
-import {clearInProgressGame, loadInProgressGame, saveInProgressGame} from "./gamePersistence";
+import BlackHoleGame from './BlackHole'
+import BoardView from './BoardView'
+import {Board} from './black_hole_game'
+import type {Opponent} from './modelService'
+import {useSolverHints} from './useSolverHints'
+import {clearInProgressGame, loadInProgressGame, saveInProgressGame} from './gamePersistence'
+import {decodeBoard, encodeBoard, shareBoard} from './shareLinks'
+import {useGameSound} from './useGameSound'
+import HintPanel from './HintPanel'
+import {verifiedBestCell} from './progressiveHints'
+import type {HintStage} from './progressiveHints'
 
-type Page = 'START' | 'SETUP' | 'TUTORIAL' | 'GAME' | 'PUZZLES';
+const Tutorial = lazy(() => import('./Tutorial'))
+const PuzzleMode = lazy(() => import('./PuzzleMode'))
+const Replay = lazy(() => import('./Replay'))
+const Coaching = lazy(() => import('./CoachingScreen'))
+const ModelLoader = lazy(() => import('./ModelLoader').then(module => ({default: module.ModelLoader})))
 
-type ConfigureOptions = { 'destination': Page };
+type Difficulty = 'easy' | 'medium' | 'hard' | 'nightmare' | 'mcts' | 'heuristic'
+type Settings = {rows: number; difficulty: Difficulty; players: (1 | 2)[]}
+const SOLVER_LIMITS = {winSeconds: 10, drawSeconds: 20, limitSeconds: 30}
+const LEVELS: {id: Difficulty; label: string; description: string}[] = [
+    {id: 'easy', label: 'Easy', description: 'Room to experiment and learn the board.'},
+    {id: 'medium', label: 'Medium', description: 'A thoughtful opponent for your next game.'},
+    {id: 'hard', label: 'Hard', description: 'A tougher test of every placement.'},
+]
+function readFlag(key: string) {
+    try { return localStorage.getItem(key) === 'true' } catch { return false }
+}
+function writeFlag(key: string, value: boolean) {
+    try { localStorage.setItem(key, String(value)) } catch { /* Storage is optional. */ }
+}
+function subscribeRoute(callback: () => void) {
+    window.addEventListener('hashchange', callback)
+    return () => window.removeEventListener('hashchange', callback)
+}
+function navigate(path: string) { window.location.hash = `/${path}` }
+function initialDifficulty(id?: string): Difficulty {
+    if (['easy', 'medium', 'hard', 'nightmare', 'mcts', 'heuristic'].includes(id ?? '')) return id as Difficulty
+    return 'easy'
+}
+const HERO_BOARD = [[5, 0], [5, 5], [0, 0], [4, 2], [3, 0], [2, 2], [5, 2], [3, 3], [2, 0], [4, 3], [4, 0], [5, 4]]
+    .reduce((board, [row, col]) => board.play(row, col), new Board())
 
-const SMALL_BOARD_ROWS = 5;
-// Classic Konami code; keyboard-only, so touch devices unlock the same menu
-// by entering XYZZY as their player name instead.
-const KONAMI_CODE = [
-    'ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown',
-    'ArrowLeft', 'ArrowRight', 'KeyB', 'KeyA', 'Enter',
-];
-
-function App() {
-    const [restoredGame] = useState(loadInProgressGame);
-    const [boardSize, setBoardSize] = useState<number>(restoredGame?.board.rows ?? DEFAULT_BOARD_ROWS);
-    const [board, setBoard] = useState(() => restoredGame?.board ?? new Board(DEFAULT_BOARD_ROWS));
-    const [page, setPage] = useState<Page>('START');
-    const [aiPlayers, setAiPlayers] = useState<(1 | 2)[]>(restoredGame?.aiPlayers ?? [2]);
-    const [playerName, setPlayerName] = useState(restoredGame?.playerName ?? 'Player');
-    const [sawTutorial, setSawTutorial] = useState(Boolean(restoredGame));
-    const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'heuristic' | 'medium' | 'hard' | 'nightmare' | 'mcts'>(() => {
-        if (restoredGame) {
-            const id = restoredGame.selectedModelId;
-            if (id === 'easy' || id === 'heuristic' || id === 'medium' || id === 'hard' || id === 'nightmare' || id === 'mcts') {
-                return id;
-            }
-            if (restoredGame.useBookOpponent) {
-                return 'hard';
-            }
-            if (id === 'v0') return 'easy';
-            if (id === 'v12') return 'medium';
-            if (id === 'v30') return 'hard';
-            if (id === 'gen2_26_v2aa') return 'nightmare';
-        }
-        return 'medium';
-    });
-    const [allowUndo, setAllowUndo] = useState(restoredGame?.allowUndo ?? false);
-    const [showHints, setShowHints] = useState(restoredGame?.showHints ?? false);
-    const [numericOverlay, setNumericOverlay] = useState<'off' | 'margins' | 'cellpoints' | 'selfharm'>(() => {
-        if (restoredGame?.showHintValues) return 'margins';
-        if (restoredGame?.showSelfHarm) return 'selfharm';
-        if (restoredGame?.showCellPoints) return 'cellpoints';
-        return 'off';
-    });
-    const [cheatsUnlocked, setCheatsUnlocked] = useState(false);
-
-    function unlockCheats() {
-        setCheatsUnlocked(true);
-    }
-
-    useEffect(() => {
-        if (cheatsUnlocked) return;
-        let progress = 0;
-        function onKeyDown(e: KeyboardEvent) {
-            if (e.code === KONAMI_CODE[progress]) {
-                progress++;
-                if (progress === KONAMI_CODE.length) {
-                    unlockCheats();
-                }
-            } else {
-                progress = e.code === KONAMI_CODE[0] ? 1 : 0;
-            }
-        }
-        window.addEventListener('keydown', onKeyDown);
-        return () => window.removeEventListener('keydown', onKeyDown);
-    }, [cheatsUnlocked]);
-
-    const {
-        needRefresh: [needRefresh],
-        updateServiceWorker,
-    } = useRegisterSW();
-
-    const isSmallBoard = boardSize === SMALL_BOARD_ROWS;
-    const showUpdatePrompt = needRefresh && page !== 'PUZZLES' && (page !== 'GAME' || board.isGameOver());
-
-    // Solver hints are a cheat for the human: only compute them on a human's
-    // turn (never while the AI is thinking or when watching the AI play itself).
-    const sideToMove = board.nextMove() > 0 ? 1 : 2;
-    const humanToMove = page === 'GAME' && !aiPlayers.includes(sideToMove);
-    const canPlay = humanToMove && !board.isGameOver();
-    const {hints, pending: hintsPending} = useSolverHints(board, showHints && humanToMove);
-
-    // On the small board the trained models don't apply; use the perfect solver.
+export default function App() {
+    const [restored] = useState(loadInProgressGame)
+    const [board, setBoard] = useState(() => restored?.board ?? new Board())
+    const [settings, setSettings] = useState<Settings>(() => ({rows: restored?.board.rows ?? 6,
+        difficulty: initialDifficulty(restored?.selectedModelId), players: restored?.aiPlayers ?? [2]}))
+    const [draft, setDraft] = useState<Settings>({rows: 6, difficulty: 'easy', players: [2]})
+    const [hintRequest, setHintRequest] = useState<{board: Board; stage: HintStage} | null>(null)
+    const hintStage = hintRequest?.board === board ? hintRequest.stage : 0
+    const setHintStage = (stage: HintStage) => setHintRequest({board, stage})
+    const [numericOverlay, setNumericOverlay] = useState<'off' | 'margins' | 'cellpoints'>('off')
+    const [learned, setLearned] = useState(() => readFlag('black-hole:learned'))
+    const [sound, setSound] = useState(() => readFlag('black-hole:sound'))
+    const [shareStatus, setShareStatus] = useState('')
+    const route = useSyncExternalStore(subscribeRoute, () => window.location.hash === '' ? '' : window.location.hash.startsWith('#/') ? window.location.hash.slice(2) : 'invalid', () => '')
+    const segments = route.split('/')
+    const [page, payload] = segments
+    const reviewPayload = page === 'review' && segments.length === 3 && ['1', '2', 'both'].includes(payload) ? segments[2] : undefined
+    const sharedBoard = useMemo(() => reviewPayload ? decodeBoard(reviewPayload) : page !== 'review' && payload && segments.length === 2 ? decodeBoard(payload) : null, [page, payload, segments.length, reviewPayload])
+    const reviewPlayers = useMemo<(1 | 2)[]>(() => payload === '1' ? [1] : payload === '2' ? [2] : [1, 2], [payload])
+    const isGame = page === 'play'
+    const resumable = board.filled > 0 && !board.isGameOver()
+    const {needRefresh: [needRefresh], updateServiceWorker} = useRegisterSW()
+    useGameSound(board, sound && isGame)
+    const humanTurn = isGame && !settings.players.includes(board.nextMove() > 0 ? 1 : 2)
+    const {hints, pending: hintsPending} = useSolverHints(board, hintStage >= 2 && humanTurn)
+    const bestCell = verifiedBestCell(board, hints, hintsPending)
     const opponent = useMemo<Opponent>(() => {
-        if (isSmallBoard) {
-            return {kind: 'solver', name: 'Perfect Solver'};
+        if (settings.rows === 5) return {kind: 'solver', name: 'Perfect'}
+        switch (settings.difficulty) {
+            case 'easy': return {kind: 'book-easy', name: 'Easy'}
+            case 'medium': return {kind: 'book-medium', name: 'Medium'}
+            case 'hard': return {kind: 'book-hard', name: 'Hard'}
+            case 'nightmare': return {kind: 'book-nightmare', name: 'Nightmare'}
+            case 'mcts': return {kind: 'mcts', name: 'Singularity', sims: 2000, k: 12, maxMillis: 5000}
+            case 'heuristic': return {kind: 'phase', name: 'Classic'}
         }
-        switch (aiDifficulty) {
-            case 'easy':
-                return {kind: 'book-easy', name: 'Easy'};
-            case 'heuristic':
-                // Rule-based, no search until the last 4 empty cells
-                // (src/phaseBot.ts). About as likely to win as Easy, but it
-                // never throws a game away with a random move.
-                return {kind: 'phase', name: 'Heuristic'};
-            case 'medium':
-                return {kind: 'book-medium', name: 'Medium'};
-            case 'hard':
-                return {kind: 'book-hard', name: 'Hard'};
-            case 'nightmare':
-                return {kind: 'book-nightmare', name: 'Nightmare'};
-            case 'mcts':
-                // Net-guided PUCT opponent, no opening book (the WASM bridge
-                // enables the embedded policy/value net by default). maxMillis
-                // is the real strength knob: mid-game frontier solves dominate
-                // cost, so the wall-clock cap binds long before sims does
-                // (sims only needs to be high enough not to truncate the cheap
-                // opening). Gap-eval (n=600, plies 6-8, gap-distilled net):
-                // ~5s/move scores 89.0% optimal / 6.2% flip; uncapped scores
-                // 96.8% but needs ~30s/move. More sims monotonically helps
-                // when uncapped (an earlier note here claiming 200 sims beat
-                // 800 did not reproduce; see black-hole-go/NEURAL_MCTS.md).
-                return {kind: 'mcts', name: 'Singularity', sims: 2000, k: 12, maxMillis: 5000};
-            default:
-                return {kind: 'book-medium', name: 'Medium'};
-        }
-    }, [isSmallBoard, aiDifficulty]);
+    }, [settings.rows, settings.difficulty])
+    const opponentName = opponent.kind === 'model' ? opponent.model.name : opponent.name
+    const playerNames: [string, string] = settings.players.length === 0 ? ['Player 1', 'Player 2']
+        : settings.players.length === 2 ? [`${opponentName} 1`, `${opponentName} 2`]
+        : settings.players.includes(1) ? [opponentName, 'You'] : ['You', opponentName]
 
-    const opponentLabel = 'the AI';
+    useEffect(() => {
+        if (board.filled === 0 || board.isGameOver()) { clearInProgressGame(); return }
+        saveInProgressGame(board, {aiPlayers: settings.players, playerName: 'You', selectedModelId: settings.difficulty,
+            useBookOpponent: true, allowUndo: true, showHints: false, showHintValues: false, showCellPoints: false})
+    }, [board, settings])
+    useEffect(() => {
+        const title = page === 'play' ? 'Play' : page === 'learn' ? 'Learn to play' : page === 'puzzles' || page === 'puzzle' ? 'Puzzles'
+            : page === 'replay' ? 'Replay' : page === 'review' ? 'Game review' : page === 'explore' ? 'Explore' : page === 'rules' ? 'How to play' : ''
+        document.title = title ? `${title} · Black Hole` : 'Black Hole · Twenty pieces. One empty space.'
+        document.getElementById('main')?.focus({preventScroll: true})
+        window.scrollTo({top: 0})
+    }, [page])
 
-    function configure(aiPlayers: (1 | 2)[], options?: ConfigureOptions) {
-        options = options || {'destination': !sawTutorial ? 'TUTORIAL' : 'GAME'};
-        setAiPlayers(aiPlayers);
-        setPage(options.destination);
-        if (options.destination === 'TUTORIAL') {
-            setSawTutorial(true);
-        }
-        setBoard(new Board(boardSize));
+    function startGame(config: Settings = {rows: 6, difficulty: 'easy', players: [2]}) {
+        setSettings(config)
+        setBoard(new Board(config.rows))
+        setHintRequest(null)
+        setNumericOverlay('off')
+        setShareStatus('')
+        navigate('play')
     }
+    function finishLesson() {
+        setLearned(true)
+        writeFlag('black-hole:learned', true)
+        if (resumable) navigate('play')
+        else startGame()
+    }
+    async function shareGame() {
+        try {
+            const result = await shareBoard('replay', board)
+            setShareStatus(result === 'copied' ? 'Replay link copied.' : 'Replay shared.')
+        } catch (error) { setShareStatus(error instanceof Error ? error.message : 'Could not share this game.') }
+    }
+    const toggleSound = () => setSound(value => { writeFlag('black-hole:sound', !value); return !value })
+    const fallback = <div className="loading-panel" role="status"><span className="orbit-loader"/>Getting the board ready…</div>
 
-    useEffect(() => {
-        if (board.filled === 0 || board.isGameOver()) {
-            clearInProgressGame();
-            return;
-        }
-        // Keep an unfinished freeplay game while visiting the start screen or puzzles.
-        if (page !== 'GAME') return;
-        saveInProgressGame(board, {
-            aiPlayers,
-            playerName,
-            selectedModelId: aiDifficulty,
-            useBookOpponent: true,
-            allowUndo,
-            showHints,
-            showHintValues: numericOverlay === 'margins',
-            showCellPoints: numericOverlay === 'cellpoints',
-            showSelfHarm: numericOverlay === 'selfharm',
-        });
-    }, [board, page, aiPlayers, playerName, aiDifficulty, allowUndo, showHints, numericOverlay]);
-
-    // Record games where a human beats the model, to help find model weaknesses.
-    // Guarded by board identity so each finished game is submitted at most once.
-    const submittedBoard = useRef<Board | null>(null);
-    useEffect(() => {
-        if (page !== 'GAME' || opponent.kind !== 'model' || aiPlayers.length !== 1) {
-            return;
-        }
-        if (!board.isGameOver() || submittedBoard.current === board) {
-            return;
-        }
-        const modelPlayer = aiPlayers[0];
-        const {player1, player2} = board.scores();
-        const modelScore = modelPlayer === 1 ? player1 : player2;
-        const humanScore = modelPlayer === 1 ? player2 : player1;
-        if (humanScore > modelScore) {
-            submittedBoard.current = board;
-            submitLoss(buildGameRecord(board, opponent.model.id, opponent.model.name, modelPlayer));
-        }
-    }, [board, page, opponent, aiPlayers]);
-
-    const derivedPlayerNames = useMemo((): [string, string] => {
-        const opponentName = opponent.kind === 'model' ? opponent.model.name : opponent.name;
-        const botName = `${opponentName} Bot`;
-        if (aiPlayers.length === 0) {
-            return [playerName, `${playerName}'s Friend`];
-        }
-        if (aiPlayers.length === 2) {
-            return [`${botName} 1`, `${botName} 2`];
-        }
-        if (aiPlayers.includes(1)) {
-            return [botName, playerName];
-        }
-        return [playerName, botName];
-    }, [aiPlayers, playerName, opponent]);
-
-    return <div className="game-container">
-        {showUpdatePrompt && (
-            <div className="update-banner" role="status">
-                <span>A new version is available.</span>
-                <button onClick={() => void updateServiceWorker()}>Reload</button>
-            </div>
-        )}
-        <h1>Black Hole</h1>
-        {page === 'START' ? (
-            <section className="start-screen" aria-label="Choose a game mode">
-                <p>How would you like to play?</p>
-                <button className="mode-choice" aria-label="Puzzles" onClick={() => setPage('PUZZLES')}>
-                    <span>Puzzles</span>
-                    <small>Solve short endgames. Aim for three stars.</small>
-                </button>
-                <button className="mode-choice" aria-label="Freeplay" onClick={() => setPage('SETUP')}>
-                    <span>Freeplay</span>
-                    <small>Play a full game, your way.</small>
-                </button>
-            </section>
-        ) : page === 'PUZZLES' ? <PuzzleMode onExit={() => setPage('START')} /> : page === 'GAME' ? (
-            <>
-                <section id="center">
-                    <BlackHoleGame board={board} setBoard={setBoard} playerNames={derivedPlayerNames}
-                                   showUndoButton={allowUndo && aiPlayers.length < 2}
-                                   humanPlayer={aiPlayers.length === 1 ? (aiPlayers[0] === 1 ? 2 : 1) : undefined}
-                                   hints={hints}
-                                   hintsPending={hintsPending}
-                                   numericOverlay={numericOverlay}
-                                   canPlay={canPlay}
-                    />
-                </section>
-                <section id="center">
-                    <ModelLoader
-                        board={board}
-                        setBoard={setBoard}
-                        players={aiPlayers}
-                        opponent={opponent}
-                        solverLimits={{
-                            winSeconds: 10,
-                            drawSeconds: 20,
-                            limitSeconds: 30
-                        }}
-                    />
-                </section>
-                <section id="center">
-                    <button onClick={() => setPage('SETUP')}>Change Settings</button>
-                </section>
-            </>
-        ) : page === 'SETUP' ?
-            (
-                <section id="center">
-                    <button className="back-to-start" onClick={() => setPage('START')}>Back to start</button>
-                    <h2>Freeplay setup</h2>
-                    {board.filled > 0 && !board.isGameOver() &&
-                        <button onClick={() => { setBoardSize(board.rows); setPage('GAME'); }}>Resume game</button>}
-                    <p className="data-notice">
-                        When you beat the AI, we save the game's moves (no personal info) to help improve it.
-                    </p>
-                    <div className="setup-option">
-                        <label htmlFor="playerName">What should I call you?</label>
-                        <input id="playerName" type="text" value={playerName}
-                               onChange={(e) => {
-                                   const value = e.target.value;
-                                   setPlayerName(value);
-                                   if (!cheatsUnlocked && value.trim().toUpperCase() === 'XYZZY') {
-                                       unlockCheats();
-                                   }
-                               }}/>
-                    </div>
-                    <div className="setup-option">
-                        <h3>Difficulty</h3>
-                        <div className="button-group">
-                            {isSmallBoard ? (
-                                <button className="selected">
-                                    Perfect AI
-                                </button>
-                            ) : (
-                                ((['easy', 'heuristic', 'medium', 'hard', 'nightmare', 'mcts'] as const).map(diff => (
-                                    <button
-                                        key={diff}
-                                        className={aiDifficulty === diff ? "selected" : ""}
-                                        onClick={() => setAiDifficulty(diff)}
-                                    >
-                                        {diff === 'mcts' ? 'Singularity' : diff.charAt(0).toUpperCase() + diff.slice(1)}
-                                    </button>
-                                )))
-                            )}
-                        </div>
-                    </div>
-                    <div className="setup-option">
-                        <h3>Game Mode</h3>
-                        <div className="button-group">
-                            <button onClick={() => configure([])}>Two-Player Game</button>
-                            <button onClick={() => configure([2])}>Play {opponentLabel} (You're Player 1)</button>
-                            <button onClick={() => configure([1])}>Play {opponentLabel} (You're Player 2)</button>
-                            <button onClick={() => configure([1, 2], {'destination': 'GAME'})}>Watch {opponentLabel} Play
-                                Itself
-                            </button>
-                        </div>
-                    </div>
-                    <div className="setup-option">
-                        <h3>Board Size</h3>
-                        <div className="button-group">
-                            <button className={!isSmallBoard ? "selected" : ""}
-                                    onClick={() => setBoardSize(DEFAULT_BOARD_ROWS)}
-                            >Standard <small>({DEFAULT_BOARD_ROWS}-row)</small></button>
-                            <button className={isSmallBoard ? "selected" : ""}
-                                    onClick={() => setBoardSize(SMALL_BOARD_ROWS)}
-                            >Small <small>({SMALL_BOARD_ROWS}-row)</small></button>
-                        </div>
-                    </div>
-
-                    {cheatsUnlocked && (
-                        <div className="setup-option">
-                            <h3>Cheats</h3>
-
-                            <div className="cheat-option">
-                                <h4>Undo</h4>
-                                <div className="button-group">
-                                    <button className={allowUndo ? "selected" : ""}
-                                            onClick={() => setAllowUndo(true)}
-                                    >Undo On</button>
-                                    <button className={!allowUndo ? "selected" : ""}
-                                            onClick={() => setAllowUndo(false)}
-                                    >Undo Off</button>
-                                </div>
+    return <div className={`app-shell${isGame ? " is-playing" : ""}`}>
+        <a href="#main" className="skip-link" onClick={event => {event.preventDefault(); document.getElementById('main')?.focus()}}>Skip to game</a>
+        <header className="site-header">
+            <a className="wordmark" href="#/" aria-label="Black Hole home"><span className="brand-hole" aria-hidden="true"/>BLACK HOLE</a>
+            <nav aria-label="Main navigation">
+                <a href="#/puzzles" aria-current={page === 'puzzles' || page === 'puzzle' ? 'page' : undefined}>Puzzles</a>
+                <a href="#/explore" aria-current={page === 'explore' ? 'page' : undefined}>Explore</a>
+                <a href="#/rules" aria-current={page === 'rules' ? 'page' : undefined}>How to play</a>
+            </nav>
+        </header>
+        {needRefresh && !isGame && page !== 'puzzles' && page !== 'puzzle' && page !== 'review' && <div className="update-banner" role="status">
+            A new version is ready. <button className="text-button" onClick={() => void updateServiceWorker()}>Update</button>
+        </div>}
+        <main id="main" tabIndex={-1}>
+            <Suspense fallback={fallback}>
+                {!page ? <>
+                    <section className="hero">
+                        <div className="hero-copy">
+                            <p className="eyebrow">A small game. A big pull.</p>
+                            <h1>Twenty pieces.<br/>One <em>empty space.</em></h1>
+                            <p className="hero-description">Keep your biggest numbers out of the black hole. A little placement game with a surprisingly deep ending.</p>
+                            <div className="hero-actions">
+                                {resumable ? <><button className="primary" onClick={() => navigate('play')}>Continue game <span aria-hidden="true">↗</span></button>
+                                    <button className="secondary" onClick={() => navigate('setup')}>New game</button></>
+                                    : <button className="primary" onClick={() => startGame()}>Play now <span aria-hidden="true">↗</span></button>}
+                                <a className="button secondary" href="#/learn">Learn by playing</a>
                             </div>
-
-                            <div className="cheat-option">
-                                <h4>Solver Hints</h4>
-                                <div className="button-group">
-                                    <button className={!showHints ? "selected" : ""}
-                                            onClick={() => setShowHints(false)}
-                                    >Off</button>
-                                    <button className={showHints ? "selected" : ""}
-                                            onClick={() => setShowHints(true)}
-                                    >W/D/L</button>
-                                </div>
-                            </div>
-
-                            <div className="cheat-option">
-                                <h4>Numeric Overlay</h4>
-                                <div className="button-group">
-                                    <button className={numericOverlay === 'off' ? "selected" : ""}
-                                            onClick={() => setNumericOverlay('off')}
-                                    >Off</button>
-                                    <button className={numericOverlay === 'margins' ? "selected" : ""}
-                                            onClick={() => {
-                                                setNumericOverlay('margins');
-                                                setShowHints(true);
-                                            }}
-                                    >Margins</button>
-                                    <button className={numericOverlay === 'cellpoints' ? "selected" : ""}
-                                            onClick={() => setNumericOverlay('cellpoints')}
-                                    >Cell Points</button>
-                                    <button className={numericOverlay === 'selfharm' ? "selected" : ""}
-                                            onClick={() => setNumericOverlay('selfharm')}
-                                    >Self-Harm</button>
-                                </div>
-                            </div>
-
-                            <p className="data-notice">
-                                Hints mark each cell <strong>W</strong>/<strong>D</strong>/<strong>L</strong> for
-                                win/draw/loss under perfect play in the late game. Margins shows the perfect-play point spread (requires hints). Cell Points shows the net piece value surrounding each empty cell. Self-Harm shows how much placing there constrains your opponent's pieces.
-                            </p>
+                            <p className="hero-note">Free to play · No account needed · Made for curious minds</p>
                         </div>
-                    )}
-                </section>
-            ) : (
-                <Tutorial onFinish={() => setPage('GAME')}/>
-            )}
+                        <div className="hero-board" aria-label="A game of Black Hole, with blue and orange numbered pieces">
+                            <div className="hero-board-glow"/>
+                            <BoardView board={HERO_BOARD} onCellClick={() => {}} canPlay={false}/>
+                            <div className="board-caption"><span className="tiny-dot blue"/> YOU <span className="caption-rule"/> THE UNEXPECTED <span className="tiny-dot orange"/></div>
+                        </div>
+                    </section>
+                    <section className="home-paths" aria-label="More ways to play">
+                        <a className="path-card" href="#/puzzles"><span className="card-symbol" aria-hidden="true">✦</span><div><span className="eyebrow">A few moves from victory</span><h2>Find the finish.</h2><p>Ten endgame puzzles. How many stars can you earn?</p></div><span aria-hidden="true">↗</span></a>
+                        <a className="path-card video-card" href="#/explore"><span className="card-symbol" aria-hidden="true">+1</span><div><span className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'The challenge from the video' : 'The one-point challenge'}</span><h2>Go first. Win by one.</h2><p>Meet Nightmare and Singularity. Put the idea to the test.</p></div><span aria-hidden="true">↗</span></a>
+                    </section>
+                </> : page === 'learn' ? <Tutorial onFinish={finishLesson}/>
+                    : page === 'puzzles' ? <PuzzleMode onExit={() => navigate('')}/>
+                    : page === 'puzzle' ? (sharedBoard ? <PuzzleMode key={payload} sharedBoard={sharedBoard} onExit={() => navigate('')}/> : <InvalidLink/>)
+                    : page === 'replay' ? (sharedBoard ? <Replay key={payload} board={sharedBoard} onBack={() => navigate('')} onPlay={() => resumable ? navigate('play') : startGame()}/> : <InvalidLink/>)
+                    : page === 'review' ? (sharedBoard?.isGameOver() ? <Coaching key={route} board={sharedBoard} players={reviewPlayers}
+                        onBack={() => navigate(board.isGameOver() && encodeBoard(board) === reviewPayload ? 'play' : `replay/${reviewPayload}`)}
+                        onPlay={() => startGame()}/> : <InvalidLink/>)
+                    : page === 'play' ? <section className="play-screen" aria-label="Play Black Hole">
+                        <div className="play-heading"><a className="back-link" href="#/">← Home</a><p className="eyebrow">{settings.players.length === 0 ? 'Pass & play' : settings.players.length === 2 ? 'Watch a game' : `${opponentName} · Practice`}</p><button className="icon-button" aria-pressed={sound} onClick={toggleSound}>{sound ? 'Sound on' : 'Sound off'}</button></div>
+                        {!learned && board.filled < 3 && <div className="first-game-tip">The last empty space swallows its neighbors. <a href="#/learn">Quick lesson</a><button className="text-button" aria-label="Dismiss introduction" onClick={() => {setLearned(true); writeFlag('black-hole:learned', true)}}>Got it</button></div>}
+                        <BlackHoleGame board={board} setBoard={setBoard} playerNames={playerNames}
+                            showUndoButton={false}
+                            onReview={() => navigate(`review/${settings.players.length === 1 ? settings.players[0] === 1 ? '2' : '1' : 'both'}/${encodeBoard(board)}`)}
+                            reviewLabel={settings.players.length === 1 ? 'Review my game' : 'Review this game'}
+                            humanPlayer={settings.players.length === 1 ? settings.players[0] === 1 ? 2 : 1 : undefined}
+                            hints={hintStage === 3 ? hints : undefined} hintsPending={hintStage === 3 && hintsPending} suggestedCell={hintStage === 2 ? bestCell : undefined} numericOverlay={hintStage === 3 ? 'margins' : numericOverlay === 'margins' ? 'off' : numericOverlay} canPlay={humanTurn && !board.isGameOver()}/>
+                        {settings.players.length > 0 && !board.isGameOver() && <div className="opponent-status"><ModelLoader key={`${settings.rows}-${settings.difficulty}`} board={board} setBoard={setBoard} players={settings.players} opponent={opponent} solverLimits={SOLVER_LIMITS}/></div>}
+                        <div className="game-toolbar">
+                            {settings.players.length < 2 && <button className="secondary" disabled={(!humanTurn && !board.isGameOver()) || board.filled === 0} onClick={() => {
+                                let previous = board.undoMove()
+                                while (previous.filled > 0 && settings.players.includes(previous.nextMove() > 0 ? 1 : 2)) previous = previous.undoMove()
+                                setBoard(previous)
+                                setShareStatus('')
+                            }}>Undo move</button>}
+                            {!board.isGameOver() && settings.players.length < 2 && <button className="secondary" aria-pressed={hintStage > 0} onClick={() => setHintStage(hintStage ? 0 : 1)}>{hintStage ? 'Hide hint' : 'Hint'}</button>}
+                            {board.filled > 0 && <><button className="secondary" onClick={() => navigate(`replay/${encodeBoard(board)}`)}>Review moves</button><button className="secondary" onClick={() => void shareGame()}>Share game</button></>}
+                            <a className="button text-button" href="#/setup">New game options</a>
+                        </div>
+                        <p className="share-status" role="status">{shareStatus}</p>
+                        <HintPanel board={board} stage={hintStage} onStage={setHintStage} pending={hintsPending} bestCell={bestCell} available={humanTurn}/>
+                        <details className="analysis-options"><summary>Board overlays</summary><label htmlFor="overlay">Show on empty spaces</label><select id="overlay" value={numericOverlay === 'margins' && hintStage !== 3 ? 'off' : numericOverlay} onChange={event => {const value = event.target.value as typeof numericOverlay; setNumericOverlay(value); if (value === 'margins') setHintStage(3)}}><option value="off">No numbers</option><option value="margins">Final margin with perfect play</option><option value="cellpoints">Points at risk around each space</option></select><p>Points at risk compares the adjacent totals. On touch screens, tap once to preview and again to place.</p></details>
+                    </section>
+                    : page === 'setup' ? <section className="setup-screen panel">
+                        <p className="eyebrow">Make yourself at home</p><h1>Your next game.</h1><p>Pick an opponent, or share the board with a friend.</p>
+                        {resumable && <a className="resume-link" href="#/play">Continue your current game →</a>}
+                        <fieldset><legend>Difficulty</legend><div className="difficulty-options">{LEVELS.map(level => <button key={level.id} aria-pressed={draft.difficulty === level.id} className={draft.difficulty === level.id ? 'choice selected' : 'choice'} onClick={() => setDraft({...draft, difficulty: level.id})}><strong>{level.label}</strong><span>{level.description}</span></button>)}</div></fieldset>
+                        <fieldset><legend>Who’s playing?</legend><div className="segmented"><button aria-pressed={draft.players.length === 1 && draft.players[0] === 2} onClick={() => setDraft({...draft, players: [2]})}>You go first</button><button aria-pressed={draft.players.length === 1 && draft.players[0] === 1} onClick={() => setDraft({...draft, players: [1]})}>Opponent goes first</button><button aria-pressed={draft.players.length === 0} onClick={() => setDraft({...draft, players: []})}>Two players · one device</button></div></fieldset>
+                        <button className="primary" onClick={() => startGame(draft)}>{resumable ? 'Replace current game & play' : 'Start game'} <span aria-hidden="true">↗</span></button><p className="muted">Undo and hints are available while you practice.</p><a className="back-link" href="#/explore">Looking for a bigger challenge? Explore →</a>
+                    </section>
+                    : page === 'explore' ? <section className="explore-screen">
+                        <div className="section-intro"><p className="eyebrow">Go a little deeper</p><h1>You’re supposed<br/>to win by <em>one.</em></h1><p>With perfect play, the first player wins the standard game by one point. Finding those moves is the challenge.</p></div>
+                        <div className="challenge-grid">
+                            <article className="challenge-card nightmare"><span className="challenge-mark" aria-hidden="true">+1</span><p className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'From the video' : 'Test your strategy'}</p><h2>Nightmare</h2><p>An opening book and exact endgame search. Take the first move and see how long you can keep the advantage.</p><button className="primary" onClick={() => startGame({rows: 6, difficulty: 'nightmare', players: [2]})}>Challenge Nightmare</button></article>
+                            <article className="challenge-card singularity"><span className="challenge-mark" aria-hidden="true">◎</span><p className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'From the video' : 'Test your strategy'}</p><h2>Singularity</h2><p>A neural opponent that searches ahead. Expect a few seconds of thinking on tougher moves.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'mcts', players: [2]})}>Meet Singularity</button></article>
+                        </div>
+                        {resumable && <p className="muted">Starting a challenge replaces your current game. <a href="#/play">Continue it instead.</a></p>}
+                        <details className="explore-tools panel"><summary>More ways to explore</summary><div className="explore-tool-grid"><div><h3>A smaller universe</h3><p>Five rows, seven pieces each, and a perfect opponent.</p><button className="secondary" onClick={() => startGame({rows: 5, difficulty: 'hard', players: [2]})}>Play the small board</button></div><div><h3>Simple rules, smart moves</h3><p>Play against an opponent guided by a few strategic rules.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'heuristic', players: [2]})}>Play Classic</button></div><div><h3>Watch it unfold</h3><p>Let two opponents play, then step through the moves.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'medium', players: [1, 2]})}>Watch a game</button></div></div></details>
+                        <a className="back-link" href="#/setup">← Set up a regular game</a>
+                    </section>
+                    : page === 'rules' ? <section className="rules-screen panel"><p className="eyebrow">Your only decision: where.</p><h1>A little space<br/>for strategy.</h1><ol className="rules-list"><li><strong>Take turns placing numbers.</strong><p>Blue goes first. Each player places 1 through 10, in order, in any empty space.</p></li><li><strong>Leave one space empty.</strong><p>Twenty pieces fill a board with twenty-one spaces. The one left over becomes the black hole.</p></li><li><strong>Keep your points out of the hole.</strong><p>Every piece directly next to the black hole is lost. Whoever has the most points left wins.</p></li></ol><p className="rule-note">A piece is safe once all its neighboring spaces are filled. “Safe points” counts those pieces during the game.</p><div className="hero-actions"><a className="button primary" href="#/learn">Try it for yourself</a><button className="secondary" onClick={() => resumable ? navigate('play') : startGame()}>{resumable ? 'Continue game' : 'Play now'}</button></div><p className="credits">Black Hole is a game by Walter Joris, popularized by Ben Orlin in <cite>Math Games with Bad Drawings</cite>.</p></section>
+                    : <section className="panel not-found"><h1>Lost in space?</h1><p>That page isn’t here. Your next game is.</p><a className="button primary" href="#/">Back to home</a></section>}
+            </Suspense>
+        </main>
+        <footer className="site-footer"><span>BLACK HOLE <span className="footer-dot">·</span> A game of what’s left.</span><a href="#/rules">Rules & credits</a>{import.meta.env.VITE_VIDEO_URL && <a href={import.meta.env.VITE_VIDEO_URL} target="_blank" rel="noreferrer">Watch the story ↗</a>}</footer>
     </div>
 }
-
-export default App
+function InvalidLink() {
+    return <section className="panel not-found"><h1>This link lost its orbit.</h1><p>The shared position couldn’t be read. Ask for a new link, or start a game of your own.</p><a className="button primary" href="#/">Back to home</a></section>
+}

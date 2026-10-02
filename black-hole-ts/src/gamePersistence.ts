@@ -1,4 +1,4 @@
-import { Board, DEFAULT_BOARD_ROWS } from "./black_hole_game";
+import { Board, DEFAULT_BOARD_ROWS } from "./black_hole_game.ts";
 
 const STORAGE_KEY = "black-hole:in-progress-game";
 const SMALL_BOARD_ROWS = 5;
@@ -15,7 +15,6 @@ interface StoredGameV1 {
     showHints: boolean;
     showHintValues: boolean;
     showCellPoints?: boolean;
-    showSelfHarm?: boolean;
 }
 
 export interface SavedGameSettings {
@@ -27,7 +26,6 @@ export interface SavedGameSettings {
     showHints: boolean;
     showHintValues: boolean;
     showCellPoints: boolean;
-    showSelfHarm: boolean;
 }
 
 export interface RestoredGame extends SavedGameSettings {
@@ -76,8 +74,7 @@ function isSettings(value: unknown): value is StoredGameV1 {
         typeof game.allowUndo === "boolean" &&
         typeof game.showHints === "boolean" &&
         typeof game.showHintValues === "boolean" &&
-        (typeof game.showCellPoints === "undefined" || typeof game.showCellPoints === "boolean") &&
-        (typeof game.showSelfHarm === "undefined" || typeof game.showSelfHarm === "boolean");
+        (typeof game.showCellPoints === "undefined" || typeof game.showCellPoints === "boolean");
 }
 
 export function loadInProgressGame(): RestoredGame | null {
@@ -112,7 +109,6 @@ export function loadInProgressGame(): RestoredGame | null {
             showHints: game.showHints,
             showHintValues: game.showHintValues,
             showCellPoints: game.showCellPoints ?? false,
-            showSelfHarm: game.showSelfHarm ?? false,
         };
     } catch {
         try {
@@ -133,7 +129,14 @@ export function saveInProgressGame(board: Board, settings: SavedGameSettings): v
             version: 1,
             rows: board.rows,
             moves: movesFromBoard(board),
-            ...settings,
+            aiPlayers: settings.aiPlayers,
+            playerName: settings.playerName,
+            selectedModelId: settings.selectedModelId,
+            useBookOpponent: settings.useBookOpponent,
+            allowUndo: settings.allowUndo,
+            showHints: settings.showHints,
+            showHintValues: settings.showHintValues,
+            showCellPoints: settings.showCellPoints,
         };
         target.setItem(STORAGE_KEY, JSON.stringify(game));
     } catch {

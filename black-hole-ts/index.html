@@ -4,9 +4,16 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Black Hole Game</title>
-    <meta name="description" content="A strategic board game played against a reinforcement learning AI." />
-    <meta name="theme-color" content="#000000" />
+    <title>Black Hole — Twenty pieces. One empty space.</title>
+    <meta name="description" content="Twenty pieces. One empty space. Keep your biggest numbers out of the black hole. Play free, learn by playing, and challenge a friend." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Black Hole — Twenty pieces. One empty space." />
+    <meta property="og:description" content="Keep your biggest numbers out of the black hole. Play free and challenge a friend." />
+    <meta property="og:image" content="https://playblackhole.com/share-preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#05060f" />
     <link rel="apple-touch-icon" href="/pwa-192x192.png" />
     <style>
       .pre-react-splash {
@@ -20,8 +27,8 @@
         min-height: 100vh;
         min-height: 100svh;
         padding: 2rem;
-        color: #08060d;
-        background: #fff;
+        color: #edf4ff;
+        background: #05060f;
         font-family: system-ui, "Segoe UI", Roboto, sans-serif;
         text-align: center;
       }
@@ -40,7 +47,7 @@
       .pre-react-splash__progress {
         display: flex;
         gap: 0.4rem;
-        color: #863bff;
+        color: #ffd166;
         font-size: 1.5rem;
         line-height: 1;
       }
@@ -60,7 +67,7 @@
       @media (prefers-color-scheme: dark) {
         .pre-react-splash {
           color: #f3f4f6;
-          background: #16171d;
+          background: #05060f;
         }
       }
 
@@ -71,9 +78,9 @@
   </head>
   <body>
     <div id="root">
-      <div class="pre-react-splash" role="status" aria-label="Loading Black Hole Game">
+      <div class="pre-react-splash" role="status" aria-label="Loading Black Hole — Twenty pieces. One empty space.">
         <img class="pre-react-splash__logo" src="/favicon.svg" alt="" />
-        <h1 class="pre-react-splash__title">Black Hole Game</h1>
+        <h1 class="pre-react-splash__title">Black Hole</h1>
         <div class="pre-react-splash__progress" aria-hidden="true">
           <span>·</span><span>·</span><span>·</span>
         </div>

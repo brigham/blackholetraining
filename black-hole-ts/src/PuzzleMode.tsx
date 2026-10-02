@@ -6,6 +6,10 @@ import { bestPuzzleMove, generatePuzzle, PUZZLE_LEVELS, puzzleStars } from './pu
 import type { Puzzle, PuzzleMove } from './puzzles';
 import type { Hint } from './useSolverHints';
 import './PuzzleMode.css';
+import { shareBoard } from './shareLinks';
+import HintPanel from './HintPanel';
+import { verifiedBestCell } from './progressiveHints';
+import type { HintStage } from './progressiveHints';
 
 const PROGRESS_KEY = 'blackhole-puzzles-v1';
 const STARS_KEY = 'blackhole-puzzle-stars-v1';
@@ -37,7 +41,9 @@ function loadSolved(): number[] {
     }
 }
 
-export default function PuzzleMode({ onExit }: { onExit: () => void }) {
+export default function PuzzleMode({ onExit, sharedBoard }: { onExit: () => void; sharedBoard?: Board }) {
+    const [sharedActive, setSharedActive] = useState(!!sharedBoard);
+    const [shareStatus, setShareStatus] = useState('');
     const [solved, setSolved] = useState(loadSolved);
     const [stars, setStars] = useState(loadStars);
     const [level, setLevel] = useState(() => {
@@ -45,7 +51,8 @@ export default function PuzzleMode({ onExit }: { onExit: () => void }) {
         return first < 0 ? 0 : first;
     });
     const [variant, setVariant] = useState(0);
-    const requestKey = `${level}-${variant}`;
+    const [generationRetry, setGenerationRetry] = useState(0);
+    const requestKey = `${sharedActive ? 'shared' : level}-${variant}-${generationRetry}`;
     const [result, setResult] = useState<{ key: string; puzzle?: Puzzle; error?: string } | null>(null);
 
     useEffect(() => {
@@ -58,51 +65,68 @@ export default function PuzzleMode({ onExit }: { onExit: () => void }) {
 
     useEffect(() => {
         const controller = new AbortController();
-        generatePuzzle(level, variant, getSolverMoveScores, controller.signal).then(puzzle => {
+        const generate = async (): Promise<Puzzle> => {
+            if (!sharedActive || !sharedBoard) return generatePuzzle(level, variant, getSolverMoveScores, controller.signal);
+            const remaining = sharedBoard.cellCount - sharedBoard.filled - 1;
+            if (sharedBoard.rows !== 6 || remaining < 1 || remaining > 6) throw new Error('Shared puzzles need 1–6 placements remaining on the standard board.');
+            const moves = await getSolverMoveScores(sharedBoard);
+            const sign = sharedBoard.nextMove() > 0 ? 1 : -1;
+            return { board: sharedBoard, human: sign === 1 ? 1 : 2,
+                winningChoices: moves.filter(move => move.score * sign > 0).length,
+                bestMargin: bestPuzzleMove(sharedBoard, moves).score * sign };
+        };
+        generate().then(puzzle => {
             if (!controller.signal.aborted) setResult({ key: requestKey, puzzle });
         }).catch(error => {
             if (!controller.signal.aborted) setResult({ key: requestKey, error: String(error.message ?? error) });
         });
         return () => controller.abort();
-    }, [level, variant, requestKey]);
+    }, [level, variant, requestKey, sharedActive, sharedBoard]);
 
     const current = result?.key === requestKey ? result : null;
     return <section className="puzzle-mode" aria-label="Black Hole puzzles">
         <div className="puzzle-heading">
-            <div><h2>Endgame puzzles</h2><p>Find a win. Play it through.</p></div>
+            <div><h2>{sharedActive ? "A challenge for you" : "Endgame puzzles"}</h2><p>One empty space. Make it count.</p></div>
             <span>{solved.length} / {PUZZLE_LEVELS.length} solved
                 <small className="puzzle-star-total">{stars.reduce((sum, count) => sum + count, 0)} / {PUZZLE_LEVELS.length * 3} stars</small>
             </span>
         </div>
         <nav className="puzzle-levels" aria-label="Puzzle levels">
             {PUZZLE_LEVELS.map((_, i) => <button key={i}
-                className={level === i ? 'selected' : ''}
-                aria-current={level === i ? 'step' : undefined}
+                className={!sharedActive && level === i ? 'selected' : ''}
+                aria-current={!sharedActive && level === i ? 'step' : undefined}
                 aria-label={`Puzzle ${i + 1}${solved.includes(i) ? ', solved' : ''}${stars[i] ? `, ${stars[i]} stars` : ''}`}
-                onClick={() => { setLevel(i); setVariant(0); }}>
+                onClick={() => { setSharedActive(false); setShareStatus(''); setLevel(i); setVariant(0); }}>
                 <span>{i + 1}{solved.includes(i) && !stars[i] ? ' ✓' : ''}</span>
                 <Stars count={stars[i]} />
             </button>)}
         </nav>
-        <p className="puzzle-caption">Puzzle {level + 1} · {PUZZLE_LEVELS[level].remaining} placements left, including the opponent’s</p>
+        <p className="puzzle-caption">{sharedActive ? "Shared position" : `Puzzle ${level + 1}`} · {sharedActive && sharedBoard ? sharedBoard.cellCount - sharedBoard.filled - 1 : PUZZLE_LEVELS[level].remaining} placements left, including the opponent’s</p>
         {current?.puzzle ? <PuzzleSession key={requestKey} puzzle={current.puzzle}
             onSolved={earned => {
+                if (sharedActive) return;
                 setSolved(previous => previous.includes(level) ? previous : [...previous, level]);
                 setStars(previous => earned > previous[level]
                     ? previous.map((count, i) => i === level ? earned : count) : previous);
             }}
             onNext={() => {
+                setSharedActive(false); setShareStatus('');
                 if (level < PUZZLE_LEVELS.length - 1) { setLevel(level + 1); setVariant(0); }
                 else setVariant(variant + 1);
             }}
             nextLabel={level === PUZZLE_LEVELS.length - 1 ? 'Another challenge' : 'Next puzzle'}
         /> : <div className="puzzle-loading" role={current?.error ? 'alert' : 'status'}>
-            {current?.error ?? 'Finding your endgame…'}
+            {current?.error ? <><p>Couldn’t prepare this position. {current.error}</p><button className="primary" onClick={() => setGenerationRetry(previous => previous + 1)}>Try again</button></> : 'Finding your endgame…'}
         </div>}
         <div className="puzzle-actions">
-            <button className="puzzle-secondary" onClick={() => setVariant(variant + 1)}>Another position</button>
+            <button className="puzzle-secondary" onClick={() => { setSharedActive(false); setShareStatus(''); setVariant(variant + 1); }}>Another position</button>
+            {current?.puzzle && <button className="puzzle-secondary" onClick={async () => {
+                try { setShareStatus(await shareBoard('puzzle', current.puzzle!.board) === 'copied' ? 'Challenge link copied!' : 'Challenge shared!'); }
+                catch (error) { setShareStatus(error instanceof Error ? error.message : 'Could not share this challenge.'); }
+            }}>Share challenge</button>}
             <button className="puzzle-secondary" onClick={onExit}>Back to start</button>
         </div>
+        <p className="puzzle-caption" role="status">{shareStatus}</p>
         <p className="puzzle-caption">Leave one empty space: the black hole. Adjacent pieces are lost; most points left wins.
             The opponent always plays its best move.</p>
     </section>;
@@ -114,7 +138,9 @@ function PuzzleSession({ puzzle, onSolved, onNext, nextLabel }: {
     const [history, setHistory] = useState<Board[]>([puzzle.board]);
     const board = history[history.length - 1];
     const [analysis, setAnalysis] = useState<{ board: Board; moves?: PuzzleMove[]; error?: string } | null>(null);
-    const [showHint, setShowHint] = useState(false);
+    const [hintRequest, setHintRequest] = useState<{board: Board; stage: HintStage} | null>(null);
+    const hintStage = hintRequest?.board === board ? hintRequest.stage : 0;
+    const setHintStage = (stage: HintStage) => { setHintRequest({board, stage}); if (stage > 0) setAssisted(true); };
     const [assisted, setAssisted] = useState(false);
     const [retry, setRetry] = useState(0);
     const reportedStars = useRef(0);
@@ -124,6 +150,7 @@ function PuzzleSession({ puzzle, onSolved, onNext, nextLabel }: {
     const scores = board.scores();
     const margin = (scores.player1 - scores.player2) * humanSign;
     const won = over && margin > 0;
+    const achievedBest = over && margin === puzzle.bestMargin;
     const earnedStars = over ? puzzleStars(margin, puzzle.bestMargin) : 0;
     const current = analysis?.board === board ? analysis : null;
     const moves = current?.moves;
@@ -157,7 +184,7 @@ function PuzzleSession({ puzzle, onSolved, onNext, nextLabel }: {
     }, [earnedStars, onSolved]);
 
     const hints = new Map<string, Hint>();
-    if (showHint && humanTurn && moves) {
+    if (humanTurn && moves) {
         for (const move of moves) {
             const value = move.score * humanSign;
             hints.set(`${move.row}-${move.col}`, { value, result: value > 0 ? 'W' : value < 0 ? 'L' : 'D' });
@@ -168,25 +195,26 @@ function PuzzleSession({ puzzle, onSolved, onNext, nextLabel }: {
         let index = history.length - 2;
         while (index > 0 && (history[index].nextMove() > 0 ? 1 : 2) !== puzzle.human) index--;
         setHistory(history.slice(0, Math.max(0, index) + 1));
-        setShowHint(false);
+        setHintRequest(null);
     }
 
-    const color = puzzle.human === 1 ? 'Red' : 'Blue';
+    const color = puzzle.human === 1 ? 'Blue' : 'Orange';
     return <>
         <div className="puzzle-objective">
             <span className={`puzzle-player puzzle-player-${puzzle.human}`}>You are {color}</span>
-            <h3>Win from here</h3>
-            <p>Win by {puzzle.bestMargin} {puzzle.bestMargin === 1 ? 'point' : 'points'} for all three stars.</p>
+            <h3>{puzzle.bestMargin > 0 ? 'Win from here' : puzzle.bestMargin === 0 ? 'Find the draw' : 'Keep as many points as you can'}</h3>
+            <p>{puzzle.bestMargin > 0 ? `Win by ${puzzle.bestMargin} ${puzzle.bestMargin === 1 ? 'point' : 'points'} for all three stars.`
+                : puzzle.bestMargin === 0 ? 'A draw is the best result against perfect play.' : `Against perfect play, the best result is a loss by ${-puzzle.bestMargin}.`}</p>
             {puzzle.bestMargin > 1 && <p className="puzzle-caption">Two stars: win by {Math.ceil(puzzle.bestMargin / 2)}+.
                 {puzzle.bestMargin > 2 ? ' One star: any smaller win.' : ''}</p>}
         </div>
         <div className={`puzzle-status${won ? ' puzzle-success' : ''}`} role="status" aria-live="polite">
             {over ? <>
-                <strong>{won ? 'Puzzle solved!' : margin === 0 ? 'A draw — the win slipped away.' : 'The opponent wins this time.'}</strong>
+                <strong>{won ? 'Puzzle solved!' : achievedBest ? margin === 0 ? 'You found the draw!' : 'You found the best result.' : margin === 0 ? 'A draw — try another move for the win.' : 'The opponent wins this time.'}</strong>
                 {won && <Stars count={earnedStars} />}
                 <p>You kept {puzzle.human === 1 ? scores.player1 : scores.player2} points;
                     the opponent kept {puzzle.human === 1 ? scores.player2 : scores.player1}.
-                    {won ? assisted ? ' Solved with help.' : ' Nicely played.' : ' Undo a move or retry the position.'}</p>
+                    {won ? assisted ? ' Solved with help.' : ' Nicely played.' : achievedBest ? ' That is the best possible result against perfect play.' : ' Undo a move or retry the position.'}</p>
                 {won && <p>{earnedStars === 3 ? `Best possible margin: +${margin}.` :
                     `You won by ${margin}; the best possible margin is ${puzzle.bestMargin}. Retry for three stars.`}</p>}
             </> : current?.error ? <span role="alert">Couldn’t analyze this position. {current.error}</span>
@@ -195,24 +223,23 @@ function PuzzleSession({ puzzle, onSolved, onNext, nextLabel }: {
                         : `Your turn · place ${Math.abs(board.nextMove())} · ${board.cellCount - board.filled - 1} placements left`}
         </div>
         <BoardView board={board} canPlay={!over && humanTurn && !!moves}
-            hints={hints} onCellClick={(row, col) => {
+            hints={hintStage === 3 ? hints : undefined} numericOverlay={hintStage === 3 ? 'margins' : 'off'}
+            suggestedCell={hintStage === 2 ? verifiedBestCell(board, hints, !moves) : undefined} onCellClick={(row, col) => {
                 if (over || !humanTurn || !moves || board.at(row, col) !== 0) return;
-                setShowHint(false);
+                setHintRequest(null);
                 setHistory(previous => previous[previous.length - 1] === board
                     ? [...previous, board.play(row, col)] : previous);
             }}/>
-        {showHint && humanTurn && !over && <p className="puzzle-caption">W: you can force a win · D: draw at best · L: loss against best play</p>}
+        <HintPanel board={board} stage={hintStage} onStage={setHintStage} pending={!moves && !current?.error} bestCell={verifiedBestCell(board, hints, !moves)} available={humanTurn} error={current?.error}/>
         <div className="puzzle-actions">
-            {won && <button onClick={onNext}>{nextLabel}</button>}
+            {(won || achievedBest) && <button onClick={onNext}>{nextLabel}</button>}
             <button className="puzzle-secondary" disabled={history.length === 1} onClick={() => {
                 setAssisted(true); undo();
             }}>Undo</button>
             <button className="puzzle-secondary" onClick={() => {
-                setHistory([puzzle.board]); setShowHint(false); setAssisted(false);
+                setHistory([puzzle.board]); setHintRequest(null); setAssisted(false); setAnalysis(null); setRetry(value => value + 1);
             }}>Retry puzzle</button>
-            {!over && <button className="puzzle-secondary" disabled={!humanTurn || !moves} onClick={() => {
-                setShowHint(!showHint); setAssisted(true);
-            }}>{showHint ? 'Hide hint' : 'Show hint'}</button>}
+            {!over && <button className="puzzle-secondary" disabled={!humanTurn} aria-pressed={hintStage > 0} onClick={() => setHintStage(hintStage ? 0 : 1)}>{hintStage ? 'Hide hint' : 'Hint'}</button>}
             {current?.error && <button onClick={() => { setAnalysis(null); setRetry(retry + 1); }}>Retry analysis</button>}
         </div>
     </>;

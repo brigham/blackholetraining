@@ -84,7 +84,7 @@ interface SolverHandle {
 // One solver worker per board size; each loads its own WASM binary.
 const handles = new Map<number, SolverHandle>();
 let nextRequestId = 0;
-const pending = new Map<number, (result: ResultMessage) => void>();
+const pending = new Map<number, { worker: Worker; resolve: (result: ResultMessage) => void }>();
 let solver6BookDepth: Promise<BookDepth | null> | null = null;
 
 function getHandle(rows: number): SolverHandle {
@@ -102,27 +102,40 @@ function getHandle(rows: number): SolverHandle {
         rejectReady = reject;
     });
 
+    const fail = (message: string) => {
+        if (handles.get(rows)?.worker === worker) handles.delete(rows);
+        worker.terminate();
+        rejectReady(new Error(message));
+        // A failure after initialization must also settle queued requests so
+        // the UI can show Retry, instead of waiting for a dead worker forever.
+        for (const [id, request] of pending) {
+            if (request.worker === worker) {
+                pending.delete(id);
+                request.resolve({ type: 'result', id, move: -1, error: message });
+            }
+        }
+    };
+
     worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
         const msg = event.data;
         if (msg.type === "ready") {
             if (msg.error) {
-                rejectReady(new Error(msg.error));
+                fail(msg.error);
             } else {
                 resolveReady();
             }
             return;
         }
         if (msg.type === "result") {
-            const resolve = pending.get(msg.id);
-            if (resolve) {
+            const request = pending.get(msg.id);
+            if (request?.worker === worker) {
                 pending.delete(msg.id);
-                resolve(msg);
+                request.resolve(msg);
             }
         }
     };
-    worker.onerror = (event) => {
-        rejectReady(new Error(event.message || "solver worker failed to load"));
-    };
+    worker.onerror = (event) => fail(event.message || "The opponent stopped unexpectedly. Please try again.");
+    worker.onmessageerror = () => fail("The opponent sent an unreadable response. Please try again.");
 
     worker.postMessage({ type: "init", baseUrl: base, rows });
 
@@ -194,8 +207,13 @@ async function request(
     const cells = cellsOf(board);
     const id = nextRequestId++;
     const result = await new Promise<ResultMessage>((resolve) => {
-        pending.set(id, resolve);
-        handle.worker.postMessage({ type, id, cells, limits: extra?.limits, opts: extra?.opts });
+        pending.set(id, { worker: handle.worker, resolve });
+        try {
+            handle.worker.postMessage({ type, id, cells, limits: extra?.limits, opts: extra?.opts });
+        } catch (error) {
+            pending.delete(id);
+            resolve({type: 'result', id, move: -1, error: error instanceof Error ? error.message : 'Could not contact the opponent.'});
+        }
     });
     if (result.error) {
         throw new Error(result.error);

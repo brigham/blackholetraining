@@ -1,24 +1,25 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Board, around } from './black_hole_game';
 import type { Hint } from './useSolverHints';
 import './BlackHole.css';
+import {useNewlySafeCells} from './useGamePresentation';
 
 interface BoardViewProps {
     board: Board;
     onCellClick: (row: number, col: number) => void;
     hints?: Map<string, Hint>;
     hintsPending?: boolean;
-    numericOverlay?: 'off' | 'margins' | 'cellpoints' | 'selfharm';
+    numericOverlay?: 'off' | 'margins' | 'cellpoints';
     canPlay?: boolean;
+    suggestedCell?: string;
 }
 
-const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsPending = false, numericOverlay = 'off', canPlay = true }) => {
+const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsPending = false, numericOverlay = 'off', canPlay = true, suggestedCell }) => {
+    const newlySafe = useNewlySafeCells(board);
     const showHintValues = numericOverlay === 'margins';
-    const [previewCell, setPreviewCell] = useState<{ row: number, col: number } | null>(null);
-
-    useEffect(() => {
-        setPreviewCell(null);
-    }, [board]);
+    const [preview, setPreview] = useState<{ row: number, col: number, board: Board } | null>(null);
+    const previewCell = preview?.board === board ? preview : null;
+    const setPreviewCell = (cell: { row: number, col: number } | null) => setPreview(cell ? {...cell, board} : null);
 
     let blackHoleRow = -1;
     let blackHoleCol = -1;
@@ -53,47 +54,27 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsP
     })();
 
     const getCellPointInfo = (row: number, col: number) => {
-        let sumRed = 0;   // Player 1 (positive values)
-        let sumBlue = 0;  // Player 2 (negative values)
+        let sumFirst = 0;   // Player 1 (positive values)
+        let sumSecond = 0;  // Player 2 (negative values)
 
         for (const neighbor of around(row, col, previewBoard.rows)) {
             const val = previewBoard.at(neighbor.row, neighbor.col);
             if (val > 0) {
-                sumRed += val;
+                sumFirst += val;
             } else if (val < 0) {
-                sumBlue += Math.abs(val);
+                sumSecond += Math.abs(val);
             }
         }
 
-        if (sumRed > sumBlue) {
-            const diff = sumRed - sumBlue;
+        if (sumFirst > sumSecond) {
+            const diff = sumFirst - sumSecond;
             return { value: -diff, playerClass: 'player1' };
-        } else if (sumBlue > sumRed) {
-            const diff = sumBlue - sumRed;
+        } else if (sumSecond > sumFirst) {
+            const diff = sumSecond - sumFirst;
             return { value: -diff, playerClass: 'player2' };
         } else {
             return { value: 0, playerClass: 'equal' };
         }
-    };
-
-    // Self-harm score: for each empty neighbor n of (row,col), sums the absolute
-    // values of P2 pieces adjacent to n minus those of P1 pieces adjacent to n.
-    // A positive score means placing here forces P2's pieces into unfavorable
-    // containment duty; negative means it benefits P2.
-    const getSelfHarmInfo = (row: number, col: number) => {
-        let total = 0;
-        for (const neighbor of around(row, col, board.rows)) {
-            if (board.at(neighbor.row, neighbor.col) !== 0) continue;
-            for (const m of around(neighbor.row, neighbor.col, board.rows)) {
-                if (m.row === row && m.col === col) continue;
-                const val = board.at(m.row, m.col);
-                if (val < 0) total += Math.abs(val);
-                else if (val > 0) total -= val;
-            }
-        }
-        if (total > 0) return { value: total, playerClass: 'player1' };
-        if (total < 0) return { value: total, playerClass: 'player2' };
-        return { value: 0, playerClass: 'equal' };
     };
 
     const renderCell = (row: number, col: number) => {
@@ -118,6 +99,13 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsP
             displayValue = Math.abs(previewVal).toString();
         }
 
+        const lastValue = board.filled % 2 === 1 ? Math.ceil(board.filled / 2) : -board.filled / 2;
+        if (board.filled > 0 && value === lastValue) cellClass += ' latest-move';
+
+        if (newlySafe.has(cellKey)) cellClass += ' newly-safe';
+        const isSuggested = !gameOver && value === 0 && suggestedCell === cellKey;
+        if (isSuggested) cellClass += ' suggested-cell';
+
         if (isSuckedIn) {
             cellClass += ' sucked-in';
         }
@@ -131,11 +119,7 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsP
             ? getCellPointInfo(row, col)
             : null;
 
-        const selfHarmInfo = (!gameOver && value === 0 && !isPreview && numericOverlay === 'selfharm')
-            ? getSelfHarmInfo(row, col)
-            : null;
-
-        const numericInfo = cellPointInfo ?? selfHarmInfo;
+        const numericInfo = cellPointInfo;
 
         // Detect touch device
         const isTouchDevice = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
@@ -172,13 +156,17 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsP
         };
 
         return (
-            <div
+            <button
+                type="button"
                 key={cellKey}
                 className={`cell ${cellClass}${!canPlay && value === 0 ? ' disabled' : ''}`}
-                role="button"
+                style={isSuckedIn ? {
+                    '--swallow-x': `calc(var(--pitch) * ${blackHoleCol - blackHoleRow / 2 - col + row / 2})`,
+                    '--swallow-y': `calc(var(--pitch) * ${(blackHoleRow - row) * .8660254})`,
+                } as React.CSSProperties : undefined}
                 tabIndex={canPlay && !gameOver && value === 0 ? 0 : -1}
-                aria-label={`Row ${row + 1}, space ${col + 1}: ${isBlackHole ? 'black hole' : value === 0 ? 'empty' : `${value > 0 ? 'Red' : 'Blue'} ${Math.abs(value)}`}`}
-                aria-disabled={!canPlay || gameOver || value !== 0}
+                aria-label={`Row ${row + 1}, space ${col + 1}: ${isBlackHole ? 'black hole' : value === 0 ? 'empty' : `${value > 0 ? 'Blue player one' : 'Orange player two'} ${Math.abs(value)}`}${isSuggested ? '. Suggested move' : ''}${hint ? `. With perfect play: ${hint.result === 'W' ? 'win' : hint.result === 'D' ? 'draw' : 'loss'}${showHintValues ? `, final margin ${hint.value}` : ''}` : ''}`}
+                disabled={!canPlay || gameOver || value !== 0}
                 onKeyDown={event => {
                     if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault();
@@ -210,7 +198,8 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsP
                         : numericInfo
                             ? <span className={`cell-value-centered cell-value-${numericInfo.playerClass}`}>{numericInfo.value}</span>
                             : displayValue}
-            </div>
+                {value !== 0 && <span className="piece-marker" aria-hidden="true">{value > 0 ? 'Ⅰ' : 'Ⅱ'}</span>}
+            </button>
         );
     };
 
@@ -227,7 +216,7 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsP
     };
 
     return (
-        <div className="board">
+        <div className={`board${gameOver ? ' board-finished' : ''}`} style={{'--board-rows': board.rows} as React.CSSProperties} role="group" aria-label="Triangular Black Hole board">
             {renderBoard()}
         </div>
     );

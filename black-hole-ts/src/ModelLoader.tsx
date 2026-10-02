@@ -1,5 +1,5 @@
 import {Board} from "./black_hole_game";
-import {type Dispatch, type SetStateAction, useEffect, useState} from "react";
+import {type Dispatch, type SetStateAction, useEffect, useRef, useState} from "react";
 import {getModelSession, runInference, type Opponent} from "./modelService";
 import {getBookMoveScores, getMctsMoveResult, getSolver6BookDepth, getSolverMoveResult, getSolverReady} from "./solverService";
 import {getBookBackedMoveResult} from "./bookBackedOpening"; // TEMP: early-ply book bridge, remove with its call site
@@ -32,10 +32,9 @@ interface AIMoveDecision {
 const THINKING_MESSAGE_DELAY_MS = 1000;
 const THINKING_MESSAGE_INTERVAL_MS = 1800;
 const THINKING_MESSAGES = [
-    "Reading the board very intensely...",
-    "Trying not to overthink a triangular board...",
-    "Checking if confidence can be negotiated...",
-    "Still thinking... the neurons asked for a whiteboard.",
+    "Looking a few moves ahead…",
+    "Checking where the black hole could form…",
+    "This position needs a little more thought…",
 ];
 
 /** Stable key for effect dependencies that changes when the opponent changes. */
@@ -322,7 +321,12 @@ export function ModelLoader({board, setBoard, players, opponent, solverLimits}: 
     // Status can be: 'loading', 'ready', 'thinking', 'error'
     const [status, setStatus] = useState<string>("loading");
     const [error, setError] = useState<Error | null>(null);
-    const [ranOnce, setRanOnce] = useState(false);
+    const [retry, setRetry] = useState(0);
+    const lifecycle = useRef(0);
+    useEffect(() => {
+        const generation = ++lifecycle.current;
+        return () => { lifecycle.current = generation + 1; };
+    }, []);
 
     // 1. Effect to load the opponent when it changes.
     useEffect(() => {
@@ -356,7 +360,7 @@ export function ModelLoader({board, setBoard, players, opponent, solverLimits}: 
             isCancelled = true;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [opponentKey(opponent)]);
+    }, [opponentKey(opponent), board.rows, retry]);
 
     // 2. Effect to run inference when it's the AI's turn.
     useEffect(() => {
@@ -369,9 +373,9 @@ export function ModelLoader({board, setBoard, players, opponent, solverLimits}: 
             return;
         }
 
+        const generation = lifecycle.current;
         const makeAIMove = async () => {
             setStatus("thinking");
-            setRanOnce(true);
             try {
                 const startTime = performance.now();
                 const decision = await chooseAIMove(board, opponent, solverLimits);
@@ -383,10 +387,12 @@ export function ModelLoader({board, setBoard, players, opponent, solverLimits}: 
                         const jittered = 200 + Math.random() * 400;
                         await new Promise(resolve => setTimeout(resolve, jittered));
                     }
+                    if (generation !== lifecycle.current) return;
                     setBoard((current) => current === board ? current.play(decision.move[0], decision.move[1]) : current);
                 }
-                setStatus("ready");
+                if (generation === lifecycle.current) setStatus("ready");
             } catch (err) {
+                if (generation !== lifecycle.current) return;
                 const errorObject = err instanceof Error ? err : new Error(String(err));
                 setError(errorObject);
                 setStatus("error");
@@ -397,18 +403,18 @@ export function ModelLoader({board, setBoard, players, opponent, solverLimits}: 
     }, [board, setBoard, status, players, opponent, solverLimits]);
 
     if (error) {
-        return <div>Error loading AI: {error.message}</div>;
+        return <div role="alert">The opponent couldn’t finish loading or finding a move. Your game is saved.
+            <button className="text-button" onClick={() => setRetry(value => value + 1)}>Try again</button>
+            <details><summary>Details</summary>{error.message}</details></div>;
     }
 
     if (status === "loading") {
-        return <div>Loading AI...</div>;
+        return <div role="status">Getting your opponent ready…</div>;
     }
 
     if (status === "thinking") {
         return <ThinkingStatus />;
     }
 
-    return <>
-        { ranOnce ? null : <div>AI Loaded Successfully!</div> }
-    </>;
+    return null;
 }

@@ -97,12 +97,32 @@ npm run split:solver6-book -- --input ../opening-book/book_v3.jsonl --results ..
 
 ## Endgame Puzzles
 
-The start screen offers **Puzzles** and **Freeplay**. Puzzles opens the challenges
-directly; Freeplay opens the game setup and offers **Resume game** when a game is
-unfinished. Both modes can return to the start screen, and visiting puzzles
-preserves an unfinished freeplay game.
+The homepage offers **Play now**, **Continue game** when a game is saved, and
+**Learn by playing**. Play now starts a standard game against Easy immediately.
+The interactive lesson starts at the final move, lets players compare the two
+possible endings, then introduces a full game. **New game options** includes
+Easy/Medium/Hard and local two-player play. **Explore** includes Nightmare,
+Singularity, the small board, Classic, and AI-versus-AI play.
 
-Choose **Puzzles** on the start screen. Ten levels on the standard
+Player one is blue and player two is orange, matching the video. Practice games
+provide undo and progressive hints. The first hint offers a rule-based idea to
+consider; the next highlights a best move once every legal move has an exact
+score; the last reveals all outcomes and margins. Hints reset when the board
+changes, including after undo or an opponent move. Incomplete searches never
+claim a best move. Live hints search only small endings
+(up to six empty cells on the standard board); opening-book hints remain available
+when the book covers the position. A move's hints always refer to the side to move.
+Midgame scores are labeled **Safe points**. Newly safe pieces briefly gain a
+ring. The ending stages the black hole, swallowed neighbors, and counting of
+points kept, followed by the result and losses. Reduced-motion preferences show
+the final counts immediately and suppress animated effects. Sound is optional
+and off by default.
+
+The app uses hash routes so links, refresh, and browser history work on static
+hosting. An unfinished game is retained while visiting puzzles, the lesson, and
+replays. The lesson and sound preferences are saved locally.
+
+Choose **Puzzles** in the navigation. Ten levels on the standard
 6-row board progress from two to six placements remaining (both players' moves
 combined). Every position is generated from a legal move sequence and verified
 by the existing exact Go/WASM evaluator. Levels alternate between multiple
@@ -134,6 +154,25 @@ node --test scripts/puzzles.test.mjs
 This exercises the shipped WASM solver and independently checks each default
 puzzle's move values against exhaustive play using the web board's scoring.
 
+## Postgame coaching
+
+After a completed game, **Review my game** opens an optional endgame lesson.
+Analysis starts only when the review is opened. It checks the human player's
+decisions with at most six empty spaces, using complete exact move scores, and
+selects one opportunity to improve. Pass-and-play and watched games review both
+colors. If all checked choices were optimal, the review highlights a good move
+without claiming the entire game was perfect.
+
+Players can retry the decision before revealing the alternative. Any equally
+good move is accepted. The review compares the recorded move with a best move
+and shows their outcomes with best play; these are not the actual game's final
+score. Example continuations are separate from the original replay. Retry and
+comparison never change the recorded game or puzzle progress.
+
+Review URLs contain the completed move sequence and reviewed color, so refresh
+and browser history preserve the review's starting point. Analysis and retry
+choices run locally and do not require an account or an external AI service.
+
 ## Verification
 
 Run the production build:
@@ -148,9 +187,87 @@ Run ESLint:
 npm run lint
 ```
 
-At the time of writing, lint may still report unrelated existing issues in
-`server/` and `src/Tutorial.tsx`; the build is the primary check for frontend
-type and bundle correctness.
+Frontend lint can be checked separately with `npx eslint src`. Full lint currently
+reports five pre-existing errors in `server/src/blunder_detector.ts` and
+`server/src/verify.test.ts`.
+
+Run behavior checks with Node 22.18+:
+
+```sh
+node --test scripts/puzzles.test.mjs scripts/phaseBot.test.mjs scripts/share-links.test.mjs scripts/game-persistence.test.mjs scripts/progressive-hints.test.mjs scripts/coaching.test.mjs
+```
+
+The current behavior suite contains 44 tests, including coaching choices checked
+against independent exhaustive endgame search. Browser checks also cover the
+ending animation, reduced motion, safe-piece rings, and recovery after a solver
+worker crashes. Production-site checks cover shared puzzles, replays, AI play,
+and saved-game reloads.
+
+Coaching browser checks cover both player perspectives and board sizes, tied
+best moves, incorrect retries, keyboard placement, exact example continuations,
+review reloads, and preservation of the original game. Responsive layouts are
+checked at 320, 390, and 1440 pixels; the new coaching flow has not been tested
+on a physical phone.
+
+Physical iPhone Safari checks passed for layout, the lesson, WebAssembly AI,
+saved-game reloads, progressive hints, completed puzzles, and replays. These
+checks activated elements through JavaScript: Safari's automation driver failed
+to finish touch gestures even on an isolated plain button. The user separately
+confirmed that normal finger taps work on the physical phone.
+
+## Loading and cache updates
+
+The homepage loads the interface without downloading solver binaries, neural
+models, or opening-book data. Engines load when their game mode or hints need
+them. The five-row book and both solver binaries use a runtime cache populated
+on first use rather than the service worker's upfront installation cache.
+
+The runtime cache version is derived from the actual contents of `solver.wasm`,
+`solver6.wasm`, `wasm_exec.js`, and `smallgame_book.jsonl`. Changing any artifact
+selects a fresh cache during the next service worker update, including builds
+with uncommitted changes. Hashed neural-model asset URLs change with their
+contents. Existing installations offer an update outside active games; runtime
+assets needed by a new version can download again after accepting it.
+
+The six-row opening-book cache retains its separate `v2` contract. If book
+contents or hash partitioning change, version the manifest and shard filenames,
+update the client references, and bump the cache name together. Reusing stable
+filenames with changed contents can retain stale `CacheFirst` entries.
+
+Loading and worker errors preserve the current game and offer **Try again**.
+A worker failure rejects outstanding requests so an opponent or hint does not
+stay stuck waiting for a response.
+
+An illustrative local test with a shared 200 KB/s connection, gzip, 150 ms
+latency, and 4× CPU slowdown loaded the homepage in about 1.1 seconds and completed
+the first cold AI reply in about 9.3 seconds. These measurements describe that
+test environment; production devices and connections will vary.
+
+## Sharing and video branding
+
+**Share challenge** links to the exact initial puzzle position; the recipient's
+objective is evaluated locally with the exact solver. **Share game** links to a
+replay, including unfinished games. Replay controls step through the full move
+sequence. Links contain only board size and legal moves, never puzzle solutions,
+player names, or solver data. Shared puzzle results do not modify numbered-level
+progress. Native sharing is used when available, with a clipboard fallback.
+
+Links have the form `#/puzzle/1.6.<moves>` or `#/replay/1.6.<moves>`. Both validate
+bounded legal move histories. Shared puzzles support the standard board with
+one to six placements left. No account or backend is needed.
+
+`public/share-preview.png` supplies the generic social preview; hash fragments
+are not sent to social crawlers, so position-specific previews are not generated.
+The preview metadata targets the production domain `playblackhole.com`.
+
+Set `VITE_VIDEO_URL` to the published YouTube URL at build time to show the
+**Watch the story** footer link. It is hidden until a URL is provided:
+
+```sh
+VITE_VIDEO_URL=https://www.youtube.com/watch?v=YOUR_VIDEO_ID npm run build
+```
+
+Daily puzzles, puzzle collections, and automated coaching are intentionally deferred.
 
 ## Deploy
 

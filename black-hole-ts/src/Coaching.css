@@ -1,0 +1,21 @@
+.coaching-screen { width: min(100%, 720px); margin: 0 auto; padding: 0 18px 32px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 20px; }
+.coaching-heading { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.coaching-heading p, .coaching-heading button { margin: 0; }
+.coaching-intro h1, .coaching-panel h1 { font-size: clamp(1.65rem, 5vw, 2.4rem); margin: 8px 0 14px; }
+.coaching-intro p, .coaching-panel p, .coaching-example p { line-height: 1.6; margin: 8px 0; }
+.coaching-panel { width: 100%; background: var(--social-bg); border: 1px solid var(--border); border-radius: 20px; padding: 20px; box-sizing: border-box; }
+.coaching-panel h2, .coaching-example h2 { font-size: 1.3rem; margin: 0 0 12px; color: var(--text-h); }
+.coaching-loading { min-height: 240px; display: grid; align-content: center; }
+.coaching-note { font-size: .85rem; color: var(--text); }
+.coaching-board { width: 100%; }
+.coaching-player { font-weight: 750; }
+.coaching-player-1 { color: #4da3ff; }
+.coaching-player-2 { color: #ff8a3d; }
+.coaching-tabs, .coaching-actions, .coaching-step-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; }
+.coaching-screen button { min-height: 44px; margin: 0; }
+.coaching-screen button:focus-visible { outline: 3px solid #ffd166; outline-offset: 3px; }
+.coaching-tabs button[aria-pressed="true"] { border-color: #ffd166; background: var(--accent-bg); color: #ffd166; }
+.coaching-example { width: 100%; padding: 22px 0 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.coaching-step-controls > span { min-width: 56px; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .coaching-screen { gap: 14px; padding-inline: 12px; } .coaching-panel { padding: 16px; } .coaching-heading { justify-content: center; } .coaching-tabs { gap: 6px; } .coaching-tabs button { padding: 10px 12px; font-size: .85rem; } }
+@media (prefers-reduced-motion: reduce) { .coaching-screen *, .coaching-screen *::before, .coaching-screen *::after { animation: none !important; transition: none !important; } }
