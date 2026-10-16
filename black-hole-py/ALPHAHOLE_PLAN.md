@@ -192,6 +192,21 @@ gen is kept for rollback.
 - Start from the existing 55k-param `AZNet` so results compare directly with the
   distilled net and ship in WASM unchanged.
 
+#### Phase 2 status (2026-10-16)
+
+Built as planned: `cmd/selfplay` gained `-tanh/-vscale`, playout-cap
+randomization (`-pfull/-fastsims`; noise only on full searches) and per-record
+`ply`, `q` (root search value) and `full`; past `-tempmoves` it now plays
+search's own pick (visit leader with proven-move override) instead of raw
+argmax-visits. `scripts/alphahole.py` runs the loop (resumable, config-guarded,
+`metrics.jsonl` + optional W&B). Defaults: 2000 games/gen, 200 full / 50 fast
+sims, pfull 0.25, alpha 0.8, tempmoves 6, window 400k positions, reuse 4,
+AdamW lr 2e-3, batch 512, MPS.
+
+Smoke run (200 games/gen): ~12 s self-play, 2–5 s training, ~20 s fast eval
+per gen. Gen 1 raw policy optimal 31.8% → 43.6%; each gen beat its
+predecessor (68%, 64%).
+
 ### Phase 3 — First local runs (1 week of wall-clock, mostly unattended)
 
 - Smoke run: ~20 gens × 2k games, confirm Elo rises and policy-optimal% climbs

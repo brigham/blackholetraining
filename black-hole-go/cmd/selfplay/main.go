@@ -14,8 +14,14 @@
 // (b) sampling the played opening move in proportion to visit counts
 // (temperature). Without these, self-play collapses to one repeated line.
 //
+// Playout-cap randomization (KataGo; -pfull < 1): each move is searched in full
+// (-sims, with root noise) only with probability -pfull, else with a cheap
+// -fastsims search and no noise. Every position still gets a value target, but
+// only full searches (record "full": true) are good policy targets, so the
+// trainer should mask the policy loss on the rest. More games per CPU-hour.
+//
 // Output is JSONL, one record per net-consulted position, consumed by
-// black-hole-py/scripts/train_selfplay.py.
+// black-hole-py/scripts/alphahole.py (and the older scripts/train_selfplay.py).
 package main
 
 import (
@@ -34,11 +40,28 @@ import (
 )
 
 type sample struct {
-	Cells    []int8 `json:"cells"`
-	NextMove int    `json:"next_move"`
-	Moves    []int8 `json:"moves"`
-	Visits   []int  `json:"visits"`
-	Z        int    `json:"z"` // final P1 margin of the game (near-exact)
+	Cells    []int8  `json:"cells"`
+	NextMove int     `json:"next_move"`
+	Moves    []int8  `json:"moves"`
+	Visits   []int   `json:"visits"`
+	Z        int     `json:"z"` // final P1 margin of the game (near-exact)
+	Ply      int     `json:"ply"`
+	Q        float64 `json:"q"`    // root mean search value, mover perspective, net value space
+	Full     bool    `json:"full"` // full search (policy target valid); false = fast playout-cap search
+}
+
+// gameConfig holds the per-game search and exploration settings.
+type gameConfig struct {
+	net            *bh.AZNet
+	sims, fastSims int
+	pFull          float64
+	k              int
+	c              float64
+	alpha, eps     float64
+	temp           float64
+	tempMoves      int
+	tanh           bool
+	vscale         float64
 }
 
 func main() {
@@ -54,7 +77,15 @@ func main() {
 	out := flag.String("out", "selfplay.jsonl", "output JSONL path")
 	weights := flag.String("weights", "", "load net from this .bhn file (default: embedded)")
 	seed := flag.Int64("seed", 1, "base rng seed (per-game seed = base+game)")
+	pFull := flag.Float64("pfull", 1, "playout-cap randomization: probability a move gets a full -sims search")
+	fastSims := flag.Int("fastsims", 0, "simulations for the non-full (fast) searches when -pfull < 1")
+	tanh := flag.Bool("tanh", false, "map exact margins to tanh(margin/vscale) (AlphaHole nets) instead of clipping")
+	vscale := flag.Float64("vscale", 0, "net value margin scale (0 = AZValueScale)")
 	flag.Parse()
+	if *pFull < 1 && *fastSims <= 0 {
+		fmt.Println("-pfull < 1 needs -fastsims > 0")
+		os.Exit(2)
+	}
 
 	var net *bh.AZNet
 	if *weights == "" {
@@ -79,6 +110,10 @@ func main() {
 	w := bufio.NewWriter(f)
 	defer w.Flush()
 
+	gc := gameConfig{
+		net: net, sims: *sims, fastSims: *fastSims, pFull: *pFull, k: *k, c: *c,
+		alpha: *alpha, eps: *eps, temp: *temp, tempMoves: *tempMoves, tanh: *tanh, vscale: *vscale,
+	}
 	jobs := make(chan int)
 	results := make(chan []sample, *workers)
 	var wg sync.WaitGroup
@@ -90,7 +125,7 @@ func main() {
 			defer wg.Done()
 			for g := range jobs {
 				rng := rand.New(rand.NewSource(*seed + int64(g)))
-				results <- playGame(net, *sims, *k, *c, *alpha, *eps, *temp, *tempMoves, rng)
+				results <- playGame(gc, rng)
 			}
 		}()
 	}
@@ -142,18 +177,24 @@ func main() {
 	}
 }
 
-func playGame(net *bh.AZNet, sims, k int, c, alpha, eps, temp float64, tempMoves int, rng *rand.Rand) []sample {
+func playGame(gc gameConfig, rng *rand.Rand) []sample {
 	board := bh.NewMutableBoard()
 	var buf []sample
 	for !board.IsGameOver() {
+		full := gc.pFull >= 1 || rng.Float64() < gc.pFull
 		cfg := bh.MCTSConfig{
-			Simulations:    sims,
-			K:              k,
-			Exploration:    c,
-			Net:            net,
-			DirichletAlpha: alpha,
-			DirichletEps:   eps,
-			Rng:            rng,
+			Simulations:   gc.sims,
+			K:             gc.k,
+			Exploration:   gc.c,
+			Net:           gc.net,
+			NetValueTanh:  gc.tanh,
+			NetValueScale: gc.vscale,
+			Rng:           rng,
+		}
+		if full {
+			cfg.DirichletAlpha, cfg.DirichletEps = gc.alpha, gc.eps
+		} else {
+			cfg.Simulations = gc.fastSims
 		}
 		res := bh.MCTSSearch(board, cfg)
 
@@ -166,11 +207,16 @@ func playGame(net *bh.AZNet, sims, k int, c, alpha, eps, temp float64, tempMoves
 				NextMove: int(board.NextMove()),
 				Moves:    append([]int8(nil), res.Moves...),
 				Visits:   append([]int(nil), res.Visits...),
+				Ply:      int(board.Filled()),
+				Q:        res.RootValue,
+				Full:     full,
 			})
-			if int(board.Filled()) < tempMoves {
-				mv = sampleByVisits(res.Moves, res.Visits, temp, rng)
+			if int(board.Filled()) < gc.tempMoves {
+				mv = sampleByVisits(res.Moves, res.Visits, gc.temp, rng)
 			} else {
-				mv = argmaxVisits(res.Moves, res.Visits)
+				// Search's own pick: the visit leader, overridden by any
+				// strictly better proven move.
+				mv = res.Move
 			}
 		} else {
 			mv = res.Move // exact endgame move
