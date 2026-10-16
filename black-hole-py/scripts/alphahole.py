@@ -32,14 +32,14 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from black_hole.az_net import CELLS, VALUE_SCALE, AZNet, augment_batch, encode_obs_v0, load_bhn, save_bhn
+from black_hole.az_net import CELLS, VALUE_SCALE, augment_batch, encode_obs_v0, make_net, net_from_bhn, save_bhn
 
 ROOT = Path(__file__).resolve().parent.parent
 GO_DIR = ROOT.parent / "black-hole-go"
 RUNS = ROOT / "runs" / "alphahole"
 
 # Flags that define a run; changing them on resume is refused (pass --force-config to override).
-RUN_KEYS = ("k", "vscale", "seed")
+RUN_KEYS = ("k", "vscale", "seed", "arch")
 
 
 def parse_args() -> argparse.Namespace:
@@ -47,6 +47,8 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--run", required=True, help="run name (directory under runs/alphahole/)")
     ap.add_argument("--gens", type=int, required=True, help="train until this generation exists")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--arch", default="plain",
+                    help="net architecture: 'plain' (shipped AZNet shape) or 'res<blocks>x<ch>', e.g. res6x64")
     # Self-play.
     ap.add_argument("--games", type=int, default=2000, help="self-play games per generation")
     ap.add_argument("--sims", type=int, default=200, help="full-search simulations")
@@ -181,7 +183,7 @@ def load_window(run: Path, upto_gen: int, window: int) -> tuple[dict, int]:
 
 def train_gen(args, run: Path, gen: int, device: str) -> dict:
     """Train gen -> gen+1 on the replay window; returns training stats."""
-    net = AZNet().to(device)
+    net = net_from_bhn(bhn(run, gen)).to(device)
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=args.wd)
     ckpt = run / f"gen_{gen:03d}.pt"
     if ckpt.exists():
@@ -190,9 +192,6 @@ def train_gen(args, run: Path, gen: int, device: str) -> dict:
         opt.load_state_dict(state["opt"])
         for group in opt.param_groups:  # allow changing lr/wd on resume
             group["lr"], group["weight_decay"] = args.lr, args.wd
-    else:
-        load_bhn(net, bhn(run, gen))
-        net.to(device)
 
     data, new = load_window(run, gen, args.window)
     n = len(data["z"])
@@ -292,6 +291,7 @@ def main() -> None:
     cfg = {k: v for k, v in vars(args).items()}
     if cfg_path.exists() and not args.force_config:
         old = json.loads(cfg_path.read_text())
+        old.setdefault("arch", "plain")  # runs predating --arch
         changed = [k for k in RUN_KEYS if old.get(k) != cfg[k]]
         if changed:
             raise SystemExit(f"run {args.run} was started with different {changed}; use --force-config")
@@ -305,7 +305,7 @@ def main() -> None:
 
     if latest_gen(run) < 0:
         torch.manual_seed(args.seed)
-        save_bhn(AZNet(), bhn(run, 0))
+        save_bhn(make_net(args.arch), bhn(run, 0))
         print(f"initialized random net -> {bhn(run, 0)}")
 
     wb = None

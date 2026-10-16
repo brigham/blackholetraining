@@ -31,17 +31,38 @@ func TestAZNetGolden(t *testing.T) {
 	if BoardRows != 6 {
 		t.Skip("net is 6-row only")
 	}
-	raw, err := os.ReadFile("testdata/aznet_golden.json")
+	net := DefaultNet()
+	if net == nil {
+		t.Fatal("DefaultNet() returned nil")
+	}
+	checkGolden(t, net, "testdata/aznet_golden.json")
+}
+
+// TestAZResNetGolden checks the residual-tower forward pass against PyTorch on
+// a tiny fully randomized AZResNet (scripts/make_resnet_golden.py).
+func TestAZResNetGolden(t *testing.T) {
+	if BoardRows != 6 {
+		t.Skip("net is 6-row only")
+	}
+	net, err := LoadNetFile("testdata/aznet_res_golden.bhn")
 	if err != nil {
-		t.Skipf("no golden file (run scripts/train_az_net.py): %v", err)
+		t.Fatal(err)
+	}
+	if !net.residual || len(net.convs) != 5 {
+		t.Fatalf("parsed residual=%v convs=%d, want residual with stem + 2 blocks", net.residual, len(net.convs))
+	}
+	checkGolden(t, net, "testdata/aznet_res_golden.json")
+}
+
+func checkGolden(t *testing.T, net *AZNet, path string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Skipf("no golden file %s: %v", path, err)
 	}
 	var golden []goldenPos
 	if err := json.Unmarshal(raw, &golden); err != nil {
 		t.Fatalf("parse golden: %v", err)
-	}
-	net := DefaultNet()
-	if net == nil {
-		t.Fatal("DefaultNet() returned nil")
 	}
 
 	const tol = 2e-3
@@ -95,5 +116,23 @@ func BenchmarkMCTSNetPure(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		MCTSSearch(board, MCTSConfig{Simulations: 200, K: 1, Exploration: 1.6, Net: net})
+	}
+}
+
+// BenchmarkAZNetForwardFile times the forward pass of the net in
+// $AZNET_BENCH_WEIGHTS (e.g. a candidate AZResNet size).
+func BenchmarkAZNetForwardFile(b *testing.B) {
+	path := os.Getenv("AZNET_BENCH_WEIGHTS")
+	if path == "" {
+		b.Skip("set AZNET_BENCH_WEIGHTS to a .bhn file")
+	}
+	net, err := LoadNetFile(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	board := benchBoard()
+	b.ReportAllocs()
+	for b.Loop() {
+		net.Forward(board)
 	}
 }

@@ -33,7 +33,7 @@ from pathlib import Path
 import torch
 
 from black_hole.az_eval import load_labeled, random_baseline, raw_metrics
-from black_hole.az_net import VALUE_SCALE, AZNet, load_bhn
+from black_hole.az_net import VALUE_SCALE, net_from_bhn
 
 ROOT = Path(__file__).resolve().parent.parent
 GO_DIR = ROOT.parent / "black-hole-go"
@@ -104,8 +104,7 @@ def main() -> None:
     t_start = time.time()
 
     # 1. Raw net (Python, whole eval set).
-    net = AZNet()
-    load_bhn(net, weights)
+    net = net_from_bhn(weights)
     data = load_labeled(args.evalset)
     report["raw"] = raw_metrics(net, data, "cpu", args.value_transform, args.vscale)
     report["random"] = random_baseline(data)

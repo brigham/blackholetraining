@@ -41,13 +41,19 @@ func (t netTensor) size() int {
 	return n
 }
 
-// AZNet holds the parsed weights and the trunk width inferred from them.
+// AZNet holds the parsed weights and the trunk shape inferred from them. Two
+// trunk shapes are supported, told apart by tensor names (see az_net.py):
+//
+//	plain     conv1..conv3, each 3x3 + ReLU (the shipped AZNet)
+//	residual  stem (3x3 + ReLU), then blocks.i.{c1,c2}: h = relu(h + c2(relu(c1(h))))
 type AZNet struct {
-	t  map[string]netTensor
-	ch int // conv channel width
+	t        map[string]netTensor
+	ch       int  // conv channel width
+	residual bool // stem + residual blocks (AZResNet) rather than plain conv1..3
 
-	// Weights repacked at parse time for the channel-last forward pass.
-	convs      [3]packedConv
+	// Weights repacked at parse time for the channel-last forward pass, in
+	// trunk order: plain = conv1..3; residual = stem, then c1, c2 per block.
+	convs      []packedConv
 	policyW    []float32 // [ch]
 	policyB    float32
 	valueConvW []float32 // [ch]
@@ -65,10 +71,40 @@ type packedConv struct {
 
 // netScratch holds one Forward call's activations (channel-last: [pos][ch]).
 type netScratch struct {
-	obs  []float32 // plane-major, ObsSize
-	a, b []float32 // ping-pong activations, netN*netN*max(ObsPlanes, ch)
-	hid  []float32
+	obs     []float32 // plane-major, ObsSize
+	a, b, c []float32 // rotating activations, netN*netN*max(ObsPlanes, ch)
+	hid     []float32
+	nz      nonzeros
 }
+
+// nonzeros lists, per input position, the channels with nonzero activation as
+// (ic*cout weight-row offset, value) pairs, so each conv layer extracts its
+// input's sparsity once instead of testing every input for every output.
+type nonzeros struct {
+	off []int32   // [pos][cin] (first cnt[pos] valid)
+	val []float32 // [pos][cin]
+	cnt [netN * netN]int
+}
+
+// convTap is one in-bounds 3x3 neighbor of an output position.
+type convTap struct{ q, k int } // input position, kernel index kh*3+kw
+
+// convTaps[p] lists output position p's in-bounds taps (padding-1 conv).
+var convTaps = func() (t [netN * netN][]convTap) {
+	for oh := 0; oh < netN; oh++ {
+		for ow := 0; ow < netN; ow++ {
+			for kh := 0; kh < 3; kh++ {
+				for kw := 0; kw < 3; kw++ {
+					ih, iw := oh+kh-1, ow+kw-1
+					if ih >= 0 && ih < netN && iw >= 0 && iw < netN {
+						t[oh*netN+ow] = append(t[oh*netN+ow], convTap{ih*netN + iw, kh*3 + kw})
+					}
+				}
+			}
+		}
+	}
+	return t
+}()
 
 var (
 	defaultNetOnce sync.Once
@@ -153,22 +189,36 @@ func ParseNet(b []byte) (*AZNet, error) {
 	}
 
 	net := &AZNet{t: tensors}
-	w, ok := tensors["conv1.weight"]
+	convNames := []string{"conv1", "conv2", "conv3"}
+	if _, ok := tensors["stem.weight"]; ok {
+		net.residual = true
+		convNames = []string{"stem"}
+		for i := 0; ; i++ {
+			c1 := fmt.Sprintf("blocks.%d.c1", i)
+			if _, ok := tensors[c1+".weight"]; !ok {
+				break
+			}
+			convNames = append(convNames, c1, fmt.Sprintf("blocks.%d.c2", i))
+		}
+	}
+	w, ok := tensors[convNames[0]+".weight"]
 	if !ok || len(w.dims) != 4 {
-		return nil, fmt.Errorf("aznet: missing conv1.weight")
+		return nil, fmt.Errorf("aznet: missing %s.weight", convNames[0])
 	}
 	net.ch = w.dims[0]
-	for _, name := range []string{
-		"conv1.weight", "conv1.bias", "conv2.weight", "conv2.bias",
-		"conv3.weight", "conv3.bias", "policy.weight", "policy.bias",
-		"value_conv.weight", "value_conv.bias",
+	required := []string{
+		"policy.weight", "policy.bias", "value_conv.weight", "value_conv.bias",
 		"value_fc1.weight", "value_fc1.bias", "value_fc2.weight", "value_fc2.bias",
-	} {
+	}
+	for _, c := range convNames {
+		required = append(required, c+".weight", c+".bias")
+	}
+	for _, name := range required {
 		if _, ok := tensors[name]; !ok {
 			return nil, fmt.Errorf("aznet: missing tensor %q", name)
 		}
 	}
-	if err := net.pack(); err != nil {
+	if err := net.pack(convNames); err != nil {
 		return nil, err
 	}
 	return net, nil
@@ -177,9 +227,10 @@ func ParseNet(b []byte) (*AZNet, error) {
 const netN = BoardRows // spatial side; valid only when BoardRows == 6
 
 // pack repacks the conv/head weights for the channel-last forward pass.
-func (net *AZNet) pack() error {
+func (net *AZNet) pack(convNames []string) error {
 	cin := ObsPlanes
-	for i, name := range []string{"conv1", "conv2", "conv3"} {
+	net.convs = make([]packedConv, len(convNames))
+	for i, name := range convNames {
 		w, b := net.t[name+".weight"], net.t[name+".bias"]
 		if len(w.dims) != 4 || w.dims[1] != cin || w.dims[2] != 3 || w.dims[3] != 3 || w.dims[0] != net.ch {
 			return fmt.Errorf("aznet: %s.weight has shape %v", name, w.dims)
@@ -208,6 +259,11 @@ func (net *AZNet) pack() error {
 			obs: make([]float32, ObsSize),
 			a:   make([]float32, act),
 			b:   make([]float32, act),
+			c:   make([]float32, act),
+			nz: nonzeros{
+				off: make([]int32, act),
+				val: make([]float32, act),
+			},
 			hid: make([]float32, hid),
 		}
 	}
@@ -215,9 +271,14 @@ func (net *AZNet) pack() error {
 }
 
 // apply runs the conv + ReLU from channel-last in ([pos][cin]) into out
-// ([pos][cout]). Zero inputs are skipped: the first layer's one-hot input is
-// almost all zeros, and ReLU zeroes a large share of later activations.
-func (c *packedConv) apply(in, out []float32) {
+// ([pos][cout]), adding skip ([pos][cout], may be nil) before the ReLU for a
+// residual connection. Zero inputs are skipped: the first layer's one-hot input
+// is almost all zeros, and ReLU zeroes a large share of later activations.
+func (c *packedConv) apply(in, out, skip []float32, nz *nonzeros) {
+	if c.cout%8 == 0 {
+		c.apply8(in, out, skip, nz)
+		return
+	}
 	cin, cout := c.cin, c.cout
 	for oh := 0; oh < netN; oh++ {
 		for ow := 0; ow < netN; ow++ {
@@ -243,10 +304,75 @@ func (c *packedConv) apply(in, out []float32) {
 					}
 				}
 			}
+			if skip != nil {
+				sk := skip[(oh*netN+ow)*cout : (oh*netN+ow+1)*cout]
+				sk = sk[:len(o)]
+				for i := range o {
+					o[i] += sk[i]
+				}
+			}
 			for i, v := range o {
 				if v < 0 {
 					o[i] = 0
 				}
+			}
+		}
+	}
+}
+
+// apply8 is apply for cout a multiple of 8: each output position accumulates
+// 8 output channels at a time in registers over the nonzero inputs of its taps,
+// loading each weight once and storing each output once.
+func (c *packedConv) apply8(in, out, skip []float32, nz *nonzeros) {
+	cin, cout := c.cin, c.cout
+	for q := 0; q < netN*netN; q++ {
+		x := in[q*cin : (q+1)*cin]
+		off, val := nz.off[q*cin:(q+1)*cin], nz.val[q*cin:(q+1)*cin]
+		n := 0
+		for ic, xv := range x {
+			if xv != 0 {
+				off[n], val[n] = int32(ic*cout), xv
+				n++
+			}
+		}
+		nz.cnt[q] = n
+	}
+	w := c.w
+	for p := 0; p < netN*netN; p++ {
+		o := out[p*cout : (p+1)*cout]
+		for ob := 0; ob < cout; ob += 8 {
+			b := c.b[ob : ob+8]
+			a0, a1, a2, a3, a4, a5, a6, a7 := b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]
+			for _, t := range convTaps[p] {
+				base := t.k*cin*cout + ob
+				n := nz.cnt[t.q]
+				off, val := nz.off[t.q*cin:t.q*cin+n], nz.val[t.q*cin:t.q*cin+n]
+				for j, xv := range val {
+					i := base + int(off[j])
+					wr := w[i : i+8 : i+8]
+					a0 += xv * wr[0]
+					a1 += xv * wr[1]
+					a2 += xv * wr[2]
+					a3 += xv * wr[3]
+					a4 += xv * wr[4]
+					a5 += xv * wr[5]
+					a6 += xv * wr[6]
+					a7 += xv * wr[7]
+				}
+			}
+			r := o[ob : ob+8 : ob+8]
+			r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7] = a0, a1, a2, a3, a4, a5, a6, a7
+		}
+		if skip != nil {
+			sk := skip[p*cout : (p+1)*cout]
+			sk = sk[:len(o)]
+			for i := range o {
+				o[i] += sk[i]
+			}
+		}
+		for i, v := range o {
+			if v < 0 {
+				o[i] = 0
 			}
 		}
 	}
@@ -295,11 +421,21 @@ func (net *AZNet) Forward(b *MutableBoard) (policy [CellCount]float32, value flo
 	}
 
 	ch := net.ch
-	h1, h2 := s.b[:area*ch], s.a[:area*ch]
-	net.convs[0].apply(in, h1)
-	net.convs[1].apply(h1, h2)
-	net.convs[2].apply(h2, h1)
-	h := h1
+	x, y, z := s.b[:area*ch], s.c[:area*ch], s.a[:area*ch]
+	net.convs[0].apply(in, x, nil, &s.nz) // conv1 or stem; `in` (s.a) is free after this
+	if net.residual {
+		for i := 1; i+1 < len(net.convs); i += 2 {
+			net.convs[i].apply(x, y, nil, &s.nz) // c1
+			net.convs[i+1].apply(y, z, x, &s.nz) // c2 + skip
+			x, z = z, x
+		}
+	} else {
+		for _, c := range net.convs[1:] {
+			c.apply(x, y, nil, &s.nz)
+			x, y = y, x
+		}
+	}
+	h := x
 
 	// Policy head: 1x1 conv -> spatial logits, gather the CellCount valid cells.
 	for i := 0; i < CellCount; i++ {

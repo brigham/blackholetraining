@@ -131,10 +131,63 @@ class AZNet(nn.Module):
         return p, v
 
 
-def load_bhn(model: nn.Module, path: str | Path) -> None:
-    """Load '.bhn' weights into model (inverse of save_bhn), for warm-starting
-    self-play from the current net. Non-float buffers (e.g. valid_flat) keep
-    their initialized values via strict=False."""
+class AZResNet(nn.Module):
+    """Residual-tower variant of AZNet for tabula-rasa training (AlphaHole).
+
+    stem 3x3 conv (planes -> ch) + ReLU, then `blocks` residual blocks
+    h = relu(h + c2(relu(c1(h)))), then AZNet's policy and value heads. No
+    normalization layers, so the hand-written Go forward pass stays a plain
+    conv stack; instead each block's c2 starts at zero (SkipInit-style), making
+    every block the identity at init so the tower trains stably without BN.
+    """
+
+    def __init__(self, planes: int = OBS_PLANES, ch: int = 64, blocks: int = 6,
+                 value_hidden: int = 64):
+        super().__init__()
+        self.stem = nn.Conv2d(planes, ch, 3, padding=1)
+        self.blocks = nn.ModuleList(_ResBlock(ch) for _ in range(blocks))
+        self.policy = nn.Conv2d(ch, 1, 1)
+        self.value_conv = nn.Conv2d(ch, 1, 1)
+        self.value_fc1 = nn.Linear(BOARD * BOARD, value_hidden)
+        self.value_fc2 = nn.Linear(value_hidden, 1)
+        self.register_buffer("valid_flat", torch.tensor(VALID_FLAT, dtype=torch.long))
+
+    def forward(self, x: torch.Tensor):
+        h = F.relu(self.stem(x))
+        for blk in self.blocks:
+            h = blk(h)
+        p = self.policy(h).flatten(1).index_select(1, self.valid_flat)
+        v = F.relu(self.value_conv(h)).flatten(1)
+        v = F.relu(self.value_fc1(v))
+        v = torch.tanh(self.value_fc2(v))
+        return p, v
+
+
+class _ResBlock(nn.Module):
+    def __init__(self, ch: int):
+        super().__init__()
+        self.c1 = nn.Conv2d(ch, ch, 3, padding=1)
+        self.c2 = nn.Conv2d(ch, ch, 3, padding=1)
+        nn.init.zeros_(self.c2.weight)
+        nn.init.zeros_(self.c2.bias)
+
+    def forward(self, h: torch.Tensor) -> torch.Tensor:
+        return F.relu(h + self.c2(F.relu(self.c1(h))))
+
+
+def make_net(arch: str) -> nn.Module:
+    """Build a net from an arch string: 'plain' (AZNet, the shipped shape) or
+    'res<blocks>x<ch>' (AZResNet), e.g. 'res6x64'."""
+    if arch == "plain":
+        return AZNet()
+    if arch.startswith("res") and "x" in arch:
+        blocks, ch = (int(t) for t in arch[3:].split("x"))
+        return AZResNet(ch=ch, blocks=blocks, value_hidden=ch)
+    raise ValueError(f"unknown arch {arch!r}")
+
+
+def read_bhn(path: str | Path) -> dict[str, torch.Tensor]:
+    """Read a '.bhn' file into a state dict (float tensors only)."""
     state = {}
     with open(path, "rb") as f:
         if f.read(4) != b"BHN1":
@@ -148,7 +201,37 @@ def load_bhn(model: nn.Module, path: str | Path) -> None:
             n = int(np.prod(dims)) if ndim else 1
             arr = np.frombuffer(f.read(4 * n), dtype="<f4").reshape(dims).copy()
             state[name] = torch.from_numpy(arr)
-    model.load_state_dict(state, strict=False)
+    return state
+
+
+def bhn_arch(state: dict[str, torch.Tensor]) -> str:
+    """Infer the arch string of a '.bhn' state dict (see make_net)."""
+    if "stem.weight" in state:
+        blocks = len({k.split(".")[1] for k in state if k.startswith("blocks.")})
+        return f"res{blocks}x{state['stem.weight'].shape[0]}"
+    return "plain"
+
+
+def net_from_bhn(path: str | Path) -> nn.Module:
+    """Build the right net class for a '.bhn' file and load its weights."""
+    state = read_bhn(path)
+    hidden = state["value_fc1.weight"].shape[0]
+    if "stem.weight" in state:
+        blocks = len({k.split(".")[1] for k in state if k.startswith("blocks.")})
+        net = AZResNet(ch=state["stem.weight"].shape[0], blocks=blocks, value_hidden=hidden)
+    else:
+        net = AZNet(ch=state["conv1.weight"].shape[0], value_hidden=hidden)
+    missing, unexpected = net.load_state_dict(state, strict=False)
+    if unexpected or [k for k in missing if k != "valid_flat"]:
+        raise ValueError(f"{path}: missing {missing}, unexpected {unexpected}")
+    return net
+
+
+def load_bhn(model: nn.Module, path: str | Path) -> None:
+    """Load '.bhn' weights into model (inverse of save_bhn), for warm-starting
+    self-play from the current net. Non-float buffers (e.g. valid_flat) keep
+    their initialized values via strict=False."""
+    model.load_state_dict(read_bhn(path), strict=False)
 
 
 def save_bhn(model: nn.Module, path: str | Path) -> None:
