@@ -184,8 +184,11 @@ func solve(_ js.Value, args []js.Value) any {
 // it is the prototype opponent that plays the opening by search and lets the
 // exact solver take over near the endgame (via K).
 //
-//	blackHoleMcts(cells number[], opts?: {sims,k,exploration,scale,winloss,seed})
+//	blackHoleMcts(cells number[], opts?: {sims,k,exploration,scale,winloss,seed,net,model})
 //	  -> {move: number, score: number, proven: bool}
+//
+// model selects the net: "aznet" (default; book-distilled) or "alphahole" (the
+// self-play net, searched with its tanh value map).
 func mctsMove(_ js.Value, args []js.Value) any {
 	if len(args) < 1 {
 		return errResult("blackHoleMcts requires a cells array")
@@ -211,10 +214,17 @@ func mctsMove(_ js.Value, args []js.Value) any {
 	}
 	seed := time.Now().UnixNano() // vary play by default (fun / non-repetitive)
 	useNet := true                // net-guided PUCT when weights are available
+	model := "aznet"
 	if len(args) > 1 && args[1].Type() == js.TypeObject {
 		opts := args[1]
 		if v := opts.Get("net"); v.Type() == js.TypeBoolean {
 			useNet = v.Bool()
+		}
+		if v := opts.Get("model"); v.Type() == js.TypeString {
+			model = v.String()
+		}
+		if model != "aznet" && model != "alphahole" {
+			return errResult("unknown model " + model + ` (want "aznet" or "alphahole")`)
 		}
 		if v := opts.Get("sims"); v.Type() == js.TypeNumber {
 			cfg.Simulations = v.Int()
@@ -240,7 +250,12 @@ func mctsMove(_ js.Value, args []js.Value) any {
 	}
 	cfg.Rng = rand.New(rand.NewSource(seed))
 	if useNet {
-		if net := blackhole.DefaultNet(); net != nil {
+		net := blackhole.DefaultNet()
+		if model == "alphahole" {
+			net = blackhole.AlphaHoleNet()
+			cfg.NetValueTanh = true
+		}
+		if net != nil {
 			cfg.Net = net
 			if cfg.Exploration == 1.4 {
 				cfg.Exploration = 1.6 // a stronger default for PUCT than for plain UCT

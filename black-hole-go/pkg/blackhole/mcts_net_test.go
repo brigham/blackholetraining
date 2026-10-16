@@ -247,3 +247,24 @@ func TestMCTSNetTanhPrefersLargerMargin(t *testing.T) {
 		t.Fatalf("tanh: proven value %v, want %v", res.ProvenValue, want)
 	}
 }
+
+// TestAlphaHoleNetPlaysLegalGame: the embedded AlphaHole net parses and drives
+// a full legal game under its tanh value map.
+func TestAlphaHoleNetPlaysLegalGame(t *testing.T) {
+	net := AlphaHoleNet()
+	if net == nil {
+		t.Skip("net is 6-row only")
+	}
+	b := NewMutableBoard()
+	for !b.IsGameOver() {
+		res := MCTSSearch(b, MCTSConfig{Simulations: 100, K: 8, Exploration: 1.6, Net: net, NetValueTanh: true})
+		legal := false
+		for _, m := range b.EmptyIndices() {
+			legal = legal || m == res.Move
+		}
+		if !legal {
+			t.Fatalf("illegal move %d at ply %d", res.Move, b.Filled())
+		}
+		b.Play(res.Move)
+	}
+}

@@ -22,6 +22,13 @@ import (
 //go:embed weights/aznet.bhn
 var embeddedNetBytes []byte
 
+// AlphaHole: the net trained from scratch by self-play alone (black-hole-py/
+// ALPHAHOLE_PLAN.md). Its value head was trained on tanh(margin/AZValueScale)
+// targets, so search with it must set MCTSConfig.NetValueTanh.
+//
+//go:embed weights/alphahole.bhn
+var embeddedAlphaHoleBytes []byte
+
 // AZValueScale normalizes an exact P1-margin into the net's [-1,1] value range.
 // It MUST match black_hole/az_net.py:VALUE_SCALE so that, in net-guided MCTS,
 // exact endgame-solver leaves and net-estimated leaves live in one comparable
@@ -124,6 +131,27 @@ func DefaultNet() *AZNet {
 		}
 	})
 	return defaultNet
+}
+
+var (
+	alphaHoleNetOnce sync.Once
+	alphaHoleNet     *AZNet
+)
+
+// AlphaHoleNet returns the embedded AlphaHole self-play net, or nil if it
+// cannot be used (non-6-row build, or malformed weights). Search with it
+// should set MCTSConfig.NetValueTanh (see embeddedAlphaHoleBytes).
+func AlphaHoleNet() *AZNet {
+	alphaHoleNetOnce.Do(func() {
+		if BoardRows != 6 {
+			return
+		}
+		n, err := ParseNet(embeddedAlphaHoleBytes)
+		if err == nil {
+			alphaHoleNet = n
+		}
+	})
+	return alphaHoleNet
 }
 
 // LoadNetFile parses a '.bhn' file from disk. Tools use this (via a -weights
