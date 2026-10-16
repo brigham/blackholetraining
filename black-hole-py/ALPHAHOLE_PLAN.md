@@ -238,6 +238,22 @@ error stays high (0.35–0.39 at plies 16–19) — consistent with a capacity
 limit of the 55k net. The vs-shipped score is noisy at 100 games (77% → 56%
 while every exact metric improved); trust the exact metrics.
 
+`p0` continued to gen 100 (faster kernel from gen 37; ~45 s/gen while sharing
+the CPU with `r1`):
+
+| gen | raw opt / flip | search 200 opt / flip | search 800 opt | vs shipped (W-D-L) | vs perfect (pts/game, result drop) |
+|---|---|---|---|---|---|
+| 50 | 68.6 / 12.8 | 77.0 / 9.5 | 79.4 | 49-24-27 | −0.82, 28% |
+| 70 | 73.4 / 10.5 | 81.0 / 8.0 | 83.6 | 53-29-18 | −0.76, 26% |
+| 100 | 74.8 / 9.7 | 82.4 / 7.3 | 85.3 | 57-34-9 | −0.90, 24% |
+
+Plateauing from ~gen 70 (search +1.4 pt over the last 30 gens; vs-perfect
+flat within its 50-game noise). Raw opening policy at plies 3–5 (85/81/75%)
+is close to the book-distilled shipped net. The weak spot is the late game:
+value MAE 0.29–0.40 at plies 15–19 and raw ply-19 policy only 56% (search
+fixes it: 100%). Late-game scoring is exact neighbor arithmetic — the
+capacity test below targets this.
+
 ### Phase 4 — Ablations (as compute allows)
 
 - Purity: P0 vs P1 vs P2 at equal CPU-hours.
