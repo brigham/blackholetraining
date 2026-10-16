@@ -283,6 +283,7 @@ def evaluate(args, run: Path, gen: int, tier: str) -> dict:
 
 def main() -> None:
     args = parse_args()
+    sys.stdout.reconfigure(line_buffering=True)  # progress shows up promptly when logged to a file
     run = RUNS / args.run
     run.mkdir(parents=True, exist_ok=True)
     device = pick_device(args.device)

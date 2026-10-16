@@ -218,6 +218,26 @@ predecessor (68%, 64%).
 - If learning plateaus early: suspect value noise first (temperature, `z`/`q`
   blend), then net capacity (Phase 4).
 
+#### Phase 3 results: run `p0` (2026-10-16)
+
+Defaults above, 30 gens × 2000 games, ~65 s/gen (≈35 min total, machine
+moderately loaded). Full tier, pure mode (`K=1`):
+
+| gen | raw opt / flip | search 200 opt / flip | search 800 opt | vs shipped (W-D-L) | vs perfect (pts/game, result drop) |
+|---|---|---|---|---|---|
+| 0 (random) | 31.8 / 39.9 | 50.4 / 25.6 | 50.0 | 17-14-69 | −6.28, 48% |
+| 10 | 60.1 / 15.7 | 67.3 / 13.1 | 68.8 | 71-12-17 | −1.92, 44% |
+| 20 | 61.7 / 15.4 | 70.7 / 12.0 | 72.7 | 41-29-30 | −1.24, 34% |
+| 30 | 64.9 / 14.1 | 73.0 / 11.0 | 74.8 | 41-31-28 | −1.06, 32% |
+| shipped | 61.1 / 17.5 | 69.0 / 12.9 | 69.9 | — | −2.40, 40% |
+
+Milestones ①② passed by gen 10 (beats random 100%, beats the shipped net in
+pure mode). Still improving at gen 30 (search optimal +~0.3 pt/gen, points
+lost vs perfect still falling). Raw policy improves slowly and late-ply value
+error stays high (0.35–0.39 at plies 16–19) — consistent with a capacity
+limit of the 55k net. The vs-shipped score is noisy at 100 games (77% → 56%
+while every exact metric improved); trust the exact metrics.
+
 ### Phase 4 — Ablations (as compute allows)
 
 - Purity: P0 vs P1 vs P2 at equal CPU-hours.
