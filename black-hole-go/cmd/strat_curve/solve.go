@@ -52,23 +52,106 @@ func init() {
 	}
 }
 
+func pairVal(c0 int8, s0 int, c1 int8, s1 int) int {
+	m := s0
+	if s1 < m {
+		m = s1
+	}
+	if nbMask[c0]&(1<<c1) != 0 {
+		m += 10
+	}
+	return m
+}
+
+func triVal(c0 int8, s0 int, c1 int8, s1 int, c2 int8, s2 int) int {
+	a01 := int((nbMask[c0] >> c1) & 1) * 10
+	a02 := int((nbMask[c0] >> c2) & 1) * 10
+	a12 := int((nbMask[c1] >> c2) & 1) * 10
+	best := pairVal(c1, s1-a01, c2, s2-a02)
+	if v := pairVal(c0, s0-a01, c2, s2-a12); v > best {
+		best = v
+	}
+	if v := pairVal(c0, s0-a02, c1, s1-a12); v > best {
+		best = v
+	}
+	return best
+}
+
+func quadVal(cs [4]int8, ss [4]int, alpha int) int {
+	best := Inf
+	for i := 0; i < 4; i++ {
+		var rc [3]int8
+		var rs [3]int
+		k := 0
+		mask := nbMask[cs[i]]
+		for j := 0; j < 4; j++ {
+			if j == i {
+				continue
+			}
+			rc[k] = cs[j]
+			rs[k] = ss[j] + int((mask>>cs[j])&1)*9
+			k++
+		}
+		if v := triVal(rc[0], rs[0], rc[1], rs[1], rc[2], rs[2]); v < best {
+			best = v
+			if best <= alpha {
+				return best
+			}
+		}
+	}
+	return best
+}
+
 // Solve returns the exact minimax value if it lies in (alpha,beta); otherwise a
 // bound on the correct side (fail-soft).
 func Solve(b *Board, alpha, beta int) int {
 	if b.Ply >= Plies {
 		return int(b.Score)
 	}
-	if b.Ply == Plies-1 { // P2's last piece: choose which of 2 cells stays the hole
-		best := Inf
+	if b.Ply >= Plies-4 {
+		var cs [5]int8
+		var ss [5]int
+		n := 0
 		for m := b.Empty; m != 0; m &= m - 1 {
 			c := int8(trailing(m))
-			b.Play(c)
-			if s := int(b.Score); s < best {
-				best = s
-			}
-			b.Undo()
+			cs[n] = c
+			ss[n] = holeScore(b, c)
+			n++
 		}
-		return best
+		switch n {
+		case 2:
+			return pairVal(cs[0], ss[0], cs[1], ss[1])
+		case 3:
+			return triVal(cs[0], ss[0], cs[1], ss[1], cs[2], ss[2])
+		case 4:
+			return quadVal([4]int8{cs[0], cs[1], cs[2], cs[3]}, [4]int{ss[0], ss[1], ss[2], ss[3]}, alpha)
+		case 5:
+			best := -Inf
+			for i := 0; i < 5; i++ {
+				var rc [4]int8
+				var rs [4]int
+				k := 0
+				mask := nbMask[cs[i]]
+				for j := 0; j < 5; j++ {
+					if j == i {
+						continue
+					}
+					rc[k] = cs[j]
+					rs[k] = ss[j] - int((mask>>cs[j])&1)*9
+					k++
+				}
+				if v := quadVal(rc, rs, alpha); v > best {
+					best = v
+					if v > alpha {
+						alpha = v
+						if alpha >= beta {
+							return best
+						}
+					}
+				}
+			}
+			return best
+		}
 	}
 	key := b.Key()
 	lo, hi, ttm, _ := ttGet(key)
