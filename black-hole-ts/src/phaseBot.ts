@@ -255,6 +255,23 @@ class NumState {
         return new NumState(this.ply + 1, newEmpty, this.n - 1, newPot, ns, no);
     }
 
+    stepCost(c: number, conf: Required<RuleBotOptions>): number {
+        const k = Math.floor(this.ply / 2) + 1;
+        const isRed = (this.ply & 1) === 0;
+        const sig = isRed ? 1 : -1;
+        const alpha = isRed ? conf.a1 : conf.a2;
+        const oc = this.o[c];
+        const newEmpty = this.empty ^ (1 << c);
+        const mask = NB_MASK[c] & newEmpty;
+        let nbrSum = 0;
+        for (let m = mask; m !== 0; m &= m - 1) {
+            const e = Math.clz32(m & -m) ^ 31;
+            nbrSum += sig * this.s[e];
+        }
+        const u = sig * this.s[c];
+        return 4 * u + (alpha * k + conf.wo) * oc + conf.wd * DEG[c] + conf.wn * nbrSum;
+    }
+
     baseCost(c: number, w1: number, w2: number): number {
         const isRed = (this.ply & 1) === 0;
         const sig = isRed ? 1 : -1;
@@ -569,3 +586,41 @@ export function phaseBotMove(
     if (candidates.length === 0) return null;
     return candidates[Math.floor(random() * candidates.length)];
 }
+
+export interface StepCostInfo {
+    cost: number;
+    isBest: boolean;
+}
+
+/**
+ * Calculates the RuleBot StepCost for every empty cell on the board.
+ * Lower cost indicates a better move (penalizes danger, exposure, and poisoning).
+ */
+export function getAllStepCosts(
+    board: Board,
+    opts: RuleBotOptions = {},
+): Map<string, StepCostInfo> {
+    const map = new Map<string, StepCostInfo>();
+    if (board.rows !== 6 || board.isGameOver()) return map;
+
+    const conf: Required<RuleBotOptions> = { ...DEFAULT_OPTIONS, ...opts };
+    const st = NumState.fromBoard(board);
+
+    let minCost = Infinity;
+    const entries: { key: string; cost: number }[] = [];
+
+    for (let m = st.empty; m !== 0; m &= m - 1) {
+        const c = Math.clz32(m & -m) ^ 31;
+        const [r, col] = CELL_COORDS[c];
+        const cost = st.stepCost(c, conf);
+        if (cost < minCost) minCost = cost;
+        entries.push({ key: `${r}-${col}`, cost });
+    }
+
+    for (const { key, cost } of entries) {
+        map.set(key, { cost, isBest: cost === minCost });
+    }
+
+    return map;
+}
+

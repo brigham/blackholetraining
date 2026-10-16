@@ -46,6 +46,7 @@
 .board .hint-w { color: #82e6b8; } .board .hint-d { color: #ffd166; } .board .hint-l { color: #ff9696; }
 .board .hint-pending { color: #8a90ab; animation: hint-pulse 1s infinite; }
 .board .cell-value-player1 { color: #4da3ff; } .board .cell-value-player2 { color: #ff8a3d; } .board .cell-value-equal { color: #eef0fa; }
+.board .cell-value-best { color: #ffd166; font-weight: 700; text-shadow: 0 0 8px rgba(255, 209, 102, 0.4); } .board .cell-value-cost { color: #b0b8d6; }
 .black-hole-game .board-caption { text-align: center; color: #a7aec8; font-size: .8rem; margin: 24px 0 12px; }
 .safe-explanation { max-width: 400px; margin: 0 auto; color: #a7aec8; font-size: .8rem; text-align: center; }
 .safe-explanation summary { cursor: pointer; color: #c8cde0; }

@@ -53,7 +53,7 @@ export default function App() {
     const [hintRequest, setHintRequest] = useState<{board: Board; stage: HintStage} | null>(null)
     const hintStage = hintRequest?.board === board ? hintRequest.stage : 0
     const setHintStage = (stage: HintStage) => setHintRequest({board, stage})
-    const [numericOverlay, setNumericOverlay] = useState<'off' | 'margins' | 'cellpoints'>('off')
+    const [numericOverlay, setNumericOverlay] = useState<'off' | 'margins' | 'cellpoints' | 'stepcost'>('off')
     const showAllHints = hintStage === 3 || numericOverlay === 'margins'
     const [learned, setLearned] = useState(() => readFlag('black-hole:learned'))
     const [sound, setSound] = useState(() => readFlag('black-hole:sound'))
@@ -189,7 +189,7 @@ export default function App() {
                         </div>
                         <p className="share-status" role="status">{shareStatus}</p>
                         <HintPanel board={board} stage={hintStage} onStage={setHintStage} pending={hintsPending} bestCell={bestCell} available={humanTurn}/>
-                        <details className="analysis-options"><summary>Board overlays</summary><label htmlFor="overlay">Show on empty spaces</label><select id="overlay" value={numericOverlay} onChange={event => setNumericOverlay(event.target.value as typeof numericOverlay)}><option value="off">No numbers</option><option value="margins">Final margin with perfect play</option><option value="cellpoints">Points at risk around each space</option></select><p>Points at risk compares the adjacent totals. On touch screens, tap once to preview and again to place.</p></details>
+                        <details className="analysis-options"><summary>Board overlays</summary><label htmlFor="overlay">Show on empty spaces</label><select id="overlay" value={numericOverlay} onChange={event => setNumericOverlay(event.target.value as typeof numericOverlay)}><option value="off">No numbers</option><option value="margins">Final margin with perfect play</option><option value="cellpoints">Points at risk around each space</option><option value="stepcost">Tactical step cost (RuleBot)</option></select><p>{numericOverlay === 'stepcost' ? 'Tactical step cost scores each move (lower is better; gold is lowest cost). Tap once to preview and again to place.' : 'Points at risk compares the adjacent totals. On touch screens, tap once to preview and again to place.'}</p></details>
                     </section>
                     : page === 'setup' ? <section className="setup-screen panel">
                         <p className="eyebrow">Make yourself at home</p><h1>Your next game.</h1><p>Pick an opponent, or share the board with a friend.</p>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { around, Board } from '@brigh-am/black-hole-board/game';
-import { phaseBotCandidates, phaseBotMove } from '../src/phaseBot.ts';
+import { phaseBotCandidates, phaseBotMove, getAllStepCosts } from '../src/phaseBot.ts';
 
 // Deterministic PRNG (mulberry32) so failures reproduce.
 function rng(seed) {
@@ -65,6 +65,21 @@ test('prefers regionally favorable corner at ply 1', () => {
     b = b.play(1, 0);
     const candidates = phaseBotCandidates(b);
     assert.deepEqual(candidates, [[0, 0]]); // corner 0 has distance 1 to Red piece
+});
+
+test('getAllStepCosts computes consistent costs and marks minimum as best', () => {
+    const board = new Board(6);
+    const costs = getAllStepCosts(board);
+    assert.equal(costs.size, 21);
+    const corner0 = costs.get('0-0');
+    assert.ok(corner0);
+    assert.equal(corner0.cost, 12);
+    assert.equal(corner0.isBest, true);
+
+    const center = costs.get('3-1');
+    assert.ok(center);
+    assert.ok(center.cost > corner0.cost);
+    assert.equal(center.isBest, false);
 });
 
 test('midgame tactical evaluation minimizes StepCost at zero depth', () => {
