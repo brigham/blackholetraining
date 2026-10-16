@@ -90,3 +90,38 @@ func TestAZNetGolden(t *testing.T) {
 		}
 	}
 }
+
+// benchBoard returns a mid-opening position (6 pieces placed) for benchmarks.
+func benchBoard() *MutableBoard {
+	b := NewMutableBoard()
+	for _, mv := range []int8{0, 20, 10, 15, 5, 3} {
+		b.Play(mv)
+	}
+	return b
+}
+
+func BenchmarkAZNetForward(b *testing.B) {
+	net := DefaultNet()
+	if net == nil {
+		b.Skip("net is 6-row only")
+	}
+	board := benchBoard()
+	b.ReportAllocs()
+	for b.Loop() {
+		net.Forward(board)
+	}
+}
+
+// BenchmarkMCTSNetPure times one rules-only (K=1) net-guided search, the unit
+// of work in tabula-rasa self-play.
+func BenchmarkMCTSNetPure(b *testing.B) {
+	net := DefaultNet()
+	if net == nil {
+		b.Skip("net is 6-row only")
+	}
+	board := benchBoard()
+	b.ReportAllocs()
+	for b.Loop() {
+		MCTSSearch(board, MCTSConfig{Simulations: 200, K: 1, Exploration: 1.6, Net: net})
+	}
+}

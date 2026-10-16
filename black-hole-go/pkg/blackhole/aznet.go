@@ -58,6 +58,29 @@ func (t netTensor) size() int {
 type AZNet struct {
 	t  map[string]netTensor
 	ch int // conv channel width
+
+	// Weights repacked at parse time for the channel-last forward pass.
+	convs      [3]packedConv
+	policyW    []float32 // [ch]
+	policyB    float32
+	valueConvW []float32 // [ch]
+	valueConvB float32
+	scratch    sync.Pool // *netScratch; Forward is called concurrently
+}
+
+// packedConv is a 3x3 padding-1 conv with weights laid out [kh*3+kw][cin][cout]
+// so the innermost loop runs over contiguous output channels.
+type packedConv struct {
+	cin, cout int
+	w         []float32
+	b         []float32
+}
+
+// netScratch holds one Forward call's activations (channel-last: [pos][ch]).
+type netScratch struct {
+	obs  []float32 // plane-major, ObsSize
+	a, b []float32 // ping-pong activations, netN*netN*max(ObsPlanes, ch)
+	hid  []float32
 }
 
 var (
@@ -158,119 +181,163 @@ func ParseNet(b []byte) (*AZNet, error) {
 			return nil, fmt.Errorf("aznet: missing tensor %q", name)
 		}
 	}
+	if err := net.pack(); err != nil {
+		return nil, err
+	}
 	return net, nil
 }
 
 const netN = BoardRows // spatial side; valid only when BoardRows == 6
 
-// conv3x3 applies a padding-1 3x3 conv followed by ReLU. in/out are [C][netN*netN].
-func conv3x3ReLU(in [][]float32, w, bias netTensor) [][]float32 {
-	cout := w.dims[0]
-	cin := w.dims[1]
-	out := make([][]float32, cout)
-	for oc := 0; oc < cout; oc++ {
-		o := make([]float32, netN*netN)
-		b := bias.data[oc]
-		for oh := 0; oh < netN; oh++ {
-			for ow := 0; ow < netN; ow++ {
-				sum := b
-				for ic := 0; ic < cin; ic++ {
-					base := ((oc*cin + ic) * 3) * 3
-					plane := in[ic]
-					for kh := 0; kh < 3; kh++ {
-						ih := oh + kh - 1
-						if ih < 0 || ih >= netN {
-							continue
-						}
-						for kw := 0; kw < 3; kw++ {
-							iw := ow + kw - 1
-							if iw < 0 || iw >= netN {
-								continue
-							}
-							sum += plane[ih*netN+iw] * w.data[base+kh*3+kw]
-						}
-					}
+// pack repacks the conv/head weights for the channel-last forward pass.
+func (net *AZNet) pack() error {
+	cin := ObsPlanes
+	for i, name := range []string{"conv1", "conv2", "conv3"} {
+		w, b := net.t[name+".weight"], net.t[name+".bias"]
+		if len(w.dims) != 4 || w.dims[1] != cin || w.dims[2] != 3 || w.dims[3] != 3 || w.dims[0] != net.ch {
+			return fmt.Errorf("aznet: %s.weight has shape %v", name, w.dims)
+		}
+		cout := w.dims[0]
+		pw := make([]float32, 9*cin*cout)
+		for oc := 0; oc < cout; oc++ {
+			for ic := 0; ic < cin; ic++ {
+				for k := 0; k < 9; k++ {
+					pw[(k*cin+ic)*cout+oc] = w.data[(oc*cin+ic)*9+k]
 				}
-				if sum < 0 {
-					sum = 0
-				}
-				o[oh*netN+ow] = sum
 			}
 		}
-		out[oc] = o
+		net.convs[i] = packedConv{cin: cin, cout: cout, w: pw, b: b.data}
+		cin = cout
 	}
-	return out
+	net.policyW, net.policyB = net.t["policy.weight"].data, net.t["policy.bias"].data[0]
+	net.valueConvW, net.valueConvB = net.t["value_conv.weight"].data, net.t["value_conv.bias"].data[0]
+	if len(net.policyW) != net.ch || len(net.valueConvW) != net.ch {
+		return fmt.Errorf("aznet: head width mismatch")
+	}
+	act := netN * netN * max(ObsPlanes, net.ch)
+	hid := net.t["value_fc1.weight"].dims[0]
+	net.scratch.New = func() any {
+		return &netScratch{
+			obs: make([]float32, ObsSize),
+			a:   make([]float32, act),
+			b:   make([]float32, act),
+			hid: make([]float32, hid),
+		}
+	}
+	return nil
 }
 
-// conv1x1 applies a 1x1 conv (cin -> 1) with no activation, returning [netN*netN].
-func conv1x1To1(in [][]float32, w, bias netTensor) []float32 {
-	cin := w.dims[1]
-	out := make([]float32, netN*netN)
-	b := bias.data[0]
-	for p := 0; p < netN*netN; p++ {
-		sum := b
-		for ic := 0; ic < cin; ic++ {
-			sum += in[ic][p] * w.data[ic]
+// apply runs the conv + ReLU from channel-last in ([pos][cin]) into out
+// ([pos][cout]). Zero inputs are skipped: the first layer's one-hot input is
+// almost all zeros, and ReLU zeroes a large share of later activations.
+func (c *packedConv) apply(in, out []float32) {
+	cin, cout := c.cin, c.cout
+	for oh := 0; oh < netN; oh++ {
+		for ow := 0; ow < netN; ow++ {
+			o := out[(oh*netN+ow)*cout : (oh*netN+ow+1)*cout]
+			copy(o, c.b)
+			for kh := 0; kh < 3; kh++ {
+				ih := oh + kh - 1
+				if ih < 0 || ih >= netN {
+					continue
+				}
+				for kw := 0; kw < 3; kw++ {
+					iw := ow + kw - 1
+					if iw < 0 || iw >= netN {
+						continue
+					}
+					x := in[(ih*netN+iw)*cin : (ih*netN+iw+1)*cin]
+					wk := c.w[(kh*3+kw)*cin*cout : (kh*3+kw+1)*cin*cout]
+					for ic, xv := range x {
+						if xv == 0 {
+							continue
+						}
+						axpy(o, xv, wk[ic*cout:(ic+1)*cout])
+					}
+				}
+			}
+			for i, v := range o {
+				if v < 0 {
+					o[i] = 0
+				}
+			}
 		}
-		out[p] = sum
 	}
-	return out
+}
+
+// axpy computes o += a*w.
+func axpy(o []float32, a float32, w []float32) {
+	w = w[:len(o)]
+	i := 0
+	for ; i+4 <= len(o); i += 4 {
+		o[i] += a * w[i]
+		o[i+1] += a * w[i+1]
+		o[i+2] += a * w[i+2]
+		o[i+3] += a * w[i+3]
+	}
+	for ; i < len(o); i++ {
+		o[i] += a * w[i]
+	}
+}
+
+// dot returns b + sum(x*w).
+func dot(x, w []float32, b float32) float32 {
+	w = w[:len(x)]
+	sum := b
+	for i, v := range x {
+		sum += v * w[i]
+	}
+	return sum
 }
 
 // Forward runs the net on board b, returning raw policy logits per cell (index
 // 0..CellCount-1, in cell order) and the tanh value in [-1,1] from the
-// perspective of the player to move. It allocates per call; the MCTS caller
-// invokes it once per expanded node.
+// perspective of the player to move. Safe for concurrent use.
 func (net *AZNet) Forward(b *MutableBoard) (policy [CellCount]float32, value float32) {
-	obs := make([]float32, ObsSize)
-	EncodeObsV0(b, obs)
+	s := net.scratch.Get().(*netScratch)
+	defer net.scratch.Put(s)
 
-	// Reshape obs into [ObsPlanes][netN*netN].
-	in := make([][]float32, ObsPlanes)
+	// Encode plane-major, then transpose to channel-last [pos][plane].
+	EncodeObsV0(b, s.obs)
+	const area = netN * netN
+	in := s.a[:area*ObsPlanes]
 	for c := 0; c < ObsPlanes; c++ {
-		in[c] = obs[c*netN*netN : (c+1)*netN*netN]
+		for p := 0; p < area; p++ {
+			in[p*ObsPlanes+c] = s.obs[c*area+p]
+		}
 	}
 
-	h := conv3x3ReLU(in, net.t["conv1.weight"], net.t["conv1.bias"])
-	h = conv3x3ReLU(h, net.t["conv2.weight"], net.t["conv2.bias"])
-	h = conv3x3ReLU(h, net.t["conv3.weight"], net.t["conv3.bias"])
+	ch := net.ch
+	h1, h2 := s.b[:area*ch], s.a[:area*ch]
+	net.convs[0].apply(in, h1)
+	net.convs[1].apply(h1, h2)
+	net.convs[2].apply(h2, h1)
+	h := h1
 
 	// Policy head: 1x1 conv -> spatial logits, gather the CellCount valid cells.
-	pspatial := conv1x1To1(h, net.t["policy.weight"], net.t["policy.bias"])
 	for i := 0; i < CellCount; i++ {
 		row, col := rowColOfCell(i)
-		policy[i] = pspatial[row*netN+col]
+		p := row*netN + col
+		policy[i] = dot(h[p*ch:(p+1)*ch], net.policyW, net.policyB)
 	}
 
 	// Value head: 1x1 conv -> ReLU -> flatten(36) -> fc1 -> ReLU -> fc2 -> tanh.
-	vspatial := conv1x1To1(h, net.t["value_conv.weight"], net.t["value_conv.bias"])
-	for i := range vspatial {
-		if vspatial[i] < 0 {
-			vspatial[i] = 0
+	var vspatial [area]float32
+	for p := range vspatial {
+		if v := dot(h[p*ch:(p+1)*ch], net.valueConvW, net.valueConvB); v > 0 {
+			vspatial[p] = v
 		}
 	}
 	fc1w := net.t["value_fc1.weight"] // [hid][inDim]
 	fc1b := net.t["value_fc1.bias"]
-	hidDim := fc1w.dims[0] // value-head width, independent of trunk width
-	inDim := fc1w.dims[1]
-	hid := make([]float32, hidDim)
-	for o := 0; o < hidDim; o++ {
-		sum := fc1b.data[o]
-		row := o * inDim
-		for i := 0; i < inDim; i++ {
-			sum += vspatial[i] * fc1w.data[row+i]
-		}
-		if sum < 0 {
-			sum = 0
-		}
-		hid[o] = sum
+	hidDim, inDim := fc1w.dims[0], fc1w.dims[1]
+	hid := s.hid[:hidDim]
+	for o := range hid {
+		v := dot(vspatial[:inDim], fc1w.data[o*inDim:(o+1)*inDim], fc1b.data[o])
+		hid[o] = max(v, 0)
 	}
-	fc2w := net.t["value_fc2.weight"] // [1][hid]
-	fc2b := net.t["value_fc2.bias"]
-	sum := fc2b.data[0]
-	for i := 0; i < hidDim; i++ {
-		sum += hid[i] * fc2w.data[i]
-	}
+	fc2 := net.t["value_fc2.weight"]
+	sum := dot(hid, fc2.data, net.t["value_fc2.bias"].data[0])
 	value = float32(math.Tanh(float64(sum)))
 	return policy, value
 }
