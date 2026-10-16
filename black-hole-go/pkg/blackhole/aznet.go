@@ -28,19 +28,6 @@ var embeddedNetBytes []byte
 // value space.
 const AZValueScale = 8.0
 
-// azNormalize maps a raw mover-perspective margin into [-1,1] to match net
-// values (used only in net-guided MCTS).
-func azNormalize(rawMoverMargin float64) float64 {
-	v := rawMoverMargin / AZValueScale
-	if v > 1 {
-		return 1
-	}
-	if v < -1 {
-		return -1
-	}
-	return v
-}
-
 type netTensor struct {
 	dims []int
 	data []float32

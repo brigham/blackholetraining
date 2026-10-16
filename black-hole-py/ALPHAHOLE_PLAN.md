@@ -125,6 +125,37 @@ Build before training so every generation is scored the same way. One command,
 Leakage rule: book/solver data feed only reports, never the replay buffer,
 init, or LR schedule decisions beyond coarse go/no-go.
 
+#### Phase 1 results (2026-10-16)
+
+Built:
+- `scripts/build_az_evalset.py` → `runs/evalset_v1.jsonl`: 8,579 exactly
+  labeled positions, ≤500/ply for **every ply 0–19** (book for 0–5, gap labels
+  for 6–19; plies 9 and 19 newly labeled into
+  `opening-book/gap-labels/gap_ply9_19_500.jsonl`).
+- `black_hole/az_eval.py`: raw-net metrics (Python), parity-checked to the
+  digit against Go's raw strategy.
+- `cmd/labeled_eval` (parallel net+search vs labels), `cmd/arena` (net / raw /
+  random / perfect players, paired colors, exact opening values from the book).
+- `scripts/az_eval.py`: fast tier ≈ 20 s, full tier ≈ 5–6 min.
+
+**Found and fixed a search bug:** net-MCTS clipped exact margins to ±1 at
+|margin| ≥ 8, so proven +12 and +26 wins tied and search picked arbitrarily
+(ply-18 optimal 91% instead of 100%). New opt-in `MCTSConfig.NetValueTanh`
+maps margins through `tanh(m/8)` (strictly monotone). AlphaHole uses it and
+trains its value head on `tanh(z/8)` targets; the shipped net keeps the clip
+(it was trained on clipped targets — switching it needs its own A/B).
+
+Pure-mode (`K=1`, 200 sims) floor and ceiling, full tier:
+
+| | raw optimal / flip | search optimal / flip | vs random | vs perfect (pts/game, result drop) |
+|---|---|---|---|---|
+| random-init net | 31.8% / 39.9% | 50.4% / 25.6% | 88.5% | −6.28, 48% |
+| shipped net | 61.1% / 17.5% | 69.0% / 12.9% | 94.5% | −2.40, 40% |
+
+The shipped net is weak late (it never trained past ply 8; in the app the
+solver plays plies ≥ 9), so it is a soft ceiling in pure mode — AlphaHole can
+plausibly beat it here. Exact ground truth (`perfect`) is the real target.
+
 ### Phase 2 — Self-play loop (2–3 days)
 
 **Go (`cmd/selfplay` + `mcts.go`), small extensions:**

@@ -288,50 +288,18 @@ func evaluateMoves(_ js.Value, args []js.Value) any {
 	return map[string]any{"moves": moves}
 }
 
-// boardFromCells reconstructs a MutableBoard by replaying moves in play order,
-// which is recoverable from piece values: a cell with value v was placed at ply
-// 2*(|v|-1) when v>0, or 2*(|v|-1)+1 when v<0 (players alternate +1,-1,+2,-2,...).
+// boardFromCells reconstructs a MutableBoard from a JS array of signed piece
+// values (see blackhole.BoardFromCells).
 func boardFromCells(cells js.Value) (*blackhole.MutableBoard, error) {
-	order := make([]int8, blackhole.CellCount) // ply -> cell index
-	for i := range order {
-		order[i] = -1
+	if cells.Length() != blackhole.CellCount {
+		return nil, blackhole.ErrInvalidCells
 	}
-	filled := 0
-	for idx := 0; idx < blackhole.CellCount; idx++ {
-		v := cells.Index(idx).Int()
-		if v == 0 {
-			continue
-		}
-		mag := v
-		if mag < 0 {
-			mag = -mag
-		}
-		ply := 2 * (mag - 1)
-		if v < 0 {
-			ply++
-		}
-		if ply < 0 || ply >= blackhole.CellCount || order[ply] != -1 {
-			return nil, errInvalidCells
-		}
-		order[ply] = int8(idx)
-		filled++
+	vals := make([]int8, blackhole.CellCount)
+	for i := range vals {
+		vals[i] = int8(cells.Index(i).Int())
 	}
-
-	board := blackhole.NewMutableBoard()
-	for ply := 0; ply < filled; ply++ {
-		if order[ply] == -1 {
-			return nil, errInvalidCells // gap in the move sequence
-		}
-		board.Play(order[ply])
-	}
-	return board, nil
+	return blackhole.BoardFromCells(vals)
 }
-
-var errInvalidCells = &boardError{"invalid cells: piece values do not form a consistent move sequence"}
-
-type boardError struct{ msg string }
-
-func (e *boardError) Error() string { return e.msg }
 
 func errResult(msg string) map[string]any {
 	return map[string]any{"move": -1, "error": msg}

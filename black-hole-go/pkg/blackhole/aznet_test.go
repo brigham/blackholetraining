@@ -7,40 +7,12 @@ import (
 	"testing"
 )
 
-// boardFromCellsSlice reconstructs a board by replaying moves in play order,
-// inferred from the signed piece magnitudes (P1 +k, P2 -k). Mirrors the WASM
-// bridge's boardFromCells; used by the net/encoding tests.
+// boardFromCellsSlice wraps BoardFromCells for tests.
 func boardFromCellsSlice(t *testing.T, cells []int8) *MutableBoard {
 	t.Helper()
-	order := make([]int8, CellCount)
-	for i := range order {
-		order[i] = -1
-	}
-	filled := 0
-	for idx, v := range cells {
-		if v == 0 {
-			continue
-		}
-		mag := int(v)
-		if mag < 0 {
-			mag = -mag
-		}
-		ply := 2 * (mag - 1)
-		if v < 0 {
-			ply++
-		}
-		if ply < 0 || ply >= CellCount || order[ply] != -1 {
-			t.Fatalf("bad cells: %v", cells)
-		}
-		order[ply] = int8(idx)
-		filled++
-	}
-	b := NewMutableBoard()
-	for ply := 0; ply < filled; ply++ {
-		if order[ply] == -1 {
-			t.Fatalf("gap in move sequence: %v", cells)
-		}
-		b.Play(order[ply])
+	b, err := BoardFromCells(cells)
+	if err != nil {
+		t.Fatalf("bad cells %v: %v", cells, err)
 	}
 	return b
 }
