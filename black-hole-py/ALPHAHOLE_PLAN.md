@@ -257,7 +257,22 @@ capacity test below targets this.
 ### Phase 4 — Ablations (as compute allows)
 
 - Purity: P0 vs P1 vs P2 at equal CPU-hours.
-- Net capacity: residual tower (e.g. 6×64) — more interesting tabula rasa than
+- **Done — run `r1`, res6x64 (459k params, 8.6× p0), 60 gens, same settings:**
+
+  | gen | net | raw opt / flip | value MAE | search 200 opt / flip | search 800 | vs perfect |
+  |---|---|---|---|---|---|---|
+  | 30 | p0 / r1 | 64.9 / 14.1 vs 65.1 / 14.3 | 0.197 / 0.208 | 73.0 / 11.0 vs 72.5 / 11.2 | 74.8 / 74.6 | −1.06 / −1.56 |
+  | 60 | p0 / r1 | 71.7 / 11.4 vs 73.7 / 10.3 | 0.191 / 0.200 | 79.3 / 8.6 vs 80.8 / 8.0 | 81.7 / 83.1 | −0.74 / −0.64 |
+
+  Per generation r1 pulls ahead from ~gen 40 (+2 pt raw, +1.5 pt search);
+  per unit of compute it is behind (~5× cost/gen; p0 gen 100 search 82.4%
+  > r1 gen 60 80.8%). **The late-game value error is unchanged ply for ply**
+  (0.30/0.30 at ply 15, 0.43/0.45 at ply 18): trunk capacity is not that
+  bottleneck. Prime suspect: the value head both nets share squeezes the
+  trunk through a *single-channel* 1×1 conv before the FC layers — a narrow
+  funnel for exact neighbor-sum arithmetic. Next: widen it (e.g. 1×1 → 8–16
+  channels, or add global pooling) on the cheap plain trunk.
+- Net capacity (original note): residual tower (e.g. 6×64) — more interesting tabula rasa than
   for distillation, since the earlier "bigger didn't help" finding was in the
   data-rich supervised setting. Larger nets may need batched inference (Phase 5)
   and a new Go forward for shipping.

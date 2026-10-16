@@ -3,7 +3,8 @@
 //
 // Player specs are kind[:key=val,...]:
 //
-//	net[:w=FILE,sims=200,k=1,c=1.6,tanh=1,vscale=8]   net-guided PUCT (w empty = embedded net)
+//	net[:w=FILE,sims=200,k=1,c=1.6,tanh=1,vscale=8,ms=0]  net-guided PUCT (w empty = embedded net;
+//	                                                  ms = wall-clock cap per move, 0 = none)
 //	raw[:w=FILE]                                      argmax of the net's raw policy
 //	random                                            uniform random legal move
 //	perfect                                           opening book through its last ply, then
@@ -37,6 +38,7 @@ type player struct {
 	kind    string
 	net     *bh.AZNet
 	sims, k int
+	ms      int // wall-clock cap per move (0 = none)
 	c       float64
 	tanh    bool
 	vscale  float64
@@ -61,6 +63,8 @@ func parsePlayer(spec string) (*player, error) {
 				p.sims, err = strconv.Atoi(val)
 			case "k":
 				p.k, err = strconv.Atoi(val)
+			case "ms":
+				p.ms, err = strconv.Atoi(val)
 			case "c":
 				p.c, err = strconv.ParseFloat(val, 64)
 			case "tanh":
@@ -119,6 +123,7 @@ func (p *player) move(b *bh.MutableBoard, rng *rand.Rand) int8 {
 	default: // net
 		res := bh.MCTSSearch(b, bh.MCTSConfig{
 			Simulations:   p.sims,
+			MaxMillis:     p.ms,
 			K:             p.k,
 			Exploration:   p.c,
 			Net:           p.net,
