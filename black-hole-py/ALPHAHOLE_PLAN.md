@@ -297,6 +297,23 @@ protocol, or is just interestingly different, add it as a separate app opponent
 journey posts (the "how close does tabula rasa get to a solved game" curve is
 the story).
 
+### Phase 6 status (2026-10-16)
+
+Shipped in the app as the **AlphaHole** opponent (`5d7fd61`): `p0` gen 100
+embedded in `solver6.wasm` (`weights/alphahole.bhn`), `blackHoleMcts({model:
+"alphahole"})`, same search settings as Singularity. Under app conditions
+(K=12, 2000 sims, 2500 ms native ≈ 5 s browser; `arena ... ms=2500`):
+
+| match | result |
+|---|---|
+| AlphaHole vs Singularity (100 games) | 43-10-47 (48%), mean margin +0.10 — a tie |
+| AlphaHole vs perfect (50) | −0.20 pts/game, result drop ~6% |
+| Singularity vs perfect (50) | −0.20 pts/game, result drop ~6% (different games: 47/50 move sequences differ) |
+
+With the exact solver from 12 empties, both nets only decide plies 2–8 and
+both play them almost perfectly, so the pure-mode advantage doesn't show. In
+the app, AlphaHole is "as strong as Singularity, learned without the book".
+
 ## Risks / open questions
 
 - **Throughput** is unmeasured — Phase 0 may change budgets by an order of magnitude.
