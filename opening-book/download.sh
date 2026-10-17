@@ -15,7 +15,9 @@ BOOK_DEST="$STORE_DIR/$LOCAL_BOOK_FILE"
 PROGRESS_SOURCE="$BOOK_SOURCE.progress.jsonl"
 PROGRESS_DEST="$BOOK_DEST.progress.jsonl"
 RESULTS_SOURCE="gs://$BUCKET_NAME/$RESULTS_PREFIX"
-RESULTS_DEST="$STORE_DIR/results"
+# Each layer keeps its own local directory (results/ for ply 5,
+# results_ply<N>/ for deeper plies) so task_<i>.json names never collide.
+RESULTS_DEST="$STORE_DIR/$RESULTS_PREFIX"
 GAP_LABELS_SOURCE="gs://$BUCKET_NAME/$GAP_LABELS_PREFIX"
 GAP_LABELS_DEST="$STORE_DIR/gap-labels"
 CURRENT_TEMP=""

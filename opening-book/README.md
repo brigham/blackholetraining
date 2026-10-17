@@ -9,6 +9,7 @@ Local data is ignored by Git:
 - `book_v3.jsonl` — the base opening book (plies 0–4).
 - `book_v3.jsonl.progress.jsonl` — optional solver progress.
 - `results/task_*.json` — ply-5 partitions produced by `solve_v4`.
+- `results_ply<N>/task_*.json` — deeper layers from `solve_v4 --ply=N`.
 
 Download the current data from GCS from anywhere in the repository:
 
@@ -26,6 +27,13 @@ The downloader uses the same defaults as the Go solver:
 If a local `book_v3.jsonl` (or progress file) differs from the GCS copy, it is
 moved aside as `<name>.bak.<timestamp>` rather than overwritten. Task results
 and gap labels are only added, never replaced.
+
+Task results are saved under a local directory named after
+`RESULTS_PREFIX`, so fetch the ply-6 layer with:
+
+```sh
+RESULTS_PREFIX=results_ply6 bash opening-book/download.sh
+```
 
 Override any of those environment variables when using another project,
 bucket, book, or results prefix. `LOCAL_BOOK_FILE` can override the local book
