@@ -272,6 +272,31 @@ capacity test below targets this.
   trunk through a *single-channel* 1×1 conv before the FC layers — a narrow
   funnel for exact neighbor-sum arithmetic. Next: widen it (e.g. 1×1 → 8–16
   channels, or add global pooling) on the cheap plain trunk.
+- **Done — run `v1`, `plain-v8` (8-channel value conv, 66k params, same
+  per-eval cost), 100 gens, otherwise identical to p0 (`5cc9809`):**
+
+  | gen | p0 → v1 raw opt | search 200 | search 800 | late MAE (15–19) | vs shipped |
+  |---|---|---|---|---|---|
+  | 20 | 61.7 → 63.9 | 70.0 → 73.2 | — | 0.379 → 0.350 | — |
+  | 40 | 65.6 → 70.6 | 74.4 → 78.0 | 76.5 → 80.7 | 0.380 → 0.358 | 58 → 68.5% |
+  | 60 | 71.7 → 73.7 | 79.3 → 81.2 | 81.7 → 84.5 | 0.363 → 0.313 | 66 → 72% |
+  | 100 | 74.8 → 75.0 | 82.4 → 82.4 | 85.3 → 85.0 | 0.326 → 0.307 | 74 → 77% |
+
+  The wide head **learns ~20 generations faster but plateaus at the same
+  place**. Gen-100 head-to-head (146 games, all ply-2 openings, 200 sims
+  K=1): v1 vs p0 58-36-52 (52%, +0.12 pts) — a tie. Vs perfect (146 games):
+  p0 −0.79, v1 −0.71 pts/game, result drop 24.0% / 24.7% — a tie.
+
+  The eval set's late plies come from the *shipped* net's games, so its value
+  MAE mixes in distribution shift. On 2,500 exactly labeled positions sampled
+  from each net's own play (`gap_label -weights`, plies 15–19), MAE is about
+  half: p0 0.13–0.20, v1 0.12–0.17 (v1 lower by ~0.01–0.03 on both sets). That
+  residual matches the training value MSE (~0.02, RMS ~0.14) — the nets fit
+  their targets about as well as those targets allow. Next suspect is **target
+  noise**: z is the outcome of noisy 200-sim play, not the exact value, and
+  the endgame is cheap to solve. Next: label positions with ≤ N empties by
+  the exact solver in self-play (rules-only, so still tabula rasa) and/or the
+  q-blend (`--q-weight`).
 - Net capacity (original note): residual tower (e.g. 6×64) — more interesting tabula rasa than
   for distillation, since the earlier "bigger didn't help" finding was in the
   data-rich supervised setting. Larger nets may need batched inference (Phase 5)
