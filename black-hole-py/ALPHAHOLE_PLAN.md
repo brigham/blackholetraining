@@ -297,6 +297,40 @@ capacity test below targets this.
   the endgame is cheap to solve. Next: label positions with ≤ N empties by
   the exact solver in self-play (rules-only, so still tabula rasa) and/or the
   q-blend (`--q-weight`).
+- **Endgame diagnosis (v1 gen 100, plies 18–19).** In-distribution the value
+  is fine (median error ~0.4 pts on its own self-play; game z equals the exact
+  value 100% of the time), but on endgames from other players' games it is
+  not (median ~3.5 pts, right winner ~75% on the eval set): it learned its own
+  narrow endgame distribution, not the arithmetic. Separately, the **ply-19
+  policy target was a bug**: net MCTS stops once the root is proven, and at
+  the last ply both children are terminal, so visits were always 1/1 and the
+  net was trained toward 50/50 (raw ply-19 optimal ~55%). Plies 14–18 targets
+  were fine (argmax optimal 89–99%). Fixed in `45accd8`: proven roots report
+  Visits = 1 on proven-optimal moves.
+- **Done — run `x1`: v1 + ply-19 fix + `--exact-empties 6 --prandom 0.5`**
+  (z = exact rules-only value at ≤ 6 empties, ~35% of positions; one random
+  move in half the games, positions before it dropped → ~28k vs 40k
+  positions/gen):
+
+  | gen 100 | v1 | x1 |
+  |---|---|---|
+  | late value MAE (eval set, 15–19) | 0.307 | 0.216 |
+  | ply 18 / 19 error, eval set, median pts | 3.4 / 3.7 | 2.4 / 2.0 |
+  | ply 19 right winner, eval set | 76% | 93% |
+  | raw ply-19 optimal | 53% | 92% |
+  | raw optimal excl. ply 19 | 76.4 | 74.5 |
+  | search 200 / 800 | 82.4 / 85.0 | 81.6 / 84.5 |
+  | vs perfect (146 games), pts/game | −0.71 | −0.60 |
+
+  Head-to-head x1 vs v1 (146 games): 41-44-61 (43%, −0.58 pts) — slightly
+  worse, ~1.7 SE. x1 trailed v1 by 3–4 search-opt points through gen 80;
+  per position trained, x1 at gen 100 ≈ v1 at gen 70, where they are level.
+  **Endgame values got much better but strength did not**: K=1 search
+  already resolves the last plies exactly, so the remaining loss is in the
+  middle game (plies 6–14). Next: keep the ply-19 fix and exact labels (free);
+  keep pre-random-move positions for the policy loss (mask only their value)
+  to remove the data penalty; ablate exact-only vs prandom; diagnose plies
+  6–14 against exact labels the same way.
 - Net capacity (original note): residual tower (e.g. 6×64) — more interesting tabula rasa than
   for distillation, since the earlier "bigger didn't help" finding was in the
   data-rich supervised setting. Larger nets may need batched inference (Phase 5)
