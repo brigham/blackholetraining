@@ -64,7 +64,6 @@ func cmdBlame(args []string) {
 			for j := range jobs {
 				s := *seed*100000 + int64(j.i)*2 + int64(j.seat+1)/2
 				sa, sb := withSeed(a, s), withSeed(opp, s^0x5bd1e995)
-				pa := sa.(PhaseBot)
 				bd := NewBoard()
 				var recs []map[string]any
 				for !bd.Over() {
@@ -74,8 +73,20 @@ func cmdBlame(args []string) {
 					}
 					sg := int(j.seat)
 					v := FastValue(&bd)
-					cs := pa.candidates(&bd)
-					ch := pa.Choose(&bd)
+					var cs []int8
+					var branch string
+					switch bot := sa.(type) {
+					case PhaseBot:
+						cs = bot.candidates(&bd)
+						branch = phaseBranch(bot, &bd)
+					case RuleBot:
+						cs = bot.Candidates(&bd)
+						branch = bot.Branch(&bd)
+					default:
+						cs = []int8{sa.Choose(&bd)}
+						branch = "choose"
+					}
+					ch := sa.Choose(&bd)
 					var lossSum, chosenLoss int
 					best := false
 					for _, c := range cs {
@@ -91,7 +102,7 @@ func cmdBlame(args []string) {
 						}
 					}
 					recs = append(recs, map[string]any{"game": j.i, "seat": seatNum(j.seat), "ply": bd.Ply,
-						"branch": phaseBranch(pa, &bd), "ncand": len(cs), "loss": chosenLoss,
+						"branch": branch, "ncand": len(cs), "loss": chosenLoss,
 						"mean_loss": float64(lossSum) / float64(len(cs)), "any_opt": best, "move": ch,
 						"hist": append([]int8(nil), bd.Hist[:bd.Ply]...)})
 					bd.Play(ch)

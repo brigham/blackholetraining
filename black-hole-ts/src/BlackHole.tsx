@@ -16,7 +16,7 @@ interface BlackHoleGameProps {
     /** A live hint search is in progress; show placeholders on unresolved cells. */
     hintsPending?: boolean;
     /** Which numeric overlay to show on empty cells. */
-    numericOverlay?: 'off' | 'margins' | 'cellpoints';
+    numericOverlay?: 'off' | 'margins' | 'cellpoints' | 'stepcost';
     canPlay?: boolean;
     suggestedCell?: string;
 }

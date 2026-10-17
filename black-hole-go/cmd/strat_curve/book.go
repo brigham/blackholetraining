@@ -152,6 +152,98 @@ func BookChildValues(b *Board) (vals [Cells]int8, ok bool) {
 	return vals, true
 }
 
+var (
+	valCacheOnce sync.Once
+	valCacheMu   sync.RWMutex
+	valCache     map[uint64]int8
+	valCacheFile *os.File
+	valCachePath = envStr("VAL_CACHE", "/Users/brigham/.gemini/antigravity-cli/brain/ee3996e3-7221-4dcb-b912-bb14978c88a3/scratch/val_cache.bin")
+)
+
+func initValCache() {
+	valCacheOnce.Do(func() {
+		valCache = make(map[uint64]int8, 500000)
+		loadLabeledJSONL := func(path string) {
+			f, err := os.Open(path)
+			if err != nil {
+				return
+			}
+			defer f.Close()
+			sc := bufio.NewScanner(f)
+			sc.Buffer(make([]byte, 1<<20), 1<<20)
+			for sc.Scan() {
+				var r struct {
+					Score int
+					Cells []int8
+					Moves []struct{ Move, Score int }
+				}
+				if json.Unmarshal(sc.Bytes(), &r) != nil || len(r.Cells) != Cells {
+					continue
+				}
+				b := NewBoard()
+				for _, m := range lineFromCells(r.Cells) {
+					b.Play(m)
+				}
+				valCache[b.Key()] = int8(r.Score)
+				ttPut(b.Key(), r.Score, r.Score, -1)
+				for _, m := range r.Moves {
+					b.Play(int8(m.Move))
+					valCache[b.Key()] = int8(m.Score)
+					ttPut(b.Key(), m.Score, m.Score, -1)
+					b.Undo()
+				}
+			}
+		}
+		for _, p := range []string{
+			"../opening-book/gap-labels/gap_ply6_2k.jsonl",
+			"../opening-book/gap-labels/gap_ply7_5k.jsonl",
+			"../opening-book/gap-labels/gap_ply8_10k.jsonl",
+			"../opening-book/gap-labels/gap_ply10-18_3200.jsonl",
+			"/Users/brigham/.gemini/antigravity-cli/brain/ee3996e3-7221-4dcb-b912-bb14978c88a3/scratch/onpolicy_phase_50.jsonl",
+		} {
+			loadLabeledJSONL(p)
+		}
+		if data, err := os.ReadFile(valCachePath); err == nil {
+			for i := 0; i+9 <= len(data); i += 9 {
+				var k uint64
+				for j := 0; j < 8; j++ {
+					k |= uint64(data[i+j]) << (8 * j)
+				}
+				v := int8(data[i+8])
+				valCache[k] = v
+				ttPut(k, int(v), int(v), -1)
+			}
+		}
+		valCacheFile, _ = os.OpenFile(valCachePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	})
+}
+
+func cacheGet(k uint64) (int, bool) {
+	initValCache()
+	valCacheMu.RLock()
+	v, ok := valCache[k]
+	valCacheMu.RUnlock()
+	return int(v), ok
+}
+
+func cachePut(k uint64, v int) {
+	initValCache()
+	valCacheMu.Lock()
+	if _, exists := valCache[k]; !exists {
+		valCache[k] = int8(v)
+		if valCacheFile != nil {
+			var buf [9]byte
+			for j := 0; j < 8; j++ {
+				buf[j] = byte(k >> (8 * j))
+			}
+			buf[8] = byte(int8(v))
+			_, _ = valCacheFile.Write(buf[:])
+		}
+	}
+	valCacheMu.Unlock()
+	ttPut(k, v, v, -1)
+}
+
 // FastValue is the exact value of b, from the book when ply<=6, else solved.
 func FastValue(b *Board) int {
 	if book != nil && b.Ply <= 6 {
@@ -169,16 +261,30 @@ func FastValue(b *Board) int {
 			}
 		}
 	}
+	if b.Ply >= 6 && b.Ply <= 15 {
+		if v, ok := cacheGet(b.Key()); ok {
+			return v
+		}
+	}
 	if book != nil && b.Ply <= 6 && os.Getenv("DEBUG") != "" {
 		fmt.Fprintf(os.Stderr, "book miss ply %d: %v\n", b.Ply, b.Hist[:b.Ply])
 	}
-	return Value(b)
+	v := Value(b)
+	if b.Ply >= 6 && b.Ply <= 15 {
+		cachePut(b.Key(), v)
+	}
+	return v
 }
 
 // FastSolve is Solve with the book shortcut (exact values need no window).
 func FastSolve(b *Board, alpha, beta int) int {
 	if book != nil && b.Ply <= 6 {
 		return FastValue(b)
+	}
+	if b.Ply >= 6 && b.Ply <= 15 {
+		if v, ok := cacheGet(b.Key()); ok {
+			return v
+		}
 	}
 	return Solve(b, alpha, beta)
 }

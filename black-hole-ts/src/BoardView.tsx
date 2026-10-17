@@ -1,15 +1,16 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Board, around } from './black_hole_game';
 import type { Hint } from './useSolverHints';
 import './BlackHole.css';
 import {useNewlySafeCells} from './useGamePresentation';
+import {getAllStepCosts} from './phaseBot';
 
 interface BoardViewProps {
     board: Board;
     onCellClick: (row: number, col: number) => void;
     hints?: Map<string, Hint>;
     hintsPending?: boolean;
-    numericOverlay?: 'off' | 'margins' | 'cellpoints';
+    numericOverlay?: 'off' | 'margins' | 'cellpoints' | 'stepcost';
     canPlay?: boolean;
     suggestedCell?: string;
 }
@@ -52,6 +53,11 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsP
             return board;
         }
     })();
+
+    const stepCosts = useMemo(() => {
+        if (numericOverlay !== 'stepcost' || gameOver) return null;
+        return getAllStepCosts(previewBoard);
+    }, [previewBoard, numericOverlay, gameOver]);
 
     const getCellPointInfo = (row: number, col: number) => {
         let sumFirst = 0;   // Player 1 (positive values)
@@ -119,11 +125,22 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsP
             ? getCellPointInfo(row, col)
             : null;
 
-        const numericInfo = cellPointInfo;
+        const stepCostInfo = (!gameOver && value === 0 && !isPreview && numericOverlay === 'stepcost')
+            ? stepCosts?.get(cellKey)
+            : null;
+
+        const numericInfo = cellPointInfo
+            ? cellPointInfo
+            : stepCostInfo
+            ? {
+                value: stepCostInfo.cost > 0 ? `+${stepCostInfo.cost}` : `${stepCostInfo.cost}`,
+                playerClass: stepCostInfo.isBest ? 'best' : 'cost',
+            }
+            : null;
 
         // Detect touch device
         const isTouchDevice = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
-        const requiresTouchConfirmation = isTouchDevice && numericOverlay === 'cellpoints';
+        const requiresTouchConfirmation = isTouchDevice && (numericOverlay === 'cellpoints' || numericOverlay === 'stepcost');
 
         const handleCellClickInternal = () => {
             if (!canPlay || gameOver || value !== 0) {
@@ -165,7 +182,7 @@ const BoardView: React.FC<BoardViewProps> = ({ board, onCellClick, hints, hintsP
                     '--swallow-y': `calc(var(--pitch) * ${(blackHoleRow - row) * .8660254})`,
                 } as React.CSSProperties : undefined}
                 tabIndex={canPlay && !gameOver && value === 0 ? 0 : -1}
-                aria-label={`Row ${row + 1}, space ${col + 1}: ${isBlackHole ? 'black hole' : value === 0 ? 'empty' : `${value > 0 ? 'Blue player one' : 'Orange player two'} ${Math.abs(value)}`}${isSuggested ? '. Suggested move' : ''}${hint ? `. With perfect play: ${hint.result === 'W' ? 'win' : hint.result === 'D' ? 'draw' : 'loss'}${showHintValues ? `, final margin ${hint.value}` : ''}` : ''}`}
+                aria-label={`Row ${row + 1}, space ${col + 1}: ${isBlackHole ? 'black hole' : value === 0 ? 'empty' : `${value > 0 ? 'Blue player one' : 'Orange player two'} ${Math.abs(value)}`}${isSuggested ? '. Suggested move' : ''}${hint ? `. With perfect play: ${hint.result === 'W' ? 'win' : hint.result === 'D' ? 'draw' : 'loss'}${showHintValues ? `, final margin ${hint.value}` : ''}` : ''}${stepCostInfo ? `. Tactical step cost: ${stepCostInfo.cost}${stepCostInfo.isBest ? ' (lowest cost)' : ''}` : ''}`}
                 disabled={!canPlay || gameOver || value !== 0}
                 onKeyDown={event => {
                     if (event.key === 'Enter' || event.key === ' ') {

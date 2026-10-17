@@ -248,14 +248,20 @@ func (p PerfectStrat) Choose(b *Board) int8 {
 		}
 	}
 	v := FastValue(b)
+	max := b.Mover() > 0
 	ms := b.Moves(nil)
 	rng := rand.New(rand.NewSource(int64(b.H[0]) ^ p.Seed))
 	rng.Shuffle(len(ms), func(i, j int) { ms[i], ms[j] = ms[j], ms[i] })
 	for _, c := range ms {
 		b.Play(c)
-		w := FastSolve(b, v-1, v+1)
+		var ok bool
+		if max {
+			ok = FastSolve(b, v-1, v) >= v
+		} else {
+			ok = FastSolve(b, v, v+1) <= v
+		}
 		b.Undo()
-		if w == v {
+		if ok {
 			return c
 		}
 	}

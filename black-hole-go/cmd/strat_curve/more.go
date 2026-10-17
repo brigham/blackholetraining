@@ -17,6 +17,12 @@ func runMore(cmd string, args []string) bool {
 		cmdMatch(args)
 	case "blame":
 		cmdBlame(args)
+	case "labelblame":
+		cmdLabelBlame(args)
+	case "evalset":
+		cmdEvalSet(args)
+	case "sweep":
+		cmdSweep(args)
 	default:
 		return false
 	}
@@ -30,6 +36,9 @@ func moreStrategies(name string) Strategy {
 		return SearchStrat{L: L, E: evalByName(e)}
 	}
 	if s, ok := parsePhaseBot(name); ok {
+		return s
+	}
+	if s, ok := parseRuleBot(name); ok {
 		return s
 	}
 	var pct int
