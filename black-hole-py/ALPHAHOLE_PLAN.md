@@ -367,9 +367,33 @@ capacity test below targets this.
     exact (value space) at ply 8 is z 0.124 vs q 0.064, ply 10 0.111 vs
     0.073; a 50/50 blend is best at plies 11–14; z / exact wins from ply 15.
     Exact labels cost nothing to ~10 empties but 10× self-play time at 13.
-  Next: `x3` = x2 + `--q-weight 0.5` (exact labels at ≤ 6 empties keep
-  their exact value); further, depth-dependent blending or exact labels to
-  ~10 empties.
+  Candidate follow-up (not yet run): x2 + `--q-weight 0.5` (exact labels at
+  ≤ 6 empties keep their exact value); further, depth-dependent blending or
+  exact labels to ~10 empties.
+- **Done — `x3`**: x2 + `--vscale 2` (value target tanh(margin/2)). The game
+  often swings from won to lost on one move, and with vscale 8 the target is
+  near-linear in margin around 0, so +1 vs −1 mattered no more than +5 vs +3.
+  vscale 2 makes the value nearly a win/draw/loss signal.
+
+  | gen 100 | v1 | x2 | x3 |
+  |---|---|---|---|
+  | search 200 opt / flip / regret | 82.4 / 7.4 / 0.23 | 83.2 / 6.9 / 0.22 | 83.1 / **5.5** / 0.30 |
+  | search 800 opt / flip | 85.0 / 6.6 | 86.2 / 6.2 | 85.6 / **4.8** |
+  | vs perfect, 800 games (ply-3 openings): pts/game | −0.68 | −0.61 | **−0.53** |
+  | vs perfect: result dropped | 27.8% | 27.2% | **21.1%** |
+  | vs perfect: W-D-L | 145-268-387 | 146-274-380 | 188-254-358 |
+  | x3 head-to-head (800 games) | 64.2%, +0.41 | 64.5%, +0.45 | — |
+
+  (x2 vs v1 on the same 800 games: 47.4%, −0.08 — the earlier "x-runs lose
+  to v1" was mostly small-sample/home-field.) x3 is the strongest net by a
+  clear margin (+~100 Elo over both). Per ply, its search flips fewer results
+  at every ply ≥ 7 and even gives up fewer points through ply 11; its higher
+  total eval-set regret comes entirely from plies 14–18 (0.25–0.68 vs
+  0.0–0.15), where the result is already settled and tanh(m/2) no longer
+  distinguishes +6 from +12. Possible fixes: a small linear term in the value
+  target, or a WDL head plus a margin head (search on WDL, tiebreak on
+  margin). Shipping x3 needs the app's AlphaHole model to take vscale 2
+  (currently hardcoded to 8).
 - Net capacity (original note): residual tower (e.g. 6×64) — more interesting tabula rasa than
   for distillation, since the earlier "bigger didn't help" finding was in the
   data-rich supervised setting. Larger nets may need batched inference (Phase 5)
