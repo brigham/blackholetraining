@@ -22,11 +22,24 @@ package blackhole
 // Cells are laid into the grid by triangular index i -> (row, col) with
 // i = row*(row+1)/2 + col, matching numpy's tril_indices(6) ordering used in
 // training. Off-board cells of the square grid stay 0 in every plane.
+//
+// Version 1 (EncodeObsV1, AlphaHole) is mover-relative with one extra plane:
+//
+//	0..9    mover's piece one-hot: plane p is 1 where the mover's piece (p+1) sits
+//	10..19  opponent's piece one-hot
+//	20, 21  empty, valid (as v0)
+//	22      seat: constant 1 if the mover is P1, else 0 (as v0's turn plane)
+//	23      next piece: constant (value of the piece the mover places next)/10
+//
+// A net's encoding is told apart by its first conv's input channels.
 const (
 	// ObsPlanes is the channel count of the v0 encoding (net input channels).
 	ObsPlanes = 23
 	// ObsSize is the flattened observation length.
 	ObsSize = ObsPlanes * BoardRows * BoardRows
+	// ObsPlanesV1 and ObsSizeV1 are the v1 counterparts.
+	ObsPlanesV1 = 24
+	ObsSizeV1   = ObsPlanesV1 * BoardRows * BoardRows
 )
 
 // rowColOfCell returns the (row, col) of triangular cell index i.
@@ -70,6 +83,44 @@ func EncodeObsV0(b *MutableBoard, out []float32) {
 			for col := 0; col < n; col++ {
 				out[plane(22, row, col)] = 1
 			}
+		}
+	}
+}
+
+// EncodeObsV1 fills out (length ObsSizeV1) with the v1 (mover-relative)
+// observation for b; see the package comment above.
+func EncodeObsV1(b *MutableBoard, out []float32) {
+	for i := range out[:ObsSizeV1] {
+		out[i] = 0
+	}
+	const n = BoardRows
+	plane := func(p, row, col int) int { return p*n*n + row*n + col }
+
+	next := int(b.NextMove())
+	sign := 1
+	if next < 0 {
+		sign, next = -1, -next
+	}
+	cells := b.Cells()
+	for i := 0; i < CellCount; i++ {
+		row, col := rowColOfCell(i)
+		v := sign * int(cells[i]) // mover's pieces positive
+		out[plane(21, row, col)] = 1
+		switch {
+		case v == 0:
+			out[plane(20, row, col)] = 1
+		case v > 0 && v <= 10:
+			out[plane(v-1, row, col)] = 1
+		case v < 0 && v >= -10:
+			out[plane(10+(-v)-1, row, col)] = 1
+		}
+	}
+	for row := 0; row < n; row++ {
+		for col := 0; col < n; col++ {
+			if sign > 0 {
+				out[plane(22, row, col)] = 1
+			}
+			out[plane(23, row, col)] = float32(next) / 10
 		}
 	}
 }

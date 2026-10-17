@@ -61,6 +61,7 @@ func (t netTensor) size() int {
 type AZNet struct {
 	t        map[string]netTensor
 	ch       int  // conv channel width
+	planes   int  // input planes: ObsPlanes (v0 encoding) or ObsPlanesV1
 	residual bool // stem + residual blocks (AZResNet) rather than plain conv1..3
 
 	// Weights repacked at parse time for the channel-last forward pass, in
@@ -86,8 +87,8 @@ type packedConv struct {
 
 // netScratch holds one Forward call's activations (channel-last: [pos][ch]).
 type netScratch struct {
-	obs     []float32 // plane-major, ObsSize
-	a, b, c []float32 // rotating activations, netN*netN*max(ObsPlanes, ch)
+	obs     []float32 // plane-major, up to ObsSizeV1
+	a, b, c []float32 // rotating activations, netN*netN*max(planes, ch)
 	vspat   []float32 // value-head conv output, PyTorch flatten order [vc][pos]
 	hid     []float32
 	nz      nonzeros
@@ -244,6 +245,11 @@ func ParseNet(b []byte) (*AZNet, error) {
 		return nil, fmt.Errorf("aznet: missing %s.weight", convNames[0])
 	}
 	net.ch = w.dims[0]
+	net.planes = w.dims[1]
+	if net.planes != ObsPlanes && net.planes != ObsPlanesV1 {
+		return nil, fmt.Errorf("aznet: %s.weight has %d input planes, want %d or %d",
+			convNames[0], net.planes, ObsPlanes, ObsPlanesV1)
+	}
 	required := []string{
 		"policy.weight", "policy.bias", "value_conv.weight", "value_conv.bias",
 		"value_fc1.weight", "value_fc1.bias", "value_fc2.weight", "value_fc2.bias",
@@ -266,7 +272,7 @@ const netN = BoardRows // spatial side; valid only when BoardRows == 6
 
 // pack repacks the conv/head weights for the channel-last forward pass.
 func (net *AZNet) pack(convNames []string) error {
-	cin := ObsPlanes
+	cin := net.planes
 	net.convs = make([]packedConv, len(convNames))
 	for i, name := range convNames {
 		w, b := net.t[name+".weight"], net.t[name+".bias"]
@@ -293,7 +299,7 @@ func (net *AZNet) pack(convNames []string) error {
 		len(net.valueConvB) != net.valueCh {
 		return fmt.Errorf("aznet: head width mismatch")
 	}
-	act := netN * netN * max(ObsPlanes, net.ch)
+	act := netN * netN * max(net.planes, net.ch)
 	fc1 := net.t["value_fc1.weight"]
 	if len(fc1.dims) != 2 || fc1.dims[1] != net.valueCh*netN*netN {
 		return fmt.Errorf("aznet: value_fc1.weight has shape %v, want [*, %d]", fc1.dims, net.valueCh*netN*netN)
@@ -308,7 +314,7 @@ func (net *AZNet) pack(convNames []string) error {
 	}
 	net.scratch.New = func() any {
 		return &netScratch{
-			obs: make([]float32, ObsSize),
+			obs: make([]float32, ObsSizeV1),
 			a:   make([]float32, act),
 			b:   make([]float32, act),
 			c:   make([]float32, act),
@@ -474,12 +480,17 @@ func (net *AZNet) ForwardWDL(b *MutableBoard) (policy [CellCount]float32, value 
 	defer net.scratch.Put(s)
 
 	// Encode plane-major, then transpose to channel-last [pos][plane].
-	EncodeObsV0(b, s.obs)
+	planes := net.planes
+	if planes == ObsPlanesV1 {
+		EncodeObsV1(b, s.obs)
+	} else {
+		EncodeObsV0(b, s.obs)
+	}
 	const area = netN * netN
-	in := s.a[:area*ObsPlanes]
-	for c := 0; c < ObsPlanes; c++ {
+	in := s.a[:area*planes]
+	for c := 0; c < planes; c++ {
 		for p := 0; p < area; p++ {
-			in[p*ObsPlanes+c] = s.obs[c*area+p]
+			in[p*planes+c] = s.obs[c*area+p]
 		}
 	}
 

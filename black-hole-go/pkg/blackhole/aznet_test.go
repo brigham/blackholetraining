@@ -55,6 +55,22 @@ func TestAZResNetGolden(t *testing.T) {
 	checkGolden(t, net, "testdata/aznet_res_golden.json")
 }
 
+// TestAZNetV1Golden checks the v1 (mover-relative) encoding end to end: a
+// tiny randomized plain net taking 24 planes (scripts/make_resnet_golden.py).
+func TestAZNetV1Golden(t *testing.T) {
+	if BoardRows != 6 {
+		t.Skip("net is 6-row only")
+	}
+	net, err := LoadNetFile("testdata/aznet_v1_golden.bhn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if net.planes != ObsPlanesV1 {
+		t.Fatalf("parsed planes=%d, want %d", net.planes, ObsPlanesV1)
+	}
+	checkGolden(t, net, "testdata/aznet_v1_golden.json")
+}
+
 func checkGolden(t *testing.T, net *AZNet, path string) {
 	t.Helper()
 	raw, err := os.ReadFile(path)

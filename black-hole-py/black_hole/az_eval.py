@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from black_hole.az_net import CELLS, VALUE_SCALE, AZNet, encode_obs_v0
+from black_hole.az_net import CELLS, VALUE_SCALE, AZNet, encode_obs, net_planes
 
 
 @dataclass
@@ -104,7 +104,7 @@ def net_outputs(net: AZNet, data: LabeledSet, device: str = "cpu",
     net.eval()
     logits, values = [], []
     for i in range(0, len(data), batch):
-        obs = encode_obs_v0(data.cells[i:i + batch], data.p1_to_move[i:i + batch])
+        obs = encode_obs(net_planes(net), data.cells[i:i + batch], data.p1_to_move[i:i + batch])
         p, v = net(torch.from_numpy(obs).to(device))
         logits.append(p.float().cpu().numpy())
         values.append(v.float().cpu().numpy())

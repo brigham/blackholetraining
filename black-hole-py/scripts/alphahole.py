@@ -38,7 +38,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from black_hole.az_net import CELLS, VALUE_SCALE, augment_batch, encode_obs_v0, make_net, net_from_bhn, save_bhn
+from black_hole.az_net import (CELLS, VALUE_SCALE, augment_batch, encode_obs, make_net, net_from_bhn,
+                               net_planes, save_bhn)
 
 ROOT = Path(__file__).resolve().parent.parent
 GO_DIR = ROOT.parent / "black-hole-go"
@@ -55,8 +56,8 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--arch", default="plain",
                     help="net architecture: 'plain' (shipped AZNet shape) or 'res<blocks>x<ch>', e.g. res6x64; "
-                         "add '-v<N>' for an N-channel value head and '-wdl' for a win/draw/loss head, "
-                         "e.g. plain-v8-wdl")
+                         "add '-v<N>' for an N-channel value head, '-wdl' for a win/draw/loss head and "
+                         "'-o1' for the mover-relative input encoding, e.g. plain-v8-wdl-o1")
     # Self-play.
     ap.add_argument("--games", type=int, default=2000, help="self-play games per generation")
     ap.add_argument("--sims", type=int, default=200, help="full-search simulations")
@@ -215,6 +216,7 @@ def load_window(run: Path, upto_gen: int, window: int) -> tuple[dict, int]:
 def train_gen(args, run: Path, gen: int, device: str) -> dict:
     """Train gen -> gen+1 on the replay window; returns training stats."""
     net = net_from_bhn(bhn(run, gen)).to(device)
+    planes = net_planes(net)
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=args.wd)
     ckpt = run / f"gen_{gen:03d}.pt"
     if ckpt.exists():
@@ -246,7 +248,7 @@ def train_gen(args, run: Path, gen: int, device: str) -> dict:
     for _ in range(steps):
         idx = rng.integers(0, n, size=args.batch)
         cells, pi, legal = augment_batch(data["cells"][idx], data["pi"][idx], data["legal"][idx], rng)
-        obs = torch.from_numpy(encode_obs_v0(cells, data["p1"][idx])).to(device)
+        obs = torch.from_numpy(encode_obs(planes, cells, data["p1"][idx])).to(device)
         pi_t = torch.from_numpy(np.ascontiguousarray(pi)).to(device)
         legal_t = torch.from_numpy(np.ascontiguousarray(legal)).to(device)
         full_t = torch.from_numpy(data["full"][idx]).to(device)

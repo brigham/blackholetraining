@@ -27,6 +27,7 @@ import torch.nn.functional as F
 BOARD = 6
 CELLS = 21
 OBS_PLANES = 23
+OBS_PLANES_V1 = 24  # mover-relative encoding; see encode_obs_v1
 # Normalizes an exact P1-margin into the net's tanh value range. Chosen so the
 # bulk of book margins land inside (-1, 1) without saturating tanh; see
 # build_az_dataset's printed stats. Go's net-MCTS uses the same constant to keep
@@ -94,6 +95,38 @@ def encode_obs_v0(cells: np.ndarray, p1_to_move: np.ndarray) -> np.ndarray:
     obs[:, 21] = valid[None]
     obs[:, 22] = p1_to_move.reshape(b, 1, 1).astype(np.float32)
     return obs
+
+
+def encode_obs_v1(cells: np.ndarray, p1_to_move: np.ndarray) -> np.ndarray:
+    """Vectorized v1 (mover-relative) encoding, the twin of Go's EncodeObsV1.
+
+    Planes 0-9 / 10-19 hold the mover's / opponent's pieces by value, 20-21
+    are empty / valid as in v0, 22 is the seat (1 if the mover is P1, as v0's
+    turn plane), and 23 is the value of the mover's next piece / 10.
+    Returns (B, 24, 6, 6) float32.
+    """
+    b = cells.shape[0]
+    sign = np.where(p1_to_move == 1, 1, -1).astype(np.int32)
+    v0 = encode_obs_v0(cells.astype(np.int32) * sign[:, None], np.ones(b, dtype=np.int8))
+    obs = np.zeros((b, OBS_PLANES_V1, BOARD, BOARD), dtype=np.float32)
+    obs[:, :22] = v0[:, :22]
+    obs[:, 22] = p1_to_move.reshape(b, 1, 1).astype(np.float32)
+    nxt = (cells != 0).sum(axis=1) // 2 + 1
+    obs[:, 23] = (nxt / 10).reshape(b, 1, 1)
+    return obs
+
+
+def encode_obs(planes: int, cells: np.ndarray, p1_to_move: np.ndarray) -> np.ndarray:
+    """Encode for a net with `planes` input channels (v0: 23, v1: 24)."""
+    if planes == OBS_PLANES_V1:
+        return encode_obs_v1(cells, p1_to_move)
+    return encode_obs_v0(cells, p1_to_move)
+
+
+def net_planes(net: nn.Module) -> int:
+    """Input planes of a net (which encoding it takes)."""
+    first = net.stem if hasattr(net, "stem") else net.conv1
+    return first.in_channels
 
 
 class AZNet(nn.Module):
@@ -188,22 +221,25 @@ class _ResBlock(nn.Module):
 def make_net(arch: str) -> nn.Module:
     """Build a net from an arch string: 'plain' (AZNet, the shipped shape) or
     'res<blocks>x<ch>' (AZResNet), e.g. 'res6x64', optionally suffixed '-v<N>'
-    for an N-channel value-head conv (default 1) and/or '-wdl' for a
-    win/draw/loss head, e.g. 'plain-v8-wdl'."""
+    for an N-channel value-head conv (default 1), '-wdl' for a win/draw/loss
+    head and/or '-o1' for the v1 (mover-relative) input encoding, e.g.
+    'plain-v8-wdl-o1'."""
     trunk, *suffixes = arch.split("-")
-    value_ch, wdl = 1, False
+    value_ch, wdl, planes = 1, False, OBS_PLANES
     for sfx in suffixes:
         if sfx == "wdl" and not wdl:
             wdl = True
+        elif sfx == "o1" and planes == OBS_PLANES:
+            planes = OBS_PLANES_V1
         elif sfx.startswith("v") and sfx[1:].isdigit() and int(sfx[1:]) > 0:
             value_ch = int(sfx[1:])
         else:
             raise ValueError(f"unknown arch {arch!r}")
     if trunk == "plain":
-        return AZNet(value_ch=value_ch, wdl=wdl)
+        return AZNet(planes=planes, value_ch=value_ch, wdl=wdl)
     if trunk.startswith("res") and "x" in trunk:
         blocks, ch = (int(t) for t in trunk[3:].split("x"))
-        return AZResNet(ch=ch, blocks=blocks, value_hidden=ch, value_ch=value_ch, wdl=wdl)
+        return AZResNet(planes=planes, ch=ch, blocks=blocks, value_hidden=ch, value_ch=value_ch, wdl=wdl)
     raise ValueError(f"unknown arch {arch!r}")
 
 
@@ -235,7 +271,10 @@ def bhn_arch(state: dict[str, torch.Tensor]) -> str:
     value_ch = state["value_conv.weight"].shape[0]
     if value_ch > 1:
         arch += f"-v{value_ch}"
-    return arch + "-wdl" if "value_wdl.weight" in state else arch
+    if "value_wdl.weight" in state:
+        arch += "-wdl"
+    first = state["stem.weight"] if "stem.weight" in state else state["conv1.weight"]
+    return arch + "-o1" if first.shape[1] == OBS_PLANES_V1 else arch
 
 
 def net_from_bhn(path: str | Path) -> nn.Module:
@@ -244,12 +283,14 @@ def net_from_bhn(path: str | Path) -> nn.Module:
     hidden = state["value_fc1.weight"].shape[0]
     value_ch = state["value_conv.weight"].shape[0]
     wdl = "value_wdl.weight" in state
+    planes = (state["stem.weight"] if "stem.weight" in state else state["conv1.weight"]).shape[1]
     if "stem.weight" in state:
         blocks = len({k.split(".")[1] for k in state if k.startswith("blocks.")})
-        net = AZResNet(ch=state["stem.weight"].shape[0], blocks=blocks, value_hidden=hidden,
-                       value_ch=value_ch, wdl=wdl)
+        net = AZResNet(planes=planes, ch=state["stem.weight"].shape[0], blocks=blocks,
+                       value_hidden=hidden, value_ch=value_ch, wdl=wdl)
     else:
-        net = AZNet(ch=state["conv1.weight"].shape[0], value_hidden=hidden, value_ch=value_ch, wdl=wdl)
+        net = AZNet(planes=planes, ch=state["conv1.weight"].shape[0], value_hidden=hidden,
+                    value_ch=value_ch, wdl=wdl)
     missing, unexpected = net.load_state_dict(state, strict=False)
     if unexpected or [k for k in missing if k != "valid_flat"]:
         raise ValueError(f"{path}: missing {missing}, unexpected {unexpected}")
