@@ -30,6 +30,10 @@ struct Args {
     #[arg(long, default_value_t = 10173)]
     total_tasks: usize,
 
+    /// Ply of the book frontier layer that workers solve.
+    #[arg(long, default_value_t = 5)]
+    ply: u8,
+
     #[arg(long, default_value = "")]
     bucket: String,
 
@@ -113,6 +117,8 @@ pub struct TaskResult {
     pub tt_cutoffs: u64,
     pub elapsed_seconds: f64,
     pub entries: Vec<BookEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ply: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provenance: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -122,7 +128,14 @@ pub struct TaskResult {
 fn main() {
     let mut args = Args::parse();
 
-    if args.bucket.is_empty() && !args.project.is_empty() {
+    if args.ply < 1 || args.ply as usize >= CELL_COUNT {
+        eprintln!("Invalid --ply {}", args.ply);
+        std::process::exit(1);
+    }
+
+    // Default GCS bucket based on project ID. A worker writing to
+    // --local-output never touches GCS, so it gets no default bucket.
+    if args.bucket.is_empty() && !args.project.is_empty() && !(args.mode == "worker" && !args.local_output.is_empty()) {
         args.bucket = format!("black-hole-checkpoints-{}", args.project);
     }
 
@@ -141,12 +154,13 @@ fn main() {
         }
         "count" => {
             let start = Instant::now();
-            println!("Generating all canonical ply 5 states...");
-            let states = generate_all_states();
+            println!("Generating all canonical ply {} states...", args.ply);
+            let states = generate_all_states(args.ply);
             println!("Generated {} states in {:?}", states.len(), start.elapsed());
         }
         "worker" => {
             run_worker(
+                args.ply,
                 task_idx,
                 args.total_tasks,
                 &args.bucket,
@@ -156,14 +170,15 @@ fn main() {
             );
         }
         "compile" => {
-            run_compile(&args.bucket, &args.output, args.win_loss);
+            run_compile(args.ply, &args.bucket, &args.output, args.win_loss);
         }
         "status" => {
-            run_status(&args.bucket, args.total_tasks);
+            run_status(args.ply, &args.bucket, args.total_tasks);
         }
         "deploy" => {
             let run_t = if args.run_tasks == -1 { args.total_tasks as i32 } else { args.run_tasks };
             run_deploy(
+                args.ply,
                 &args.project,
                 &args.region,
                 &args.bucket,
@@ -463,19 +478,32 @@ fn run_daemon(
 }
 
 
-fn generate_all_states() -> Vec<Vec<i8>> {
+/// GCS (and local) directory holding task results for a frontier ply. Ply 5
+/// keeps the historical "results" prefix; other plies get their own prefix so
+/// a worker never mistakes another layer's task_<i>.json for its own result.
+/// Must match resultsPrefix in black-hole-go/cmd/solve_v4.
+fn results_prefix(ply: u8) -> String {
+    if ply == 5 {
+        "results".to_string()
+    } else {
+        format!("results_ply{}", ply)
+    }
+}
+
+fn generate_all_states(ply: u8) -> Vec<Vec<i8>> {
     let mut board = Board::new();
-    let mut seen = HashSet::with_capacity(500_000);
-    let mut result = Vec::with_capacity(500_000);
-    let mut current_line = Vec::with_capacity(5);
+    let mut seen = HashSet::new();
+    let mut result = Vec::new();
+    let mut current_line = Vec::with_capacity(ply as usize);
 
     fn dfs(
+        ply: u8,
         board: &mut Board,
         line: &mut Vec<i8>,
         seen: &mut HashSet<u64>,
         result: &mut Vec<Vec<i8>>,
     ) {
-        if board.filled == 5 {
+        if board.filled == ply {
             let h = board.canonical_hash();
             if seen.insert(h) {
                 result.push(line.clone());
@@ -486,14 +514,14 @@ fn generate_all_states() -> Vec<Vec<i8>> {
             if board.cells[i] == 0 {
                 board.play(i as i8);
                 line.push(i as i8);
-                dfs(board, line, seen, result);
+                dfs(ply, board, line, seen, result);
                 line.pop();
                 board.undo();
             }
         }
     }
 
-    dfs(&mut board, &mut current_line, &mut seen, &mut result);
+    dfs(ply, &mut board, &mut current_line, &mut seen, &mut result);
 
     struct SortedState {
         hash: u64,
@@ -531,6 +559,7 @@ fn configured_tt_size(mode: &str) -> usize {
 }
 
 fn run_worker(
+    ply: u8,
     task_idx: i32,
     total_tasks: usize,
     bucket: &str,
@@ -546,7 +575,7 @@ fn run_worker(
     let task_idx_usize = task_idx as usize;
 
     if !bucket.is_empty() {
-        let remote_path = format!("results/task_{}.json", task_idx);
+        let remote_path = format!("{}/task_{}.json", results_prefix(ply), task_idx);
         if gcs_file_exists(bucket, &remote_path) {
             println!("Task {}: Result file already exists in GCS. Skipping.", task_idx);
             return;
@@ -554,7 +583,7 @@ fn run_worker(
     }
 
     let start_time = Instant::now();
-    let all_states = generate_all_states();
+    let all_states = generate_all_states(ply);
     let total_states = all_states.len();
 
     let chunk_size = (total_states + total_tasks - 1) / total_tasks;
@@ -752,6 +781,7 @@ fn run_worker(
         tt_cutoffs: cutoffs,
         elapsed_seconds: elapsed.as_secs_f64(),
         entries: final_entries,
+        ply: Some(ply),
         provenance: Some("rust".to_string()),
         commit: Some(GIT_COMMIT.to_string()),
     };
@@ -768,8 +798,8 @@ fn run_worker(
     serde_json::to_writer(file, &result).unwrap();
 
     if !bucket.is_empty() {
-        println!("Task {}: Syncing {} to GCS gs://{}/results/{}...", task_idx, filename, bucket, filename);
-        let dest = format!("results/{}", filename);
+        let dest = format!("{}/{}", results_prefix(ply), filename);
+        println!("Task {}: Syncing {} to GCS gs://{}/{}...", task_idx, filename, bucket, dest);
         if let Err(e) = upload_to_gcs(bucket, local_path.to_str().unwrap(), &dest) {
             eprintln!("GCS Sync Error: {}", e);
             std::process::exit(1);
@@ -778,18 +808,21 @@ fn run_worker(
     }
 }
 
-fn run_compile(bucket: &str, out_file: &str, win_loss: bool) {
+fn run_compile(ply: u8, bucket: &str, out_file: &str, win_loss: bool) {
     println!("Starting compilation of opening book. Output target: {}", out_file);
 
-    let local_cache = "tmp_results";
+    let prefix = results_prefix(ply);
+    let src = format!("gs://{}/{}/", bucket, prefix);
+    let local_cache = if ply == 5 { "tmp_results".to_string() } else { format!("tmp_results_ply{}", ply) };
+    let local_cache = local_cache.as_str();
     let _ = std::fs::create_dir_all(local_cache);
 
     if !bucket.is_empty() {
-        println!("Downloading results from GCS bucket gs://{}/results/...", bucket);
+        println!("Downloading results from GCS {}...", src);
         let dest_dir = format!("{}/", local_cache);
         
         let status = std::process::Command::new("gcloud")
-            .args(&["storage", "rsync", "-r", &format!("gs://{}/results/", bucket), &dest_dir])
+            .args(&["storage", "rsync", "-r", &src, &dest_dir])
             .status();
             
         let mut success = false;
@@ -802,7 +835,7 @@ fn run_compile(bucket: &str, out_file: &str, win_loss: bool) {
         if !success {
             println!("gcloud rsync failed. Trying gsutil...");
             let gsutil_status = std::process::Command::new("gsutil")
-                .args(&["-m", "rsync", "-r", &format!("gs://{}/results/", bucket), &dest_dir])
+                .args(&["-m", "rsync", "-r", &src, &dest_dir])
                 .status();
             if let Err(e) = gsutil_status {
                 eprintln!("Failed to sync GCS bucket: {}", e);
@@ -815,10 +848,10 @@ fn run_compile(bucket: &str, out_file: &str, win_loss: bool) {
             }
         }
     } else {
-        println!("No GCS bucket provided. Assuming result JSON files are in ./results/");
+        println!("No GCS bucket provided. Assuming result JSON files are in ./{}/", prefix);
     }
 
-    let search_dir = if !bucket.is_empty() { local_cache } else { "results" };
+    let search_dir = if !bucket.is_empty() { local_cache } else { prefix.as_str() };
     let entries_dir = std::fs::read_dir(search_dir).unwrap_or_else(|e| {
         eprintln!("Error reading cache directory: {}", e);
         std::process::exit(1);
@@ -840,25 +873,36 @@ fn run_compile(bucket: &str, out_file: &str, win_loss: bool) {
             eprintln!("Error parsing file {}: {}", name, e);
             std::process::exit(1);
         });
+        // Results written before the ply field existed are all ply 5.
+        let res_ply = res.ply.unwrap_or(5);
+        if res_ply != ply {
+            eprintln!("File {} holds ply-{} results, expected ply {}", name, res_ply, ply);
+            std::process::exit(1);
+        }
 
         for e in res.entries {
             let h = u64::from_str_radix(&e.hash, 16).unwrap_or_else(|err| {
                 eprintln!("Invalid hash in file {}: {}", name, err);
                 std::process::exit(1);
             });
+            if e.ply as u8 != ply {
+                eprintln!("Entry {} in file {} is at ply {}, expected ply {}", e.hash, name, e.ply, ply);
+                std::process::exit(1);
+            }
             book.insert(h, e);
         }
         processed_tasks.push(res.task_index);
     }
 
-    println!("Loaded {} ply-5 entries from {} task chunk files.", book.len(), processed_tasks.len());
+    println!("Loaded {} ply-{} entries from {} task chunk files.", book.len(), ply, processed_tasks.len());
 
-    println!("Calculating perfect-play scores for plies 0 to 4...");
+    println!("Calculating perfect-play scores for plies 0 to {}...", ply - 1);
     let mut root_board = Board::new();
 
     struct Compiler<'a> {
         book: &'a mut HashMap<u64, BookEntry>,
         win_loss: bool,
+        ply: u8,
     }
 
     impl<'a> Compiler<'a> {
@@ -868,8 +912,8 @@ fn run_compile(bucket: &str, out_file: &str, win_loss: bool) {
                 return Ok(entry.score);
             }
 
-            if board.filled == 5 {
-                return Err(format!("missing ply 5 state in loaded tasks: hash {:016x}", h));
+            if board.filled == self.ply {
+                return Err(format!("missing ply {} state in loaded tasks: hash {:016x}", self.ply, h));
             }
 
             let mask = board.mask;
@@ -933,6 +977,7 @@ fn run_compile(bucket: &str, out_file: &str, win_loss: bool) {
     let mut compiler = Compiler {
         book: &mut book,
         win_loss,
+        ply,
     };
 
     match compiler.backup_solve(&mut root_board) {
@@ -972,15 +1017,16 @@ fn run_compile(bucket: &str, out_file: &str, win_loss: bool) {
     println!("Opening book written to {} successfully.", out_file);
 }
 
-fn run_status(bucket: &str, total_tasks: usize) {
+fn run_status(ply: u8, bucket: &str, total_tasks: usize) {
     if bucket.is_empty() {
         eprintln!("Error: GCS bucket is required to fetch status.");
         std::process::exit(1);
     }
 
-    println!("Fetching run status from GCS bucket gs://{}/results/...", bucket);
+    let src = format!("gs://{}/{}/", bucket, results_prefix(ply));
+    println!("Fetching run status from GCS {}...", src);
 
-    let dest = format!("gs://{}/results/task_*.json", bucket);
+    let dest = format!("{}task_*.json", src);
     
     let cmd = std::process::Command::new("gcloud")
         .args(&["storage", "ls", &dest])
@@ -1029,16 +1075,17 @@ fn run_status(bucket: &str, total_tasks: usize) {
         return;
     }
 
-    let local_cache = "tmp_status_cache";
+    let local_cache = if ply == 5 { "tmp_status_cache".to_string() } else { format!("tmp_status_cache_ply{}", ply) };
+    let local_cache = local_cache.as_str();
     let _ = std::fs::create_dir_all(local_cache);
 
     println!("Syncing result stats files to compute aggregate metrics...");
     let _ = std::process::Command::new("gcloud")
-        .args(&["storage", "rsync", "-r", &format!("gs://{}/results/", bucket), local_cache])
+        .args(&["storage", "rsync", "-r", &src, local_cache])
         .status();
 
     let _ = std::process::Command::new("gsutil")
-        .args(&["-m", "rsync", "-r", &format!("gs://{}/results/", bucket), local_cache])
+        .args(&["-m", "rsync", "-r", &src, local_cache])
         .status();
 
     let entries = std::fs::read_dir(local_cache).unwrap();
@@ -1122,6 +1169,7 @@ fn run_status(bucket: &str, total_tasks: usize) {
 }
 
 fn run_deploy(
+    ply: u8,
     project: &str,
     region: &str,
     bucket: &str,
@@ -1189,8 +1237,8 @@ fn run_deploy(
     }
 
     let script_text = format!(
-        "export TT_BITS={} && TOKEN=$(curl -s -H \"Metadata-Flavor: Google\" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | python3 -c \"import sys, json; print(json.load(sys.stdin)['access_token'])\") && curl -s -H \"Authorization: Bearer $TOKEN\" -o /tmp/solve_v4 https://storage.googleapis.com/{}/bin/solve_v4_linux && chmod +x /tmp/solve_v4 && /tmp/solve_v4 --mode=worker --total-tasks={} --bucket={} --win-loss={}",
-        tt_bits, bucket, total_tasks, bucket, win_loss
+        "export TT_BITS={} && TOKEN=$(curl -s -H \"Metadata-Flavor: Google\" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | python3 -c \"import sys, json; print(json.load(sys.stdin)['access_token'])\") && curl -s -H \"Authorization: Bearer $TOKEN\" -o /tmp/solve_v4 https://storage.googleapis.com/{}/bin/solve_v4_linux && chmod +x /tmp/solve_v4 && /tmp/solve_v4 --mode=worker --ply={} --total-tasks={} --bucket={} --win-loss={}",
+        tt_bits, bucket, ply, total_tasks, bucket, win_loss
     );
 
     let job_config = serde_json::json!({

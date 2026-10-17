@@ -23,6 +23,7 @@ fi
 
 args=(
     --mode=deploy
+    "--ply=${SOLVE_V4_PLY:-5}"
     "--total-tasks=${SOLVE_V4_TOTAL_TASKS:-10173}"
     "--task-offset=${SOLVE_V4_TASK_OFFSET:-0}"
     "--parallelism=${SOLVE_V4_PARALLELISM:-10}"

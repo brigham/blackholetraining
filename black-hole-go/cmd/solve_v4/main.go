@@ -30,6 +30,7 @@ type TaskResult struct {
 	TTCutoffs      uint64                `json:"tt_cutoffs"`
 	ElapsedSeconds float64               `json:"elapsed_seconds"`
 	Entries        []blackhole.BookEntry `json:"entries"`
+	Ply            int                   `json:"ply,omitempty"`
 	Provenance     string                `json:"provenance,omitempty"`
 	Commit         string                `json:"commit,omitempty"`
 }
@@ -38,10 +39,11 @@ func main() {
 	mode := flag.String("mode", "count", "execution mode: count, worker, compile, status, deploy")
 	taskIndexFlag := flag.Int("task-index", -1, "task index (default reads BATCH_TASK_INDEX env var)")
 	totalTasks := flag.Int("total-tasks", 10173, "total number of partition tasks")
+	ply := flag.Int("ply", 5, "ply of the book frontier layer that workers solve")
 	bucket := flag.String("bucket", "", "GCS bucket name for syncs")
 	localOutput := flag.String("local-output", "", "directory for local outputs (instead of GCS)")
 	outputFile := flag.String("output", "../opening-book/book_v4.jsonl", "output file name for compile mode")
-	resultsDir := flag.String("results-dir", "../opening-book/results", "local task-result store for compile mode")
+	resultsDir := flag.String("results-dir", "", "local task-result store for compile mode (default ../opening-book/<results prefix>)")
 	workers := flag.Int("workers", 0, "number of worker threads; 0 defaults to CPU count")
 	winLoss := flag.Bool("win-loss", false, "solve for Win/Loss/Draw instead of exact score margin")
 
@@ -56,8 +58,18 @@ func main() {
 
 	flag.Parse()
 
-	// Default GCS bucket if empty based on project ID
-	if *bucket == "" && *project != "" {
+	if *ply < 1 || *ply >= blackhole.CellCount {
+		fmt.Printf("Invalid --ply %d\n", *ply)
+		os.Exit(1)
+	}
+	prefix := resultsPrefix(*ply)
+	if *resultsDir == "" {
+		*resultsDir = filepath.Join("..", "opening-book", prefix)
+	}
+
+	// Default GCS bucket if empty based on project ID. A worker writing to
+	// --local-output never touches GCS, so it gets no default bucket.
+	if *bucket == "" && *project != "" && !(*mode == "worker" && *localOutput != "") {
 		*bucket = "black-hole-checkpoints-" + *project
 	}
 
@@ -73,30 +85,41 @@ func main() {
 
 	switch *mode {
 	case "count":
-		runCount()
+		runCount(*ply)
 	case "worker":
-		runWorker(taskIdx, *totalTasks, *bucket, *localOutput, *workers, *winLoss)
+		runWorker(*ply, taskIdx, *totalTasks, *bucket, *localOutput, *workers, *winLoss)
 	case "compile":
-		runCompile(*bucket, *resultsDir, *outputFile, *winLoss)
+		runCompile(*ply, *bucket, *resultsDir, *outputFile, *winLoss)
 	case "status":
-		runStatus(*bucket, *totalTasks)
+		runStatus(*ply, *bucket, *totalTasks)
 	case "deploy":
-		runDeploy(*project, *region, *bucket, *machineType, *totalTasks, *runTasks, *parallelism, *winLoss, *deployRust, *taskOffset)
+		runDeploy(*ply, *project, *region, *bucket, *machineType, *totalTasks, *runTasks, *parallelism, *winLoss, *deployRust, *taskOffset)
 	default:
 		fmt.Printf("Unknown mode: %s\n", *mode)
 		os.Exit(1)
 	}
 }
 
-// 1. GENERATE ALL DETERMINISTIC PLY 5 CANONICAL STATES
-func generateAllStates() [][]int8 {
+// resultsPrefix is the GCS (and local) directory holding task results for a
+// frontier ply. Ply 5 keeps the historical "results" prefix; other plies get
+// their own prefix so a worker never mistakes another layer's task_<i>.json
+// for its own finished result.
+func resultsPrefix(ply int) string {
+	if ply == 5 {
+		return "results"
+	}
+	return fmt.Sprintf("results_ply%d", ply)
+}
+
+// 1. GENERATE ALL DETERMINISTIC CANONICAL STATES AT THE FRONTIER PLY
+func generateAllStates(ply int) [][]int8 {
 	board := blackhole.NewMutableBoard()
 	seen := make(map[uint64]struct{})
 	var result [][]int8
 	var dfs func(line []int8)
 
 	dfs = func(line []int8) {
-		if int(board.Filled()) == 5 {
+		if int(board.Filled()) == ply {
 			h := board.CanonicalHash()
 			if _, ok := seen[h]; !ok {
 				seen[h] = struct{}{}
@@ -140,15 +163,15 @@ func generateAllStates() [][]int8 {
 	return result
 }
 
-func runCount() {
+func runCount(ply int) {
 	start := time.Now()
-	fmt.Println("Generating all canonical ply 5 states...")
-	states := generateAllStates()
+	fmt.Printf("Generating all canonical ply %d states...\n", ply)
+	states := generateAllStates(ply)
 	fmt.Printf("Generated %d states in %s\n", len(states), time.Since(start))
 }
 
 // 2. RUN WORKER TASK SLICE
-func runWorker(taskIdx, totalTasks int, bucket, localDir string, numWorkers int, winLoss bool) {
+func runWorker(ply, taskIdx, totalTasks int, bucket, localDir string, numWorkers int, winLoss bool) {
 	if taskIdx < 0 || taskIdx >= totalTasks {
 		fmt.Printf("Invalid task index %d (total tasks: %d)\n", taskIdx, totalTasks)
 		os.Exit(1)
@@ -156,7 +179,7 @@ func runWorker(taskIdx, totalTasks int, bucket, localDir string, numWorkers int,
 
 	// Check if results file already exists in GCS (for auto-resume)
 	if bucket != "" {
-		remotePath := fmt.Sprintf("results/task_%d.json", taskIdx)
+		remotePath := fmt.Sprintf("%s/task_%d.json", resultsPrefix(ply), taskIdx)
 		if gcsFileExists(bucket, remotePath) {
 			fmt.Printf("Task %d: Result file already exists in GCS. Skipping.\n", taskIdx)
 			return
@@ -164,7 +187,7 @@ func runWorker(taskIdx, totalTasks int, bucket, localDir string, numWorkers int,
 	}
 
 	start := time.Now()
-	allStates := generateAllStates()
+	allStates := generateAllStates(ply)
 	totalStates := len(allStates)
 
 	// Partition indices
@@ -219,13 +242,13 @@ func runWorker(taskIdx, totalTasks int, bucket, localDir string, numWorkers int,
 			defer wg.Done()
 			workerBoard := blackhole.NewMutableBoard()
 			for j := range jobs {
-				// Reconstruct board state at ply 5
+				// Reconstruct board state at the frontier ply
 				*workerBoard = *blackhole.NewMutableBoard()
 				for _, move := range j.line {
 					workerBoard.Play(move)
 				}
 
-				// Solve its 16 child moves (depth 15) using package EvaluateMoves
+				// Solve each child move to the end of the game using package EvaluateMoves
 				scores := blackhole.EvaluateMoves(workerBoard, winLoss)
 
 				// Calculate minimax backup values
@@ -329,6 +352,7 @@ func runWorker(taskIdx, totalTasks int, bucket, localDir string, numWorkers int,
 		TTCutoffs:      tt.Cutoffs,
 		ElapsedSeconds: elapsed.Seconds(),
 		Entries:        bookEntries,
+		Ply:            ply,
 		Provenance:     "go",
 		Commit:         gitCommit,
 	}
@@ -354,8 +378,8 @@ func runWorker(taskIdx, totalTasks int, bucket, localDir string, numWorkers int,
 	}
 
 	if bucket != "" {
-		fmt.Printf("Task %d: Syncing %s to GCS gs://%s/results/%s...\n", taskIdx, filename, bucket, filename)
-		dest := fmt.Sprintf("results/%s", filename)
+		dest := fmt.Sprintf("%s/%s", resultsPrefix(ply), filename)
+		fmt.Printf("Task %d: Syncing %s to GCS gs://%s/%s...\n", taskIdx, filename, bucket, dest)
 		if err := uploadToGCS(bucket, localPath, dest); err != nil {
 			fmt.Printf("GCS Sync Error: %v\n", err)
 			os.Exit(1)
@@ -366,7 +390,7 @@ func runWorker(taskIdx, totalTasks int, bucket, localDir string, numWorkers int,
 }
 
 // 3. COMPILE ALL CHUNKS INTO FINAL OPENING BOOK
-func runCompile(bucket, resultsDir, outFile string, winLoss bool) {
+func runCompile(ply int, bucket, resultsDir, outFile string, winLoss bool) {
 	fmt.Printf("Starting compilation of opening book. Output target: %s\n", outFile)
 
 	// 1. Gather all tasks results
@@ -374,13 +398,14 @@ func runCompile(bucket, resultsDir, outFile string, winLoss bool) {
 	_ = os.MkdirAll(localCache, 0755)
 
 	if bucket != "" {
-		fmt.Printf("Downloading results from GCS bucket gs://%s/results/...\n", bucket)
+		src := fmt.Sprintf("gs://%s/%s/", bucket, resultsPrefix(ply))
+		fmt.Printf("Downloading results from GCS %s...\n", src)
 		destDir := localCache + "/"
 		// Use parallel gsutil rsync or gcloud storage rsync
-		cmd := exec.Command("gcloud", "storage", "rsync", "-r", fmt.Sprintf("gs://%s/results/", bucket), destDir)
+		cmd := exec.Command("gcloud", "storage", "rsync", "-r", src, destDir)
 		if output, err := cmd.CombinedOutput(); err != nil {
 			fmt.Printf("gcloud rsync failed: %s\nTrying gsutil...\n", string(output))
-			fallbackCmd := exec.Command("gsutil", "-m", "rsync", "-r", fmt.Sprintf("gs://%s/results/", bucket), destDir)
+			fallbackCmd := exec.Command("gsutil", "-m", "rsync", "-r", src, destDir)
 			if fbOutput, fbErr := fallbackCmd.CombinedOutput(); fbErr != nil {
 				fmt.Printf("Failed to sync GCS bucket: %v. Output: %s\n", fbErr, string(fbOutput))
 				os.Exit(1)
@@ -415,6 +440,15 @@ func runCompile(bucket, resultsDir, outFile string, winLoss bool) {
 			fmt.Printf("Error parsing file %s: %v\n", f.Name(), err)
 			os.Exit(1)
 		}
+		// Results written before the ply field existed are all ply 5.
+		resPly := res.Ply
+		if resPly == 0 {
+			resPly = 5
+		}
+		if resPly != ply {
+			fmt.Printf("File %s holds ply-%d results, expected ply %d\n", f.Name(), resPly, ply)
+			os.Exit(1)
+		}
 
 		for _, entry := range res.Entries {
 			h, err := strconv.ParseUint(entry.Hash, 16, 64)
@@ -422,15 +456,19 @@ func runCompile(bucket, resultsDir, outFile string, winLoss bool) {
 				fmt.Printf("Invalid hash in file %s: %v\n", f.Name(), err)
 				os.Exit(1)
 			}
+			if int(entry.Ply) != ply {
+				fmt.Printf("Entry %s in file %s is at ply %d, expected ply %d\n", entry.Hash, f.Name(), entry.Ply, ply)
+				os.Exit(1)
+			}
 			book[h] = entry
 		}
 		processedTasks = append(processedTasks, res.TaskIndex)
 	}
 
-	fmt.Printf("Loaded %d ply-5 entries from %d task chunk files.\n", len(book), len(processedTasks))
+	fmt.Printf("Loaded %d ply-%d entries from %d task chunk files.\n", len(book), ply, len(processedTasks))
 
-	// 2. Perform bottom-up backup search for plies 0 to 4
-	fmt.Println("Calculating perfect-play scores for plies 0 to 4...")
+	// 2. Perform bottom-up backup search for plies 0 to ply-1
+	fmt.Printf("Calculating perfect-play scores for plies 0 to %d...\n", ply-1)
 	rootBoard := blackhole.NewMutableBoard()
 
 	var backupSolve func(board *blackhole.MutableBoard, line []int8) (int, error)
@@ -440,8 +478,8 @@ func runCompile(bucket, resultsDir, outFile string, winLoss bool) {
 			return entry.Score, nil
 		}
 
-		if int(board.Filled()) == 5 {
-			return 0, fmt.Errorf("missing ply 5 state in loaded tasks: hash %016x, line %v", h, line)
+		if int(board.Filled()) == ply {
+			return 0, fmt.Errorf("missing ply %d state in loaded tasks: hash %016x, line %v", ply, h, line)
 		}
 
 		moves := orderedMoves(board)
@@ -532,20 +570,21 @@ func runCompile(bucket, resultsDir, outFile string, winLoss bool) {
 }
 
 // 4. QUERY GCS FOR DETAILED STATUS REPORT
-func runStatus(bucket string, totalTasks int) {
+func runStatus(ply int, bucket string, totalTasks int) {
 	if bucket == "" {
 		fmt.Println("Error: GCS bucket is required to fetch status.")
 		os.Exit(1)
 	}
 
-	fmt.Printf("Fetching run status from GCS bucket gs://%s/results/...\n", bucket)
+	src := fmt.Sprintf("gs://%s/%s/", bucket, resultsPrefix(ply))
+	fmt.Printf("Fetching run status from GCS %s...\n", src)
 
-	// List all files in the results/ folder
-	cmd := exec.Command("gcloud", "storage", "ls", fmt.Sprintf("gs://%s/results/task_*.json", bucket))
+	// List all files in the results folder
+	cmd := exec.Command("gcloud", "storage", "ls", src+"task_*.json")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		// Fallback to gsutil
-		fallbackCmd := exec.Command("gsutil", "ls", fmt.Sprintf("gs://%s/results/task_*.json", bucket))
+		fallbackCmd := exec.Command("gsutil", "ls", src+"task_*.json")
 		output, err = fallbackCmd.CombinedOutput()
 	}
 
@@ -577,12 +616,15 @@ func runStatus(bucket string, totalTasks int) {
 
 	// Read dynamic stats by downloading the files into a temp cache
 	localCache := "tmp_status_cache"
+	if ply != 5 {
+		localCache = fmt.Sprintf("tmp_status_cache_ply%d", ply)
+	}
 	_ = os.MkdirAll(localCache, 0755)
 
 	fmt.Println("Syncing result stats files to compute aggregate metrics...")
-	syncCmd := exec.Command("gcloud", "storage", "rsync", "-r", fmt.Sprintf("gs://%s/results/", bucket), localCache)
+	syncCmd := exec.Command("gcloud", "storage", "rsync", "-r", src, localCache)
 	if syncOutput, syncErr := syncCmd.CombinedOutput(); syncErr != nil {
-		fallbackSync := exec.Command("gsutil", "-m", "rsync", "-r", fmt.Sprintf("gs://%s/results/", bucket), localCache)
+		fallbackSync := exec.Command("gsutil", "-m", "rsync", "-r", src, localCache)
 		_ = fallbackSync.Run()
 		_ = syncOutput
 	}
@@ -818,7 +860,7 @@ func gcsFileExistsFallback(bucket, path string) bool {
 	return fallbackCmd.Run() == nil
 }
 
-func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks, parallelism int, winLoss, rust bool, taskOffset int) {
+func runDeploy(ply int, project, region, bucket, machineType string, totalTasks, runTasks, parallelism int, winLoss, rust bool, taskOffset int) {
 	if bucket == "" {
 		fmt.Println("Error: --bucket is required for deployment")
 		os.Exit(1)
@@ -908,8 +950,8 @@ func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks
 	}
 
 	scriptText := fmt.Sprintf(
-		"export TT_BITS=%d && TOKEN=$(curl -s -H \"Metadata-Flavor: Google\" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | python3 -c \"import sys, json; print(json.load(sys.stdin)['access_token'])\") && curl -s -H \"Authorization: Bearer $TOKEN\" -o /tmp/solve_v4 https://storage.googleapis.com/%s/bin/solve_v4_linux && chmod +x /tmp/solve_v4 && /tmp/solve_v4 --mode=worker --task-index=%s --total-tasks=%d --bucket=%s%s",
-		ttBits, bucket, taskIndexArg, totalTasks, bucket, winLossArg,
+		"export TT_BITS=%d && TOKEN=$(curl -s -H \"Metadata-Flavor: Google\" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | python3 -c \"import sys, json; print(json.load(sys.stdin)['access_token'])\") && curl -s -H \"Authorization: Bearer $TOKEN\" -o /tmp/solve_v4 https://storage.googleapis.com/%s/bin/solve_v4_linux && chmod +x /tmp/solve_v4 && /tmp/solve_v4 --mode=worker --ply=%d --task-index=%s --total-tasks=%d --bucket=%s%s",
+		ttBits, bucket, ply, taskIndexArg, totalTasks, bucket, winLossArg,
 	)
 
 	jobConfig := map[string]interface{}{
@@ -984,7 +1026,7 @@ func runDeploy(project, region, bucket, machineType string, totalTasks, runTasks
 		os.Exit(1)
 	}
 
-	jobName := fmt.Sprintf("black-hole-solve-v4-%s", time.Now().Format("20060102-150405"))
+	jobName := fmt.Sprintf("black-hole-solve-v4-ply%d-%s", ply, time.Now().Format("20060102-150405"))
 	tmpFile := filepath.Join(os.TempDir(), fmt.Sprintf("%s.json", jobName))
 	if err := os.WriteFile(tmpFile, configBytes, 0644); err != nil {
 		fmt.Printf("Failed to write config file: %v\n", err)
