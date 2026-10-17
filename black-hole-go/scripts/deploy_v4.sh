@@ -33,8 +33,8 @@ args=(
 for setting in PROJECT REGION BUCKET RUN_TASKS; do
     variable="SOLVE_V4_${setting}"
     if [[ -n "${!variable:-}" ]]; then
-        flag="${setting,,}"
-        flag="${flag//_/-}"
+        # tr rather than ${setting,,}: macOS ships bash 3.2.
+        flag="$(printf '%s' "$setting" | tr '[:upper:]_' '[:lower:]-')"
         args+=("--${flag}=${!variable}")
     fi
 done
