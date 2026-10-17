@@ -407,6 +407,27 @@ capacity test below targets this.
   both. It likely exploits their thrown results (it plays the exact endgame
   from 11 empties); x3, which drops far fewer results, is the only net
   ahead of it.
+- **Done — `w1`**: x2 + WDL head (`plain-v8-wdl`, `--wdl 0.2`, vscale 8):
+  search value (1−w)(P(win)−P(loss)) + w·tanh(m/8), exact (1−w)·sign(m) +
+  w·tanh(m/8). WDL head picks the right result on 82% of eval positions.
+
+  | gen 100 | x3 | w1 |
+  |---|---|---|
+  | search 200 / 800: opt | 83.1 / 85.6 | 81.3 / 83.2 |
+  | search 200 / 800: flip | 5.5 / 4.8 | 5.1 / 4.3 |
+  | vs perfect, 800 games: result drop / pts | 21.1% / −0.53 | **17.4%** / −1.51 |
+  | vs RuleBot, 800: score / pts | 55.3% / +0.28 | **59.5%** / −0.19 |
+  | w1 vs x3, 800 | — | 52.9% score, −0.38 pts |
+  | app settings (K=12, 2000 sims, 2.5 s), 100 games | | w1 vs x3 52% (−0.13); vs perfect −0.22, drop 3% (x3 −0.10, 5%); vs RuleBot 65.5%, +1.17 |
+
+  w1 keeps results best but throws away points once the result is settled.
+  **The late-game slack (x3 and w1) is a search artifact, not the value
+  map:** at K=1 PUCT never visits low-prior moves, so 2–4-empty positions go
+  unproven and the visit argmax is played. Plies 16–18, 200 sims: regret
+  K=1 x3 0.561 / w1 0.398 vs K=4 x3 0.012 / w1 0.002. Absent in the app
+  (K=12), where w1 and x3 are a tie, so x3 stays shipped. Self-play has the
+  same artifact (late policy targets from unproven searches). Next: run
+  self-play and eval with K=6 (rules-only, matching --exact-empties 6).
 - Net capacity (original note): residual tower (e.g. 6×64) — more interesting tabula rasa than
   for distillation, since the earlier "bigger didn't help" finding was in the
   data-rich supervised setting. Larger nets may need batched inference (Phase 5)
