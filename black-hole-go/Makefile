@@ -1,7 +1,7 @@
 GO ?= go
 BIN_DIR := bin
 
-NATIVE_CMDS := blackhole bookviz evaluate_position perf play solve solve_v2 solve_v3 solve_v4 test_neighbors
+NATIVE_CMDS := arena blackhole bookviz eval_solved evaluate_position gap_label labeled_eval mcts mcts_eval perf play selfplay solve solve_v2 solve_v3 solve_v4 test_neighbors
 
 .PHONY: all build help clean test wasm linux linux_v4 deploy-v4 describe-v4 status-v4 $(NATIVE_CMDS)
 

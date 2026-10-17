@@ -1,6 +1,7 @@
 import type {InferenceSession} from "onnxruntime-web";
 import {Board, around} from "./black_hole_game";
 import {MODEL_REGISTRY, type ModelArch, type ModelDifficulty} from "./modelRegistry";
+import type {MctsModel} from "./solverService";
 
 // Models are imported as URL assets so that only the models referenced here are
 // emitted into the build output (files in public/ would all be copied verbatim).
@@ -48,7 +49,7 @@ export type Opponent =
     | { kind: 'book-random'; name: string }
     | { kind: 'solver'; name: string }
     | { kind: 'phase'; name: string }
-    | { kind: 'mcts'; name: string; sims?: number; maxMillis?: number; k?: number };
+    | { kind: 'mcts'; name: string; sims?: number; maxMillis?: number; k?: number; model?: MctsModel };
 
 const MODEL_URLS: Record<string, string> = {
     "maskable_ppo_black_hole_model_v0.ort": modelV0Url,

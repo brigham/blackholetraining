@@ -184,8 +184,11 @@ func solve(_ js.Value, args []js.Value) any {
 // it is the prototype opponent that plays the opening by search and lets the
 // exact solver take over near the endgame (via K).
 //
-//	blackHoleMcts(cells number[], opts?: {sims,k,exploration,scale,winloss,seed})
+//	blackHoleMcts(cells number[], opts?: {sims,k,exploration,scale,winloss,seed,net,model})
 //	  -> {move: number, score: number, proven: bool}
+//
+// model selects the net: "aznet" (default; book-distilled) or "alphahole" (the
+// self-play net, searched with its tanh value map).
 func mctsMove(_ js.Value, args []js.Value) any {
 	if len(args) < 1 {
 		return errResult("blackHoleMcts requires a cells array")
@@ -211,10 +214,17 @@ func mctsMove(_ js.Value, args []js.Value) any {
 	}
 	seed := time.Now().UnixNano() // vary play by default (fun / non-repetitive)
 	useNet := true                // net-guided PUCT when weights are available
+	model := "aznet"
 	if len(args) > 1 && args[1].Type() == js.TypeObject {
 		opts := args[1]
 		if v := opts.Get("net"); v.Type() == js.TypeBoolean {
 			useNet = v.Bool()
+		}
+		if v := opts.Get("model"); v.Type() == js.TypeString {
+			model = v.String()
+		}
+		if model != "aznet" && model != "alphahole" {
+			return errResult("unknown model " + model + ` (want "aznet" or "alphahole")`)
 		}
 		if v := opts.Get("sims"); v.Type() == js.TypeNumber {
 			cfg.Simulations = v.Int()
@@ -240,7 +250,12 @@ func mctsMove(_ js.Value, args []js.Value) any {
 	}
 	cfg.Rng = rand.New(rand.NewSource(seed))
 	if useNet {
-		if net := blackhole.DefaultNet(); net != nil {
+		net := blackhole.DefaultNet()
+		if model == "alphahole" {
+			net = blackhole.AlphaHoleNet()
+			cfg.NetValueTanh = true
+		}
+		if net != nil {
 			cfg.Net = net
 			if cfg.Exploration == 1.4 {
 				cfg.Exploration = 1.6 // a stronger default for PUCT than for plain UCT
@@ -288,50 +303,18 @@ func evaluateMoves(_ js.Value, args []js.Value) any {
 	return map[string]any{"moves": moves}
 }
 
-// boardFromCells reconstructs a MutableBoard by replaying moves in play order,
-// which is recoverable from piece values: a cell with value v was placed at ply
-// 2*(|v|-1) when v>0, or 2*(|v|-1)+1 when v<0 (players alternate +1,-1,+2,-2,...).
+// boardFromCells reconstructs a MutableBoard from a JS array of signed piece
+// values (see blackhole.BoardFromCells).
 func boardFromCells(cells js.Value) (*blackhole.MutableBoard, error) {
-	order := make([]int8, blackhole.CellCount) // ply -> cell index
-	for i := range order {
-		order[i] = -1
+	if cells.Length() != blackhole.CellCount {
+		return nil, blackhole.ErrInvalidCells
 	}
-	filled := 0
-	for idx := 0; idx < blackhole.CellCount; idx++ {
-		v := cells.Index(idx).Int()
-		if v == 0 {
-			continue
-		}
-		mag := v
-		if mag < 0 {
-			mag = -mag
-		}
-		ply := 2 * (mag - 1)
-		if v < 0 {
-			ply++
-		}
-		if ply < 0 || ply >= blackhole.CellCount || order[ply] != -1 {
-			return nil, errInvalidCells
-		}
-		order[ply] = int8(idx)
-		filled++
+	vals := make([]int8, blackhole.CellCount)
+	for i := range vals {
+		vals[i] = int8(cells.Index(i).Int())
 	}
-
-	board := blackhole.NewMutableBoard()
-	for ply := 0; ply < filled; ply++ {
-		if order[ply] == -1 {
-			return nil, errInvalidCells // gap in the move sequence
-		}
-		board.Play(order[ply])
-	}
-	return board, nil
+	return blackhole.BoardFromCells(vals)
 }
-
-var errInvalidCells = &boardError{"invalid cells: piece values do not form a consistent move sequence"}
-
-type boardError struct{ msg string }
-
-func (e *boardError) Error() string { return e.msg }
 
 func errResult(msg string) map[string]any {
 	return map[string]any{"move": -1, "error": msg}

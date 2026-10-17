@@ -49,3 +49,6 @@ logs/
 
 # Weights & Biases local run cache
 wandb/
+
+# AlphaHole runs and derived eval sets (see ALPHAHOLE_PLAN.md)
+runs/

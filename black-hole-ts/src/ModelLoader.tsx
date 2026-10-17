@@ -124,7 +124,7 @@ async function chooseAIMove(
     }
 
     if (opponent.kind === "mcts") {
-        const result = await getMctsMoveResult(board, { sims: opponent.sims, k: opponent.k, maxMillis: opponent.maxMillis });
+        const result = await getMctsMoveResult(board, { sims: opponent.sims, k: opponent.k, maxMillis: opponent.maxMillis, model: opponent.model });
         return result ? { move: result.move, source: result.source, score: result.score } : null;
     }
 

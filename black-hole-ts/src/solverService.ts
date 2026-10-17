@@ -43,7 +43,11 @@ export interface MctsOptions {
     winloss?: boolean;
     /** Fixed seed for reproducible play; omit for varied (non-repetitive) play. */
     seed?: number;
+    /** Which embedded net guides search: the book-distilled net (default) or AlphaHole, trained by self-play alone. */
+    model?: MctsModel;
 }
+
+export type MctsModel = "aznet" | "alphahole";
 interface ReadyMessage {
     type: "ready";
     error?: string;

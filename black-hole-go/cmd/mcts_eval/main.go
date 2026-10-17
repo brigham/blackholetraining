@@ -109,7 +109,7 @@ func main() {
 		}
 		empties := b.EmptyIndices()
 		mv := empties[rng.Intn(len(empties))]
-		record(baseline, perPlyByPly(perPlyBase, s.ply), b, entry, mv, 0)
+		record(baseline, perPlyByPly(perPlyBase, s.ply), entry, mv, 0)
 	}
 	fmt.Printf("%-14s %6s %9s %9s %9s %9s\n", "strategy", "n", "optimal%", "flip%", "regret", "ms/move")
 	printRow("random", baseline)
@@ -139,7 +139,7 @@ func main() {
 			st := time.Now()
 			res := bh.MCTSSearch(b, cfg)
 			ms := float64(time.Since(st).Microseconds()) / 1000.0
-			record(a, perPlyByPly(perPly, s.ply), b, entry, res.Move, ms)
+			record(a, perPlyByPly(perPly, s.ply), entry, res.Move, ms)
 			n++
 		}
 		printRow(fmt.Sprintf("%s/%d", label, budget), a)
@@ -219,29 +219,9 @@ func perPlyByPly(m map[int]*agg, ply int) *agg {
 	return a
 }
 
-func sign(x int) int {
-	switch {
-	case x > 0:
-		return 1
-	case x < 0:
-		return -1
-	default:
-		return 0
-	}
-}
-
 // record scores one move against the book, updating one or two aggregators.
-func record(a, byPly *agg, b *bh.MutableBoard, entry bh.BookEntry, mv int8, ms float64) {
-	scoreOf := map[int8]int{}
-	for _, m := range entry.Moves {
-		scoreOf[m.Move] = m.Score
-	}
-	persp := 1
-	if b.NextMove() < 0 {
-		persp = -1
-	}
-	optPersp := persp * entry.Score
-	s, ok := scoreOf[mv]
+func record(a, byPly *agg, entry bh.BookEntry, mv int8, ms float64) {
+	regret, flip, ok := entry.ScoreMove(mv)
 	for _, ptr := range []*agg{a, byPly} {
 		ptr.n++
 		ptr.sumMs += ms
@@ -249,16 +229,11 @@ func record(a, byPly *agg, b *bh.MutableBoard, entry bh.BookEntry, mv int8, ms f
 			ptr.unknown++
 			continue
 		}
-		perspChosen := persp * s
-		regret := optPersp - perspChosen
-		if regret < 0 {
-			regret = 0 // guard against any book inconsistency
-		}
 		ptr.sumRegret += float64(regret)
 		if regret == 0 {
 			ptr.optimal++
 		}
-		if sign(perspChosen) < sign(optPersp) {
+		if flip {
 			ptr.flips++
 		}
 	}

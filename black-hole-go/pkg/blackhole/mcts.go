@@ -56,6 +56,28 @@ type MCTSConfig struct {
 	// Leave both zero for ordinary play.
 	DirichletAlpha float64
 	DirichletEps   float64
+
+	// NetValueTanh switches how exact margins (terminal and within-K solver
+	// leaves) map into the net's [-1,1] value space: tanh(margin/scale) instead
+	// of the default clip(margin/scale, -1, 1). The clip saturates at |margin| >=
+	// scale, so search can't prefer a +26 win over a +12 one; tanh is strictly
+	// monotone. Use it with nets whose value head was trained on tanh targets
+	// (AlphaHole); the shipped net was trained on clipped targets.
+	NetValueTanh bool
+	// NetValueScale is the margin scale for net mode (0 = AZValueScale).
+	NetValueScale float64
+}
+
+// netValue maps an exact mover-perspective margin into net value space.
+func (cfg *MCTSConfig) netValue(moverMargin float64) float64 {
+	scale := cfg.NetValueScale
+	if scale == 0 {
+		scale = AZValueScale
+	}
+	if cfg.NetValueTanh {
+		return math.Tanh(moverMargin / scale)
+	}
+	return max(-1, min(1, moverMargin/scale))
 }
 
 // MCTSResult is the outcome of a search.
@@ -72,6 +94,10 @@ type MCTSResult struct {
 	// self-play trains the net toward. Sums to ~Simulations.
 	Moves  []int8
 	Visits []int
+	// RootValue is the root's mean backed-up value, mover perspective (net
+	// path only): search's own estimate of the position, a lower-variance
+	// value target than the game outcome z. Exact when Proven.
+	RootValue float64
 }
 
 type mctsNode struct {
@@ -242,7 +268,7 @@ func mctsSimulate(work *MutableBoard, root *mctsNode, cfg *MCTSConfig) int {
 // Same skeleton as the UCT path, but: leaves above the K-frontier are scored by
 // the net's value head (not a rollout), children are ordered by net policy
 // priors via PUCT, and all values live in the normalized [-1,1] space
-// (azNormalize) so net leaves and exact within-K solver leaves are comparable.
+// (MCTSConfig.netValue) so net leaves and exact within-K solver leaves are comparable.
 // Below the K-frontier the exact solver still runs and MCTS-Solver proof
 // propagation is unchanged.
 
@@ -260,12 +286,12 @@ func mctsSearchNet(work *MutableBoard, cfg *MCTSConfig, res MCTSResult) MCTSResu
 		mv, score := GetBestMove(work, false)
 		res.Move = mv
 		res.Proven = true
-		res.ProvenValue = azNormalize(float64(persp) * float64(score))
+		res.ProvenValue = cfg.netValue(float64(persp) * float64(score))
 		res.Value = res.ProvenValue
 		return res
 	}
 
-	root := mctsNewNodeNet(work, -1)
+	root := mctsNewNodeNet(work, -1, cfg)
 
 	// For self-play we inject exploration noise into the root priors, which
 	// requires the root to be expanded first. Prime it with one net evaluation
@@ -294,6 +320,12 @@ func mctsSearchNet(work *MutableBoard, cfg *MCTSConfig, res MCTSResult) MCTSResu
 	}
 	res.Proven = root.proven
 	res.ProvenValue = root.provenVal
+	switch {
+	case root.proven:
+		res.RootValue = root.provenVal
+	case root.visits > 0:
+		res.RootValue = root.valueSum / float64(root.visits)
+	}
 
 	// Report the root visit distribution (the improved policy pi for training).
 	if len(root.moves) > 0 {
@@ -365,7 +397,7 @@ func mctsSearchNet(work *MutableBoard, cfg *MCTSConfig, res MCTSResult) MCTSResu
 // mctsNewNodeNet builds a net-path node for the current position of `work`.
 // Terminal values are normalized to match net values. Children (moves/priors/
 // kids) are filled lazily when the node is first net-expanded.
-func mctsNewNodeNet(work *MutableBoard, move int8) *mctsNode {
+func mctsNewNodeNet(work *MutableBoard, move int8, cfg *MCTSConfig) *mctsNode {
 	n := &mctsNode{move: move, persp: 1}
 	if work.NextMove() < 0 {
 		n.persp = -1
@@ -373,7 +405,7 @@ func mctsNewNodeNet(work *MutableBoard, move int8) *mctsNode {
 	if work.IsGameOver() {
 		n.terminal = true
 		n.proven = true
-		n.provenVal = azNormalize(float64(n.persp) * mctsScore(work, false))
+		n.provenVal = cfg.netValue(float64(n.persp) * mctsScore(work, false))
 	}
 	return n
 }
@@ -400,7 +432,7 @@ func mctsSimulateNet(work *MutableBoard, root *mctsNode, cfg *MCTSConfig) int {
 		}
 		work.Play(node.moves[j])
 		if node.kids[j] == nil {
-			node.kids[j] = mctsNewNodeNet(work, node.moves[j])
+			node.kids[j] = mctsNewNodeNet(work, node.moves[j], cfg)
 			created++
 		}
 		node = node.kids[j]
@@ -419,7 +451,7 @@ func mctsSimulateNet(work *MutableBoard, root *mctsNode, cfg *MCTSConfig) int {
 		leafProven = true
 	case bits.OnesCount32(work.Mask()) <= cfg.K:
 		_, score := GetBestMove(work, false)
-		v = azNormalize(float64(node.persp) * float64(score))
+		v = cfg.netValue(float64(node.persp) * float64(score))
 		node.proven = true
 		node.provenVal = v
 		leafProven = true

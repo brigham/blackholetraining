@@ -1,0 +1,325 @@
+# AlphaHole: tabula-rasa AlphaZero for 6-row Black Hole
+
+Goal: train a policy/value net **from random init, by self-play only** — no
+opening book, no gap labels, no warm start from the shipped net — and measure
+exactly how close it gets to perfect play. The book and the exact solver are
+used **only as evaluators**, never as training targets.
+
+Platform: prototype on this Mac (M1 Max, 10 cores, 32 GB), scale to GCP once
+the loop demonstrably learns.
+
+## What already exists (reuse, don't rebuild)
+
+The `7d1ffd4` "AlphaZero-lite" work gives us most of the machinery
+(`black-hole-go/NEURAL_MCTS.md`):
+
+| Piece | Where | Reuse as-is? |
+|---|---|---|
+| 23×6×6 obs v0 encoding (Go ↔ Py, golden-tested) | `encode.go`, `az_net.py:encode_obs_v0` | yes |
+| `AZNet` (~55k params, policy + tanh margin head) | `az_net.py`, Go forward in `aznet.go` | yes, initially |
+| `.bhn` weight format, `-weights` override (no Go rebuild per gen) | `aznet.go`, `save_bhn`/`load_bhn` | yes |
+| Net-guided PUCT, Dirichlet root noise, MCTS-Solver proofs | `pkg/blackhole/mcts.go` | yes + small additions |
+| Self-play generator (parallel workers, temp sampling) | `cmd/selfplay` | extend |
+| 6-fold symmetry augmentation (proven automorphism) | `az_net.py:augment_batch`, `symcheck_test.go` | yes |
+| Exact evaluators: book (ply 0–5), gap eval (ply 6–8), golden baseline | `cmd/mcts_eval`, `cmd/eval_solved`, `eval/gapnet_n600.jsonl` | yes |
+
+What does **not** fit and must not be reused blindly:
+- `scripts/train_selfplay.py` / `selfplay_loop.sh` warm-start from and **overwrite
+  the shipped `pkg/blackhole/weights/aznet.bhn`** and golden files. AlphaHole
+  needs its own run directory and must never touch shipped artifacts.
+- The previous self-play ran with `K=10–12`, i.e. the exact solver labelled the
+  last ~half of every game. That is an oracle; tabula rasa forbids it (see
+  "Purity levels").
+
+## Why do this when self-play "failed" before
+
+The earlier failure was *self-play on top of an already-exact net* — it could
+only add noise. Tabula rasa asks a different, well-posed question: **starting
+from nothing, how far does AlphaZero get, measured against a fully solved
+game?** That is a rare benchmark (most AZ results have no ground truth), and it
+is a dress rehearsal for the un-oracled variants in `docs/variants-selfplay.md`,
+where self-play is the only option. Expectation going in: it should reach
+"beats PPO" easily; matching the gap-distilled net is the stretch goal.
+
+## Purity levels
+
+Run the main line pure, keep the others as labelled ablations:
+
+| Level | `K` | Solver in training? | Notes |
+|---|---|---|---|
+| **P0 pure (main line)** | 1 | No — only the rules (terminal scoring) | True AlphaZero. MCTS-Solver proof propagation from real terminals is allowed (it's just the rules). |
+| P1 shallow tablebase | ~6 | Last ~6 plies solved exactly | Cheap; tests whether exact `z` tails help a from-scratch net. |
+| P2 deep tablebase | 10–12 | Like the old loop | The "AlphaZero with a tablebase" recipe planned for the variants. |
+
+## Phases
+
+### Phase 0 — Worktree setup and baselines (½ day)
+
+This worktree lacks gitignored data from the main checkout
+(`../blackholetraining`). Needed:
+- `opening-book/book_v3.jsonl` + `opening-book/results/` (book eval ply 0–5) —
+  `bash opening-book/download.sh`, or symlink to the main checkout's copies.
+- `opening-book/gap-labels/` (eval only).
+- `black-hole-go/bin/` — `make build`.
+- Optional, for arena opponents: `black-hole-py/models/` (PPO zips), `export/`.
+
+Then:
+1. `make test` (Go), `uv run pytest` (Py) green in the worktree.
+2. **Measure throughput** before choosing budgets: Go net forward µs/eval,
+   and `cmd/selfplay -k 1 -sims 200 -workers 10` games/s with a random-init net.
+   Back-of-envelope: ≤20 moves × 200 sims ≈ 4k evals/game — so on the order of
+   10k games/hour locally if the forward is ~0.5 ms. This number drives
+   everything below.
+3. Evaluate the **random-init net** and the **shipped gap-distilled net** with
+   the Phase 1 harness → floor and ceiling reference points.
+
+#### Phase 0 results (2026-10-16)
+
+- Worktree data cloned (APFS `cp -c`) from the main checkout: book, ply-5
+  shards, gap labels, `models/`, `black-hole-rust/bin/`. Go tests and pytest
+  (77) green.
+- **Go forward pass was the bottleneck** (~12 ms/eval, 149 allocs). Rewritten
+  (`aznet.go`: weights prepacked channel-last, zero-input skipping, pooled
+  scratch) → ~0.5 ms/eval, 0 allocs, golden parity intact. Benchmarks:
+  `go test ./pkg/blackhole -bench 'AZNetForward|MCTSNetPure'`.
+- Self-play throughput (`K=1`, 200 sims, 10 workers, machine heavily loaded):
+  **4.8 games/s random net, 8.7 games/s shipped net** (was ~0.45) ⇒ ~17–30k
+  games/hour locally. Re-measure on an idle machine.
+- Book eval (`mcts_eval -net -k 1 -c 1.6`, 300 positions, plies 0–5):
+
+  | net | sims | optimal% | flip% | regret |
+  |---|---|---|---|---|
+  | uniform random moves | – | 41.0 | 33.0 | 0.747 |
+  | random-init net (floor) | 200 | 60.0 | 18.0 | 0.497 |
+  | random-init net (floor) | 800 | 33.0 | 45.7 | 0.823 |
+  | shipped gap-distilled net (ceiling) | 200 | 85.3 | 7.0 | 0.157 |
+  | shipped gap-distilled net (ceiling) | 800 | 85.3 | 7.7 | 0.157 |
+
+  The random-init net gets *worse* with more sims (its value head actively
+  misleads search) — a useful early signal that the value head is learning.
+- `mcts_eval` is single-threaded (~2.6 s/move at 800 sims under load), so the
+  Phase 1 fast tier must parallelize or use fewer positions/sims.
+
+### Phase 1 — Evaluation harness first (1–2 days)
+
+Build before training so every generation is scored the same way. One command,
+`scripts/az_eval.py --weights gen_NNN.bhn --tier {fast,full}`, emits a JSON report
+(and logs to W&B):
+
+**Fast tier (every generation, < ~2 min):**
+- Raw-net policy top-1 "is an optimal move" rate vs book, plies 0–5 (sample).
+- Raw-net value-head error vs exact book values (MAE in points, sign accuracy).
+- Arena vs previous generation (paired openings, both colors) → Elo chain.
+
+**Full tier (every ~10 gens, and for any candidate):**
+- `eval_solved` fixed protocol (plies 6,7,8 × 200, sims 400, seed 7, uncapped)
+  → directly comparable to `eval/gapnet_n600.jsonl` (96.8% optimal / 1.8% flip)
+  with paired McNemar.
+- `mcts_eval -net` on book plies 0–5.
+- **Points lost vs perfect play**: play full games from the root vs the exact
+  solver (book + solver), both colors; report mean margin lost relative to the
+  game-theoretic value. This is the headline number.
+- Arena vs fixed opponents: random, `ParameterizableBot` ladder, best PPO,
+  shipped gap-distilled net (all at equal sims where applicable).
+
+Leakage rule: book/solver data feed only reports, never the replay buffer,
+init, or LR schedule decisions beyond coarse go/no-go.
+
+#### Phase 1 results (2026-10-16)
+
+Built:
+- `scripts/build_az_evalset.py` → `runs/evalset_v1.jsonl`: 8,579 exactly
+  labeled positions, ≤500/ply for **every ply 0–19** (book for 0–5, gap labels
+  for 6–19; plies 9 and 19 newly labeled into
+  `opening-book/gap-labels/gap_ply9_19_500.jsonl`).
+- `black_hole/az_eval.py`: raw-net metrics (Python), parity-checked to the
+  digit against Go's raw strategy.
+- `cmd/labeled_eval` (parallel net+search vs labels), `cmd/arena` (net / raw /
+  random / perfect players, paired colors, exact opening values from the book).
+- `scripts/az_eval.py`: fast tier ≈ 20 s, full tier ≈ 5–6 min.
+
+**Found and fixed a search bug:** net-MCTS clipped exact margins to ±1 at
+|margin| ≥ 8, so proven +12 and +26 wins tied and search picked arbitrarily
+(ply-18 optimal 91% instead of 100%). New opt-in `MCTSConfig.NetValueTanh`
+maps margins through `tanh(m/8)` (strictly monotone). AlphaHole uses it and
+trains its value head on `tanh(z/8)` targets; the shipped net keeps the clip
+(it was trained on clipped targets — switching it needs its own A/B).
+
+Pure-mode (`K=1`, 200 sims) floor and ceiling, full tier:
+
+| | raw optimal / flip | search optimal / flip | vs random | vs perfect (pts/game, result drop) |
+|---|---|---|---|---|
+| random-init net | 31.8% / 39.9% | 50.4% / 25.6% | 88.5% | −6.28, 48% |
+| shipped net | 61.1% / 17.5% | 69.0% / 12.9% | 94.5% | −2.40, 40% |
+
+The shipped net is weak late (it never trained past ply 8; in the app the
+solver plays plies ≥ 9), so it is a soft ceiling in pure mode — AlphaHole can
+plausibly beat it here. Exact ground truth (`perfect`) is the real target.
+
+### Phase 2 — Self-play loop (2–3 days)
+
+**Go (`cmd/selfplay` + `mcts.go`), small extensions:**
+- Confirm `K=1` works as "rules only" (the leaf at one empty is terminal); add a test.
+- Record per-position root mean value `q` alongside visits, so training can use
+  the `z`/`q` blend.
+- **Playout-cap randomization** (KataGo): with prob ~0.25 do a full search
+  (e.g. 400 sims) and record a policy target; otherwise a fast search (~80 sims),
+  play the move, record value only. ~2–3× more games per CPU hour.
+- Temperature: sample ∝ visits for the first ~6 plies, argmax after (the old
+  default `tempmoves=20` samples the *whole* game, which inflates `z` noise —
+  the documented cause of the last failure).
+- Optional resignation is pointless (games are 20 plies) — skip.
+
+**Python orchestrator `scripts/alphahole.py`** (resumable, one process):
+```
+runs/alphahole/<run>/
+  config.json            # all hyperparams, git sha, purity level
+  gen_000.bhn            # random init
+  selfplay/gen_NNN.jsonl # positions from net NNN
+  gen_NNN.bhn, gen_NNN.pt (optimizer state)
+  eval/gen_NNN.json
+```
+Loop: generate N games with `gen_k` → append to replay buffer (sliding window,
+e.g. last 250k–500k positions) → train M steps sampling uniformly from the
+window with 6-fold augmentation → write `gen_{k+1}` → fast eval → (periodic full
+eval). No gating (AZ-2018 style); the Elo chain catches regressions and every
+gen is kept for rollback.
+
+**Training details:**
+- Loss: policy CE to π (visits^1) + value MSE to target + L2 (1e-4).
+- Value target: margin/`VALUE_SCALE` (keeps the Go forward pass and MCTS value
+  space unchanged). Start with `z`; try `(z+q)/2` if value noise stalls learning.
+- Start from the existing 55k-param `AZNet` so results compare directly with the
+  distilled net and ship in WASM unchanged.
+
+#### Phase 2 status (2026-10-16)
+
+Built as planned: `cmd/selfplay` gained `-tanh/-vscale`, playout-cap
+randomization (`-pfull/-fastsims`; noise only on full searches) and per-record
+`ply`, `q` (root search value) and `full`; past `-tempmoves` it now plays
+search's own pick (visit leader with proven-move override) instead of raw
+argmax-visits. `scripts/alphahole.py` runs the loop (resumable, config-guarded,
+`metrics.jsonl` + optional W&B). Defaults: 2000 games/gen, 200 full / 50 fast
+sims, pfull 0.25, alpha 0.8, tempmoves 6, window 400k positions, reuse 4,
+AdamW lr 2e-3, batch 512, MPS.
+
+Smoke run (200 games/gen): ~12 s self-play, 2–5 s training, ~20 s fast eval
+per gen. Gen 1 raw policy optimal 31.8% → 43.6%; each gen beat its
+predecessor (68%, 64%).
+
+### Phase 3 — First local runs (1 week of wall-clock, mostly unattended)
+
+- Smoke run: ~20 gens × 2k games, confirm Elo rises and policy-optimal% climbs
+  off the random floor.
+- Main P0 run: tune `sims`, games/gen, window, LR on the fast tier only.
+- Milestones: ① beats random 99%+; ② beats best PPO; ③ raw-policy optimal rate
+  at plies 0–5 approaches the book-only net's; ④ full-tier gap eval approaches
+  the gapnet baseline.
+- If learning plateaus early: suspect value noise first (temperature, `z`/`q`
+  blend), then net capacity (Phase 4).
+
+#### Phase 3 results: run `p0` (2026-10-16)
+
+Defaults above, 30 gens × 2000 games, ~65 s/gen (≈35 min total, machine
+moderately loaded). Full tier, pure mode (`K=1`):
+
+| gen | raw opt / flip | search 200 opt / flip | search 800 opt | vs shipped (W-D-L) | vs perfect (pts/game, result drop) |
+|---|---|---|---|---|---|
+| 0 (random) | 31.8 / 39.9 | 50.4 / 25.6 | 50.0 | 17-14-69 | −6.28, 48% |
+| 10 | 60.1 / 15.7 | 67.3 / 13.1 | 68.8 | 71-12-17 | −1.92, 44% |
+| 20 | 61.7 / 15.4 | 70.7 / 12.0 | 72.7 | 41-29-30 | −1.24, 34% |
+| 30 | 64.9 / 14.1 | 73.0 / 11.0 | 74.8 | 41-31-28 | −1.06, 32% |
+| shipped | 61.1 / 17.5 | 69.0 / 12.9 | 69.9 | — | −2.40, 40% |
+
+Milestones ①② passed by gen 10 (beats random 100%, beats the shipped net in
+pure mode). Still improving at gen 30 (search optimal +~0.3 pt/gen, points
+lost vs perfect still falling). Raw policy improves slowly and late-ply value
+error stays high (0.35–0.39 at plies 16–19) — consistent with a capacity
+limit of the 55k net. The vs-shipped score is noisy at 100 games (77% → 56%
+while every exact metric improved); trust the exact metrics.
+
+`p0` continued to gen 100 (faster kernel from gen 37; ~45 s/gen while sharing
+the CPU with `r1`):
+
+| gen | raw opt / flip | search 200 opt / flip | search 800 opt | vs shipped (W-D-L) | vs perfect (pts/game, result drop) |
+|---|---|---|---|---|---|
+| 50 | 68.6 / 12.8 | 77.0 / 9.5 | 79.4 | 49-24-27 | −0.82, 28% |
+| 70 | 73.4 / 10.5 | 81.0 / 8.0 | 83.6 | 53-29-18 | −0.76, 26% |
+| 100 | 74.8 / 9.7 | 82.4 / 7.3 | 85.3 | 57-34-9 | −0.90, 24% |
+
+Plateauing from ~gen 70 (search +1.4 pt over the last 30 gens; vs-perfect
+flat within its 50-game noise). Raw opening policy at plies 3–5 (85/81/75%)
+is close to the book-distilled shipped net. The weak spot is the late game:
+value MAE 0.29–0.40 at plies 15–19 and raw ply-19 policy only 56% (search
+fixes it: 100%). Late-game scoring is exact neighbor arithmetic — the
+capacity test below targets this.
+
+### Phase 4 — Ablations (as compute allows)
+
+- Purity: P0 vs P1 vs P2 at equal CPU-hours.
+- **Done — run `r1`, res6x64 (459k params, 8.6× p0), 60 gens, same settings:**
+
+  | gen | net | raw opt / flip | value MAE | search 200 opt / flip | search 800 | vs perfect |
+  |---|---|---|---|---|---|---|
+  | 30 | p0 / r1 | 64.9 / 14.1 vs 65.1 / 14.3 | 0.197 / 0.208 | 73.0 / 11.0 vs 72.5 / 11.2 | 74.8 / 74.6 | −1.06 / −1.56 |
+  | 60 | p0 / r1 | 71.7 / 11.4 vs 73.7 / 10.3 | 0.191 / 0.200 | 79.3 / 8.6 vs 80.8 / 8.0 | 81.7 / 83.1 | −0.74 / −0.64 |
+
+  Per generation r1 pulls ahead from ~gen 40 (+2 pt raw, +1.5 pt search);
+  per unit of compute it is behind (~5× cost/gen; p0 gen 100 search 82.4%
+  > r1 gen 60 80.8%). **The late-game value error is unchanged ply for ply**
+  (0.30/0.30 at ply 15, 0.43/0.45 at ply 18): trunk capacity is not that
+  bottleneck. Prime suspect: the value head both nets share squeezes the
+  trunk through a *single-channel* 1×1 conv before the FC layers — a narrow
+  funnel for exact neighbor-sum arithmetic. Next: widen it (e.g. 1×1 → 8–16
+  channels, or add global pooling) on the cheap plain trunk.
+- Net capacity (original note): residual tower (e.g. 6×64) — more interesting tabula rasa than
+  for distillation, since the earlier "bigger didn't help" finding was in the
+  data-rich supervised setting. Larger nets may need batched inference (Phase 5)
+  and a new Go forward for shipping.
+- Observation: "safe-piece" planes (FABLE_PLAN Phase 2) — locked-in pieces
+  collapse to banked score, removing irrelevant state. Needs Go encode twin.
+- Value head: auxiliary WDL head alongside margin.
+
+### Phase 5 — Cloud scale-out (once Phase 3 shows a learning curve)
+
+- Simplest win first: the Go CPU actors scale linearly — one high-core GCP VM
+  (e.g. 64–96 vCPU) running `cmd/selfplay` workers, learner on the same box or a
+  small GPU VM, run dir synced via GCS. No code change beyond paths.
+- Only if the net grows (Phase 4): batched GPU inference actors (Python game
+  engine via numba or a Go↔Py batching server). Defer until it's needed.
+
+### Phase 6 — Ship (optional)
+
+If an AlphaHole net beats or matches the gap-distilled net on the paired
+protocol, or is just interestingly different, add it as a separate app opponent
+("AlphaHole") — an extra embedded `.bhn` in `solver6.wasm`, never replacing
+`aznet.bhn` without its own A/B. Write up results in `docs/` alongside the MCTS
+journey posts (the "how close does tabula rasa get to a solved game" curve is
+the story).
+
+### Phase 6 status (2026-10-16)
+
+Shipped in the app as the **AlphaHole** opponent (`5d7fd61`): `p0` gen 100
+embedded in `solver6.wasm` (`weights/alphahole.bhn`), `blackHoleMcts({model:
+"alphahole"})`, same search settings as Singularity. Under app conditions
+(K=12, 2000 sims, 2500 ms native ≈ 5 s browser; `arena ... ms=2500`):
+
+| match | result |
+|---|---|
+| AlphaHole vs Singularity (100 games) | 43-10-47 (48%), mean margin +0.10 — a tie |
+| AlphaHole vs perfect (50) | −0.20 pts/game, result drop ~6% |
+| Singularity vs perfect (50) | −0.20 pts/game, result drop ~6% (different games: 47/50 move sequences differ) |
+
+With the exact solver from 12 empties, both nets only decide plies 2–8 and
+both play them almost perfectly, so the pure-mode advantage doesn't show. In
+the app, AlphaHole is "as strong as Singularity, learned without the book".
+
+## Risks / open questions
+
+- **Throughput** is unmeasured — Phase 0 may change budgets by an order of magnitude.
+- **55k params may cap tabula rasa below the distilled net** (the distilled net had
+  perfect labels; self-play targets are noisier). Phase 4 tests this.
+- **Rules drift**: training uses the Go engine only (source of truth), so the
+  Python numba engine isn't on the critical path — good. Keep it that way.
+- **Draws/margins**: a margin target rewards running up the score; if win rate
+  suffers, consider a win/loss-weighted value or the WDL head.

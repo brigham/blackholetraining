@@ -831,3 +831,33 @@ func inverseSymmetryMove(symmetry int, move int8) int8 {
 	}
 	return move
 }
+
+// ScoreMove grades playing mv in the position described by entry (whose move
+// scores are P1-perspective margins). regret is the mover-perspective margin
+// given up versus the best move (clamped at 0); flip reports that the move
+// worsens the game-theoretic result class (win->draw/loss or draw->loss).
+// ok is false when mv isn't among the entry's scored moves.
+func (entry BookEntry) ScoreMove(mv int8) (regret int, flip bool, ok bool) {
+	persp := 1
+	if entry.NextMove < 0 {
+		persp = -1
+	}
+	for _, m := range entry.Moves {
+		if m.Move != mv {
+			continue
+		}
+		opt, chosen := persp*entry.Score, persp*m.Score
+		return max(opt-chosen, 0), sign(chosen) < sign(opt), true
+	}
+	return 0, false, false
+}
+
+func sign(x int) int {
+	switch {
+	case x > 0:
+		return 1
+	case x < 0:
+		return -1
+	}
+	return 0
+}

@@ -1,6 +1,7 @@
 package blackhole
 
 import (
+	"math"
 	"math/bits"
 	"math/rand"
 	"testing"
@@ -114,7 +115,7 @@ func TestMCTSNetProvesEndgame(t *testing.T) {
 	if b.NextMove() < 0 {
 		persp = -1.0
 	}
-	if want := azNormalize(persp * float64(wantScore)); res.ProvenValue != want {
+	if want := (&MCTSConfig{}).netValue(persp * float64(wantScore)); res.ProvenValue != want {
 		t.Fatalf("proven value %.4f != %.4f", res.ProvenValue, want)
 	}
 }
@@ -222,5 +223,48 @@ func TestMCTSNetMoveSelection(t *testing.T) {
 		// search's own choice) so later iterations probe different positions.
 		empties := b.EmptyIndices()
 		b.Play(empties[rng.Intn(len(empties))])
+	}
+}
+
+// TestMCTSNetTanhPrefersLargerMargin: with the default clipped value map, every
+// proven margin beyond AZValueScale saturates at +-1, so search is indifferent
+// between a +12 and a +26 win. NetValueTanh keeps exact margins ordered.
+func TestMCTSNetTanhPrefersLargerMargin(t *testing.T) {
+	net := DefaultNet()
+	if net == nil {
+		t.Skip("net is 6-row only")
+	}
+	// Ply 18, P1 to move; exact child margins: 4 -> +6, 12 -> +26, 1 -> +12.
+	b, err := BoardFromCells([]int8{-2, 0, -5, -9, 0, 2, 4, -3, -8, 8, 9, 3, 0, -4, 7, 6, 5, 1, -1, -7, -6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := MCTSSearch(b, MCTSConfig{Simulations: 50, K: 1, Exploration: 1.6, Net: net, NetValueTanh: true})
+	if res.Move != 12 || !res.Proven {
+		t.Fatalf("tanh: got move %d proven=%v, want proven move 12 (+26)", res.Move, res.Proven)
+	}
+	if want := math.Tanh(26 / AZValueScale); math.Abs(res.ProvenValue-want) > 1e-12 {
+		t.Fatalf("tanh: proven value %v, want %v", res.ProvenValue, want)
+	}
+}
+
+// TestAlphaHoleNetPlaysLegalGame: the embedded AlphaHole net parses and drives
+// a full legal game under its tanh value map.
+func TestAlphaHoleNetPlaysLegalGame(t *testing.T) {
+	net := AlphaHoleNet()
+	if net == nil {
+		t.Skip("net is 6-row only")
+	}
+	b := NewMutableBoard()
+	for !b.IsGameOver() {
+		res := MCTSSearch(b, MCTSConfig{Simulations: 100, K: 8, Exploration: 1.6, Net: net, NetValueTanh: true})
+		legal := false
+		for _, m := range b.EmptyIndices() {
+			legal = legal || m == res.Move
+		}
+		if !legal {
+			t.Fatalf("illegal move %d at ply %d", res.Move, b.Filled())
+		}
+		b.Play(res.Move)
 	}
 }

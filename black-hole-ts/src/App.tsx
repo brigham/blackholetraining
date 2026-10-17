@@ -18,7 +18,7 @@ const PuzzleMode = lazy(() => import('./PuzzleMode'))
 const Replay = lazy(() => import('./Replay'))
 const ModelLoader = lazy(() => import('./ModelLoader').then(module => ({default: module.ModelLoader})))
 
-type Difficulty = 'easy' | 'medium' | 'hard' | 'nightmare' | 'mcts' | 'heuristic'
+type Difficulty = 'easy' | 'medium' | 'hard' | 'nightmare' | 'mcts' | 'alphahole' | 'heuristic'
 type Settings = {rows: number; difficulty: Difficulty; players: (1 | 2)[]}
 const SOLVER_LIMITS = {winSeconds: 10, drawSeconds: 20, limitSeconds: 30}
 const LEVELS: {id: Difficulty; label: string; description: string}[] = [
@@ -38,7 +38,7 @@ function subscribeRoute(callback: () => void) {
 }
 function navigate(path: string) { window.location.hash = `/${path}` }
 function initialDifficulty(id?: string): Difficulty {
-    if (['easy', 'medium', 'hard', 'nightmare', 'mcts', 'heuristic'].includes(id ?? '')) return id as Difficulty
+    if (['easy', 'medium', 'hard', 'nightmare', 'mcts', 'alphahole', 'heuristic'].includes(id ?? '')) return id as Difficulty
     return 'easy'
 }
 const HERO_BOARD = [[5, 0], [5, 5], [0, 0], [4, 2], [3, 0], [2, 2], [5, 2], [3, 3], [2, 0], [4, 3], [4, 0], [5, 4]]
@@ -79,6 +79,7 @@ export default function App() {
             case 'hard': return {kind: 'book-hard', name: 'Hard'}
             case 'nightmare': return {kind: 'book-nightmare', name: 'Nightmare'}
             case 'mcts': return {kind: 'mcts', name: 'Singularity', sims: 2000, k: 12, maxMillis: 5000}
+            case 'alphahole': return {kind: 'mcts', name: 'AlphaHole', sims: 2000, k: 12, maxMillis: 5000, model: 'alphahole'}
             case 'heuristic': return {kind: 'phase', name: 'Classic'}
         }
     }, [settings.rows, settings.difficulty])
@@ -203,6 +204,7 @@ export default function App() {
                         <div className="challenge-grid">
                             <article className="challenge-card nightmare"><span className="challenge-mark" aria-hidden="true">+1</span><p className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'From the video' : 'Test your strategy'}</p><h2>Nightmare</h2><p>An opening book and exact endgame search. Take the first move and see how long you can keep the advantage.</p><button className="primary" onClick={() => startGame({rows: 6, difficulty: 'nightmare', players: [2]})}>Challenge Nightmare</button></article>
                             <article className="challenge-card singularity"><span className="challenge-mark" aria-hidden="true">◎</span><p className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'From the video' : 'Test your strategy'}</p><h2>Singularity</h2><p>A neural opponent that searches ahead. Expect a few seconds of thinking on tougher moves.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'mcts', players: [2]})}>Meet Singularity</button></article>
+                            <article className="challenge-card alphahole"><span className="challenge-mark" aria-hidden="true">∅</span><p className="eyebrow">Learned from scratch</p><h2>AlphaHole</h2><p>Never shown an opening book: it taught itself by playing millions of moves against itself, then searches ahead like Singularity.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'alphahole', players: [2]})}>Meet AlphaHole</button></article>
                         </div>
                         {resumable && <p className="muted">Starting a challenge replaces your current game. <a href="#/play">Continue it instead.</a></p>}
                         <details className="explore-tools panel"><summary>More ways to explore</summary><div className="explore-tool-grid"><div><h3>A smaller universe</h3><p>Five rows, seven pieces each, and a perfect opponent.</p><button className="secondary" onClick={() => startGame({rows: 5, difficulty: 'hard', players: [2]})}>Play the small board</button></div><div><h3>Simple rules, smart moves</h3><p>Play against an opponent guided by a few strategic rules.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'heuristic', players: [2]})}>Play Classic</button></div><div><h3>Watch it unfold</h3><p>Let two opponents play, then step through the moves.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'medium', players: [1, 2]})}>Watch a game</button></div></div></details>
