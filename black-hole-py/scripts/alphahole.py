@@ -7,8 +7,11 @@ One process drives the whole loop (see ALPHAHOLE_PLAN.md, Phase 2):
         +---------------- scripts/az_eval.py (fast every gen, full every N) <---------------+
 
 Starts from a random net. Training sees only self-play data: the opening book
-and exact labels are used solely by the evaluator. Value targets are
+and the eval set's labels are used solely by the evaluator. Value targets are
 tanh(mover_margin / vscale), optionally blended with the root search value q;
+with --exact-empties E, positions with <= E empties instead use their exact
+value from the rules-only solver (no book). --prandom adds one random move to
+some games so endgames come from more than the net's own line of play.
 policy targets are root visit distributions from full (not playout-capped)
 searches. Every generation's weights, optimizer state, data and eval report are
 kept under runs/alphahole/<run>/, and rerunning the same command resumes.
@@ -61,6 +64,12 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--eps", type=float, default=0.25, help="root Dirichlet weight")
     ap.add_argument("--tempmoves", type=int, default=6, help="sample moves by visits for plies < this")
     ap.add_argument("--workers", type=int, default=os.cpu_count())
+    ap.add_argument("--exact-empties", type=int, default=0,
+                    help="value target = exact solved value for positions with <= this many empties "
+                         "(rules-only solver; 0 = game result everywhere)")
+    ap.add_argument("--prandom", type=float, default=0.0,
+                    help="probability a self-play game plays one uniformly random move (endgame diversity)")
+    ap.add_argument("--randmaxply", type=int, default=16, help="latest ply for the --prandom move")
     # Training.
     ap.add_argument("--window", type=int, default=400_000, help="replay window (positions)")
     ap.add_argument("--reuse", type=float, default=4.0,
@@ -121,12 +130,15 @@ def selfplay(args, run: Path, gen: int, selfplay_bin: Path) -> Path:
            "-k", str(args.k), "-c", str(args.c), "-alpha", str(args.alpha), "-eps", str(args.eps),
            "-tempmoves", str(args.tempmoves), "-tanh", "-vscale", str(args.vscale),
            "-workers", str(args.workers), "-seed", str(args.seed * 1_000_000 + gen * 10_000),
-           "-out", str(jsonl)]
+           "-exactempties", str(args.exact_empties), "-prandom", str(args.prandom),
+           "-randmaxply", str(args.randmaxply), "-out", str(jsonl)]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout + proc.stderr)
         raise SystemExit(f"selfplay failed for gen {gen}")
-    print("    " + "\n    ".join(proc.stdout.strip().splitlines()[-2:]))
+    lines = proc.stdout.strip().splitlines()
+    done = next((i for i, l in enumerate(lines) if l.startswith("Done:")), len(lines) - 2)
+    print("    " + "\n    ".join(lines[done:]))
     data = parse_selfplay(jsonl)
     np.savez_compressed(npz, **data)
     jsonl.unlink()  # npz holds everything; the JSONL is ~10x larger
@@ -134,7 +146,7 @@ def selfplay(args, run: Path, gen: int, selfplay_bin: Path) -> Path:
 
 
 def parse_selfplay(path: Path) -> dict:
-    cells, p1, pi, legal, full, z, q, ply = [], [], [], [], [], [], [], []
+    cells, p1, pi, legal, full, z, q, ply, exact, rand = [], [], [], [], [], [], [], [], [], []
     with open(path) as f:
         for line in f:
             e = json.loads(line)
@@ -154,6 +166,8 @@ def parse_selfplay(path: Path) -> dict:
             z.append(e["z"])
             q.append(e.get("q", 0.0))
             ply.append(e.get("ply", -1))
+            exact.append(bool(e.get("exact", False)))
+            rand.append(bool(e.get("rand", False)))
     return {
         "cells": np.asarray(cells, dtype=np.int8),
         "p1": np.asarray(p1, dtype=np.int8),
@@ -163,6 +177,8 @@ def parse_selfplay(path: Path) -> dict:
         "z": np.asarray(z, dtype=np.int16),
         "q": np.asarray(q, dtype=np.float32),
         "ply": np.asarray(ply, dtype=np.int8),
+        "exact": np.asarray(exact, dtype=bool),  # z is the position's exact value
+        "rand": np.asarray(rand, dtype=bool),    # game took a random move earlier
     }
 
 
@@ -171,6 +187,8 @@ def load_window(run: Path, upto_gen: int, window: int) -> tuple[dict, int]:
     parts, total, g = [], 0, upto_gen
     while g >= 0 and total < window:
         d = dict(np.load(run / "selfplay" / f"gen_{g:03d}.npz"))
+        for k in ("exact", "rand"):  # absent in data predating --exact-empties/--prandom
+            d.setdefault(k, np.zeros(len(d["z"]), dtype=bool))
         parts.append(d)
         total += len(d["z"])
         g -= 1
@@ -199,8 +217,8 @@ def train_gen(args, run: Path, gen: int, device: str) -> dict:
     steps = max(args.min_steps, int(args.reuse * new / args.batch))
     persp = np.where(data["p1"] == 1, 1.0, -1.0).astype(np.float32)
     vt = np.tanh(persp * data["z"].astype(np.float32) / args.vscale)
-    if args.q_weight:
-        vt = (1 - args.q_weight) * vt + args.q_weight * data["q"]
+    if args.q_weight:  # exact labels need no blending
+        vt = np.where(data["exact"], vt, (1 - args.q_weight) * vt + args.q_weight * data["q"])
     vt = vt.astype(np.float32)
 
     rng = np.random.default_rng(args.seed * 1_000_003 + gen)
@@ -243,6 +261,8 @@ def train_gen(args, run: Path, gen: int, device: str) -> dict:
         "train_s": round(time.time() - t0, 1),
         "selfplay_z_mean": float(data["z"][-new:].mean()),
         "selfplay_draw_pct": float(100 * (data["z"][-new:] == 0).mean()),
+        "selfplay_exact_pct": float(100 * data["exact"][-new:].mean()),
+        "selfplay_rand_pct": float(100 * data["rand"][-new:].mean()),
     }
 
 
