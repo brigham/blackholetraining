@@ -331,8 +331,22 @@ capacity test below targets this.
   keep pre-random-move positions for the policy loss (mask only their value)
   to remove the data penalty; ablate exact-only vs prandom; diagnose plies
   6–14 against exact labels the same way.
-- **Running — `x2`**: x1 + `--prerand policy` (`ef3d931`): positions before
+- **Done — `x2`**: x1 + `--prerand policy` (`ef3d931`): positions before
   the random move are kept for the policy loss with the value loss masked.
+
+  | gen 100 | v1 | x1 | x2 |
+  |---|---|---|---|
+  | search 200 / 800 opt | 82.4 / 85.0 | 81.6 / 84.5 | 83.2 / 86.2 |
+  | raw opt excl. ply 19 | 76.4 | 74.5 | 75.7 |
+  | late value MAE (15–19) | 0.307 | 0.216 | 0.200 |
+  | vs perfect (146 games), pts/game | −0.71 | −0.60 | −0.64 |
+  | head-to-head vs v1 (146) | — | 43% (−0.58) | 43.8% (−0.41) |
+
+  Recovering the data closes most of x1's per-generation lag (search 83.2%
+  is the best of any run), but strength vs perfect play is still a tie and
+  both x-runs lose ~43% head-to-head to v1. Arena games from the 146 ply-2
+  openings are deterministic and follow main lines, which v1 trained on
+  exclusively, so this may be home-field; vs perfect is the neutral measure.
 - **Middle-game diagnosis (v1 gen 100, plies 2–14).** Search barely helps at
   plies 3–9 (ply 7: raw 65.8%, 200 sims 67.2%, 800 sims 68.8%; ply 13: 72 →
   78 → 85%). Why, on the eval set and on 2,700 exactly labeled positions from
