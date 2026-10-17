@@ -29,8 +29,9 @@
 //   - -prandom p: with probability p a game plays one uniformly random move at
 //     a uniformly chosen ply in [-tempmoves, -randmaxply], so endgames are not
 //     all drawn from the net's own narrow line of play. Recorded positions at
-//     or before that ply would get a z distorted by the random move, so they
-//     are dropped unless exact. Records after it are marked "rand".
+//     or before that ply get a z distorted by the random move, so unless exact
+//     they are marked "novalue" (their policy target is still valid; the
+//     trainer masks or drops them). Records after it are marked "rand".
 //
 // Output is JSONL, one record per net-consulted position, consumed by
 // black-hole-py/scripts/alphahole.py (and the older scripts/train_selfplay.py).
@@ -58,10 +59,11 @@ type sample struct {
 	Visits   []int   `json:"visits"`
 	Z        int     `json:"z"` // final P1 margin of the game (near-exact)
 	Ply      int     `json:"ply"`
-	Q        float64 `json:"q"`               // root mean search value, mover perspective, net value space
-	Full     bool    `json:"full"`            // full search (policy target valid); false = fast playout-cap search
-	Exact    bool    `json:"exact,omitempty"` // Z is this position's exact value (-exactempties), not the game's result
-	Rand     bool    `json:"rand,omitempty"`  // game took a random move earlier (-prandom)
+	Q        float64 `json:"q"`                 // root mean search value, mover perspective, net value space
+	Full     bool    `json:"full"`              // full search (policy target valid); false = fast playout-cap search
+	Exact    bool    `json:"exact,omitempty"`   // Z is this position's exact value (-exactempties), not the game's result
+	Rand     bool    `json:"rand,omitempty"`    // game took a random move earlier (-prandom)
+	NoValue  bool    `json:"novalue,omitempty"` // Z is distorted by a later random move: not a value target
 }
 
 // gameConfig holds the per-game search and exploration settings.
@@ -166,7 +168,7 @@ func main() {
 	enc := json.NewEncoder(w)
 	var nPos int64
 	var nGames int64
-	var sumLen, winsP1, wins, draws, nExact, nRand int64
+	var sumLen, winsP1, wins, draws, nExact, nRand, nNoValue int64
 	t0 := time.Now()
 	for buf := range results {
 		for _, s := range buf.samples {
@@ -180,10 +182,13 @@ func main() {
 			if s.Rand {
 				nRand++
 			}
+			if s.NoValue {
+				nNoValue++
+			}
 		}
 		atomic.AddInt64(&nPos, int64(len(buf.samples)))
 		g := atomic.AddInt64(&nGames, 1)
-		sumLen += int64(buf.plies)
+		sumLen += int64(len(buf.samples))
 		switch z := buf.z; {
 		case z > 0:
 			winsP1++
@@ -204,8 +209,9 @@ func main() {
 			float64(sumLen)/float64(nGames), 100*float64(wins)/float64(nGames),
 			100*float64(winsP1)/math.Max(1, float64(wins)), 100*float64(draws)/float64(nGames))
 		if gc.exactEmpties > 0 || gc.pRandom > 0 {
-			fmt.Printf("  recorded %d of %d net-consulted positions  exact-labeled=%.0f%%  after-random-move=%.0f%%\n",
-				nPos, sumLen, 100*float64(nExact)/math.Max(1, float64(nPos)), 100*float64(nRand)/math.Max(1, float64(nPos)))
+			fmt.Printf("  exact-labeled=%.0f%%  after-random-move=%.0f%%  no-value (before it)=%.0f%%\n",
+				100*float64(nExact)/math.Max(1, float64(nPos)), 100*float64(nRand)/math.Max(1, float64(nPos)),
+				100*float64(nNoValue)/math.Max(1, float64(nPos)))
 		}
 	}
 }
@@ -213,7 +219,6 @@ func main() {
 // gameResult is one game's recorded samples plus its stats.
 type gameResult struct {
 	samples []sample
-	plies   int // net-consulted positions, recorded or not
 	z       int // final P1 margin
 }
 
@@ -281,13 +286,12 @@ func playGame(gc gameConfig, rng *rand.Rand) gameResult {
 		board.Play(mv)
 	}
 
-	r := gameResult{plies: len(buf), z: board.Score()}
+	r := gameResult{z: board.Score()}
 	for _, s := range buf {
 		if !s.Exact {
-			if randPly >= 0 && s.Ply <= randPly {
-				continue // z reflects the random move, not this position's play
-			}
 			s.Z = r.z
+			// z reflects the random move, not this position's play.
+			s.NoValue = randPly >= 0 && s.Ply <= randPly
 		}
 		r.samples = append(r.samples, s)
 	}
