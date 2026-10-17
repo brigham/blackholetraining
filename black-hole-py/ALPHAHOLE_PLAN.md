@@ -392,8 +392,21 @@ capacity test below targets this.
   0.0–0.15), where the result is already settled and tanh(m/2) no longer
   distinguishes +6 from +12. Possible fixes: a small linear term in the value
   target, or a WDL head plus a margin head (search on WDL, tiebreak on
-  margin). Shipping x3 needs the app's AlphaHole model to take vscale 2
-  (currently hardcoded to 8).
+  margin). Shipped in the app (see Phase 6 status).
+- **RuleBot baseline** (`strat:s=rule` arena player, `cmd/strat_curve`;
+  also in every full eval). 800 games from ply-3 openings:
+
+  | | vs perfect: pts/game, result drop | vs RuleBot (net's view) |
+  |---|---|---|
+  | RuleBot | −0.81, 27.4% | — |
+  | v1 | −0.68, 27.8% | 42.6%, −0.26 |
+  | x2 | −0.61, 27.2% | 42.9%, −0.14 |
+  | x3 | −0.53, 21.1% | 55.3%, +0.28 |
+
+  Not transitive: RuleBot loses more to perfect play than v1/x2 yet beats
+  both. It likely exploits their thrown results (it plays the exact endgame
+  from 11 empties); x3, which drops far fewer results, is the only net
+  ahead of it.
 - Net capacity (original note): residual tower (e.g. 6×64) — more interesting tabula rasa than
   for distillation, since the earlier "bigger didn't help" finding was in the
   data-rich supervised setting. Larger nets may need batched inference (Phase 5)
