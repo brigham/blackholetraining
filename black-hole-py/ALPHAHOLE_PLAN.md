@@ -331,6 +331,31 @@ capacity test below targets this.
   keep pre-random-move positions for the policy loss (mask only their value)
   to remove the data penalty; ablate exact-only vs prandom; diagnose plies
   6–14 against exact labels the same way.
+- **Running — `x2`**: x1 + `--prerand policy` (`ef3d931`): positions before
+  the random move are kept for the policy loss with the value loss masked.
+- **Middle-game diagnosis (v1 gen 100, plies 2–14).** Search barely helps at
+  plies 3–9 (ply 7: raw 65.8%, 200 sims 67.2%, 800 sims 68.8%; ply 13: 72 →
+  78 → 85%). Why, on the eval set and on 2,700 exactly labeled positions from
+  v1's own play (same picture on both):
+  - The best move beats the second-best by **exactly 1 point** in 88–100% of
+    positions at plies 2–9 (70–97% on own play at 6–14).
+  - The net's value of the resulting positions is off by a median 0.5–0.8
+    points (p90 1–2.5), so ranking moves by value ("value-only" pick) is no
+    better than the raw policy (61–74%). Search can't resolve 1-point gaps
+    with ~1-point leaf noise, which is why 4× more sims doesn't help.
+  - **The targets are that noisy.** Same-seed self-play (300 games) labeled
+    once with game z and once exactly (`-exactempties 13`): z equals the
+    exact value in only 47% of positions at plies 8–9 (56–68% at 10–12),
+    with sd ≈ 1.0–1.15 points and the wrong result class 11–20% of the time;
+    bias ≈ 0. The noise is the net's own later mistakes, so it learns "value
+    under my play", ~1 point blurry, exactly the resolution needed.
+  - The root search value q is a better target in the middle game: RMSE vs
+    exact (value space) at ply 8 is z 0.124 vs q 0.064, ply 10 0.111 vs
+    0.073; a 50/50 blend is best at plies 11–14; z / exact wins from ply 15.
+    Exact labels cost nothing to ~10 empties but 10× self-play time at 13.
+  Next: `x3` = x2 + `--q-weight 0.5` (exact labels at ≤ 6 empties keep
+  their exact value); further, depth-dependent blending or exact labels to
+  ~10 empties.
 - Net capacity (original note): residual tower (e.g. 6×64) — more interesting tabula rasa than
   for distillation, since the earlier "bigger didn't help" finding was in the
   data-rich supervised setting. Larger nets may need batched inference (Phase 5)
