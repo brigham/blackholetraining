@@ -91,7 +91,10 @@ type MCTSResult struct {
 
 	// Root visit distribution (net path only; nil otherwise). Visits[j] is the
 	// visit count of the child for Moves[j] -- the improved policy pi that
-	// self-play trains the net toward. Sums to ~Simulations.
+	// self-play trains the net toward. Sums to ~Simulations, except when the
+	// root is Proven: search stops at the proof, so raw counts reflect only
+	// the order children were tried (at the last ply, 1 each), and Visits
+	// instead marks the proven-optimal moves with 1 and the rest with 0.
 	Moves  []int8
 	Visits []int
 	// RootValue is the root's mean backed-up value, mover perspective (net
@@ -332,7 +335,16 @@ func mctsSearchNet(work *MutableBoard, cfg *MCTSConfig, res MCTSResult) MCTSResu
 		res.Moves = append(res.Moves, root.moves...)
 		res.Visits = make([]int, len(root.moves))
 		for j := range root.moves {
-			if kid := root.kids[j]; kid != nil {
+			kid := root.kids[j]
+			switch {
+			case kid == nil:
+			case root.proven:
+				// mctsProveNet proved the root from all-proven children, and
+				// root.provenVal is exactly the best -kid.provenVal.
+				if -kid.provenVal == root.provenVal {
+					res.Visits[j] = 1
+				}
+			default:
 				res.Visits[j] = kid.visits
 			}
 		}

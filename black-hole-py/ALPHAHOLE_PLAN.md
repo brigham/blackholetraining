@@ -272,6 +272,128 @@ capacity test below targets this.
   trunk through a *single-channel* 1×1 conv before the FC layers — a narrow
   funnel for exact neighbor-sum arithmetic. Next: widen it (e.g. 1×1 → 8–16
   channels, or add global pooling) on the cheap plain trunk.
+- **Done — run `v1`, `plain-v8` (8-channel value conv, 66k params, same
+  per-eval cost), 100 gens, otherwise identical to p0 (`5cc9809`):**
+
+  | gen | p0 → v1 raw opt | search 200 | search 800 | late MAE (15–19) | vs shipped |
+  |---|---|---|---|---|---|
+  | 20 | 61.7 → 63.9 | 70.0 → 73.2 | — | 0.379 → 0.350 | — |
+  | 40 | 65.6 → 70.6 | 74.4 → 78.0 | 76.5 → 80.7 | 0.380 → 0.358 | 58 → 68.5% |
+  | 60 | 71.7 → 73.7 | 79.3 → 81.2 | 81.7 → 84.5 | 0.363 → 0.313 | 66 → 72% |
+  | 100 | 74.8 → 75.0 | 82.4 → 82.4 | 85.3 → 85.0 | 0.326 → 0.307 | 74 → 77% |
+
+  The wide head **learns ~20 generations faster but plateaus at the same
+  place**. Gen-100 head-to-head (146 games, all ply-2 openings, 200 sims
+  K=1): v1 vs p0 58-36-52 (52%, +0.12 pts) — a tie. Vs perfect (146 games):
+  p0 −0.79, v1 −0.71 pts/game, result drop 24.0% / 24.7% — a tie.
+
+  The eval set's late plies come from the *shipped* net's games, so its value
+  MAE mixes in distribution shift. On 2,500 exactly labeled positions sampled
+  from each net's own play (`gap_label -weights`, plies 15–19), MAE is about
+  half: p0 0.13–0.20, v1 0.12–0.17 (v1 lower by ~0.01–0.03 on both sets). That
+  residual matches the training value MSE (~0.02, RMS ~0.14) — the nets fit
+  their targets about as well as those targets allow. Next suspect is **target
+  noise**: z is the outcome of noisy 200-sim play, not the exact value, and
+  the endgame is cheap to solve. Next: label positions with ≤ N empties by
+  the exact solver in self-play (rules-only, so still tabula rasa) and/or the
+  q-blend (`--q-weight`).
+- **Endgame diagnosis (v1 gen 100, plies 18–19).** In-distribution the value
+  is fine (median error ~0.4 pts on its own self-play; game z equals the exact
+  value 100% of the time), but on endgames from other players' games it is
+  not (median ~3.5 pts, right winner ~75% on the eval set): it learned its own
+  narrow endgame distribution, not the arithmetic. Separately, the **ply-19
+  policy target was a bug**: net MCTS stops once the root is proven, and at
+  the last ply both children are terminal, so visits were always 1/1 and the
+  net was trained toward 50/50 (raw ply-19 optimal ~55%). Plies 14–18 targets
+  were fine (argmax optimal 89–99%). Fixed in `45accd8`: proven roots report
+  Visits = 1 on proven-optimal moves.
+- **Done — run `x1`: v1 + ply-19 fix + `--exact-empties 6 --prandom 0.5`**
+  (z = exact rules-only value at ≤ 6 empties, ~35% of positions; one random
+  move in half the games, positions before it dropped → ~28k vs 40k
+  positions/gen):
+
+  | gen 100 | v1 | x1 |
+  |---|---|---|
+  | late value MAE (eval set, 15–19) | 0.307 | 0.216 |
+  | ply 18 / 19 error, eval set, median pts | 3.4 / 3.7 | 2.4 / 2.0 |
+  | ply 19 right winner, eval set | 76% | 93% |
+  | raw ply-19 optimal | 53% | 92% |
+  | raw optimal excl. ply 19 | 76.4 | 74.5 |
+  | search 200 / 800 | 82.4 / 85.0 | 81.6 / 84.5 |
+  | vs perfect (146 games), pts/game | −0.71 | −0.60 |
+
+  Head-to-head x1 vs v1 (146 games): 41-44-61 (43%, −0.58 pts) — slightly
+  worse, ~1.7 SE. x1 trailed v1 by 3–4 search-opt points through gen 80;
+  per position trained, x1 at gen 100 ≈ v1 at gen 70, where they are level.
+  **Endgame values got much better but strength did not**: K=1 search
+  already resolves the last plies exactly, so the remaining loss is in the
+  middle game (plies 6–14). Next: keep the ply-19 fix and exact labels (free);
+  keep pre-random-move positions for the policy loss (mask only their value)
+  to remove the data penalty; ablate exact-only vs prandom; diagnose plies
+  6–14 against exact labels the same way.
+- **Done — `x2`**: x1 + `--prerand policy` (`ef3d931`): positions before
+  the random move are kept for the policy loss with the value loss masked.
+
+  | gen 100 | v1 | x1 | x2 |
+  |---|---|---|---|
+  | search 200 / 800 opt | 82.4 / 85.0 | 81.6 / 84.5 | 83.2 / 86.2 |
+  | raw opt excl. ply 19 | 76.4 | 74.5 | 75.7 |
+  | late value MAE (15–19) | 0.307 | 0.216 | 0.200 |
+  | vs perfect (146 games), pts/game | −0.71 | −0.60 | −0.64 |
+  | head-to-head vs v1 (146) | — | 43% (−0.58) | 43.8% (−0.41) |
+
+  Recovering the data closes most of x1's per-generation lag (search 83.2%
+  is the best of any run), but strength vs perfect play is still a tie and
+  both x-runs lose ~43% head-to-head to v1. Arena games from the 146 ply-2
+  openings are deterministic and follow main lines, which v1 trained on
+  exclusively, so this may be home-field; vs perfect is the neutral measure.
+- **Middle-game diagnosis (v1 gen 100, plies 2–14).** Search barely helps at
+  plies 3–9 (ply 7: raw 65.8%, 200 sims 67.2%, 800 sims 68.8%; ply 13: 72 →
+  78 → 85%). Why, on the eval set and on 2,700 exactly labeled positions from
+  v1's own play (same picture on both):
+  - The best move beats the second-best by **exactly 1 point** in 88–100% of
+    positions at plies 2–9 (70–97% on own play at 6–14).
+  - The net's value of the resulting positions is off by a median 0.5–0.8
+    points (p90 1–2.5), so ranking moves by value ("value-only" pick) is no
+    better than the raw policy (61–74%). Search can't resolve 1-point gaps
+    with ~1-point leaf noise, which is why 4× more sims doesn't help.
+  - **The targets are that noisy.** Same-seed self-play (300 games) labeled
+    once with game z and once exactly (`-exactempties 13`): z equals the
+    exact value in only 47% of positions at plies 8–9 (56–68% at 10–12),
+    with sd ≈ 1.0–1.15 points and the wrong result class 11–20% of the time;
+    bias ≈ 0. The noise is the net's own later mistakes, so it learns "value
+    under my play", ~1 point blurry, exactly the resolution needed.
+  - The root search value q is a better target in the middle game: RMSE vs
+    exact (value space) at ply 8 is z 0.124 vs q 0.064, ply 10 0.111 vs
+    0.073; a 50/50 blend is best at plies 11–14; z / exact wins from ply 15.
+    Exact labels cost nothing to ~10 empties but 10× self-play time at 13.
+  Candidate follow-up (not yet run): x2 + `--q-weight 0.5` (exact labels at
+  ≤ 6 empties keep their exact value); further, depth-dependent blending or
+  exact labels to ~10 empties.
+- **Done — `x3`**: x2 + `--vscale 2` (value target tanh(margin/2)). The game
+  often swings from won to lost on one move, and with vscale 8 the target is
+  near-linear in margin around 0, so +1 vs −1 mattered no more than +5 vs +3.
+  vscale 2 makes the value nearly a win/draw/loss signal.
+
+  | gen 100 | v1 | x2 | x3 |
+  |---|---|---|---|
+  | search 200 opt / flip / regret | 82.4 / 7.4 / 0.23 | 83.2 / 6.9 / 0.22 | 83.1 / **5.5** / 0.30 |
+  | search 800 opt / flip | 85.0 / 6.6 | 86.2 / 6.2 | 85.6 / **4.8** |
+  | vs perfect, 800 games (ply-3 openings): pts/game | −0.68 | −0.61 | **−0.53** |
+  | vs perfect: result dropped | 27.8% | 27.2% | **21.1%** |
+  | vs perfect: W-D-L | 145-268-387 | 146-274-380 | 188-254-358 |
+  | x3 head-to-head (800 games) | 64.2%, +0.41 | 64.5%, +0.45 | — |
+
+  (x2 vs v1 on the same 800 games: 47.4%, −0.08 — the earlier "x-runs lose
+  to v1" was mostly small-sample/home-field.) x3 is the strongest net by a
+  clear margin (+~100 Elo over both). Per ply, its search flips fewer results
+  at every ply ≥ 7 and even gives up fewer points through ply 11; its higher
+  total eval-set regret comes entirely from plies 14–18 (0.25–0.68 vs
+  0.0–0.15), where the result is already settled and tanh(m/2) no longer
+  distinguishes +6 from +12. Possible fixes: a small linear term in the value
+  target, or a WDL head plus a margin head (search on WDL, tiebreak on
+  margin). Shipping x3 needs the app's AlphaHole model to take vscale 2
+  (currently hardcoded to 8).
 - Net capacity (original note): residual tower (e.g. 6×64) — more interesting tabula rasa than
   for distillation, since the earlier "bigger didn't help" finding was in the
   data-rich supervised setting. Larger nets may need batched inference (Phase 5)
@@ -313,6 +435,17 @@ embedded in `solver6.wasm` (`weights/alphahole.bhn`), `blackHoleMcts({model:
 With the exact solver from 12 empties, both nets only decide plies 2–8 and
 both play them almost perfectly, so the pure-mode advantage doesn't show. In
 the app, AlphaHole is "as strong as Singularity, learned without the book".
+
+**Update (2026-10-17): shipped `x3` gen 100** (`plain-v8`, vscale 2) as
+AlphaHole, replacing `p0`. `AlphaHoleValueScale = 2` in `aznet.go`; the wasm
+`alphahole` model sets `NetValueScale` to it. App conditions (K=12, 2000
+sims, `ms=2500`), 100 games from ply-2 openings:
+
+| match | result |
+|---|---|
+| x3 vs p0 (old AlphaHole) | 49-18-33 (58%), mean margin +0.18 |
+| x3 vs Singularity | 45-16-39 (53%), mean margin +0.25 |
+| x3 vs perfect | −0.10 pts/game, result drop 5% (p0: −0.20, ~6%) |
 
 ## Risks / open questions
 

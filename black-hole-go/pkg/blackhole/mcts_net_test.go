@@ -246,6 +246,36 @@ func TestMCTSNetTanhPrefersLargerMargin(t *testing.T) {
 	if want := math.Tanh(26 / AZValueScale); math.Abs(res.ProvenValue-want) > 1e-12 {
 		t.Fatalf("tanh: proven value %v, want %v", res.ProvenValue, want)
 	}
+	assertProvenVisits(t, res, 12)
+}
+
+// TestMCTSNetProvenRootVisits: at the last ply both children are terminal, so
+// the root is proven after one visit each. The reported visit distribution
+// (self-play's policy target) must mark the optimal move, not split 1/1.
+func TestMCTSNetProvenRootVisits(t *testing.T) {
+	net := DefaultNet()
+	if net == nil {
+		t.Skip("net is 6-row only")
+	}
+	// Ply 19, P2 to move; P2-perspective margins: 12 -> -4, 18 -> -5.
+	b, err := BoardFromCells([]int8{3, -3, -5, -7, -2, -8, -6, 9, -4, 8, 7, -1, 0, 10, 4, 2, 6, -9, 0, 5, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := MCTSSearch(b, MCTSConfig{Simulations: 200, K: 1, Exploration: 1.6, Net: net, NetValueTanh: true})
+	if res.Move != 12 || !res.Proven {
+		t.Fatalf("got move %d proven=%v, want proven move 12", res.Move, res.Proven)
+	}
+	assertProvenVisits(t, res, 12)
+}
+
+func assertProvenVisits(t *testing.T, res MCTSResult, best int8) {
+	t.Helper()
+	for j, m := range res.Moves {
+		if want := map[bool]int{true: 1, false: 0}[m == best]; res.Visits[j] != want {
+			t.Fatalf("Visits for move %d = %d, want %d (moves %v visits %v)", m, res.Visits[j], want, res.Moves, res.Visits)
+		}
+	}
 }
 
 // TestAlphaHoleNetPlaysLegalGame: the embedded AlphaHole net parses and drives
@@ -257,7 +287,8 @@ func TestAlphaHoleNetPlaysLegalGame(t *testing.T) {
 	}
 	b := NewMutableBoard()
 	for !b.IsGameOver() {
-		res := MCTSSearch(b, MCTSConfig{Simulations: 100, K: 8, Exploration: 1.6, Net: net, NetValueTanh: true})
+		res := MCTSSearch(b, MCTSConfig{Simulations: 100, K: 8, Exploration: 1.6, Net: net, NetValueTanh: true,
+			NetValueScale: AlphaHoleValueScale})
 		legal := false
 		for _, m := range b.EmptyIndices() {
 			legal = legal || m == res.Move

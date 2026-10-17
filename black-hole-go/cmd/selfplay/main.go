@@ -20,6 +20,19 @@
 // only full searches (record "full": true) are good policy targets, so the
 // trainer should mask the policy loss on the rest. More games per CPU-hour.
 //
+// Endgame coverage (both off by default):
+//
+//   - -exactempties E: positions with <= E empty cells get z = their EXACT
+//     minimax value (pkg solver, rules only -- no book) instead of the game's
+//     final margin, and are marked "exact". Removes value-target noise from
+//     imperfect self-play in the part of the game that is pure arithmetic.
+//   - -prandom p: with probability p a game plays one uniformly random move at
+//     a uniformly chosen ply in [-tempmoves, -randmaxply], so endgames are not
+//     all drawn from the net's own narrow line of play. Recorded positions at
+//     or before that ply get a z distorted by the random move, so unless exact
+//     they are marked "novalue" (their policy target is still valid; the
+//     trainer masks or drops them). Records after it are marked "rand".
+//
 // Output is JSONL, one record per net-consulted position, consumed by
 // black-hole-py/scripts/alphahole.py (and the older scripts/train_selfplay.py).
 package main
@@ -46,8 +59,11 @@ type sample struct {
 	Visits   []int   `json:"visits"`
 	Z        int     `json:"z"` // final P1 margin of the game (near-exact)
 	Ply      int     `json:"ply"`
-	Q        float64 `json:"q"`    // root mean search value, mover perspective, net value space
-	Full     bool    `json:"full"` // full search (policy target valid); false = fast playout-cap search
+	Q        float64 `json:"q"`                 // root mean search value, mover perspective, net value space
+	Full     bool    `json:"full"`              // full search (policy target valid); false = fast playout-cap search
+	Exact    bool    `json:"exact,omitempty"`   // Z is this position's exact value (-exactempties), not the game's result
+	Rand     bool    `json:"rand,omitempty"`    // game took a random move earlier (-prandom)
+	NoValue  bool    `json:"novalue,omitempty"` // Z is distorted by a later random move: not a value target
 }
 
 // gameConfig holds the per-game search and exploration settings.
@@ -62,6 +78,9 @@ type gameConfig struct {
 	tempMoves      int
 	tanh           bool
 	vscale         float64
+	exactEmpties   int
+	pRandom        float64
+	randMaxPly     int
 }
 
 func main() {
@@ -81,7 +100,14 @@ func main() {
 	fastSims := flag.Int("fastsims", 0, "simulations for the non-full (fast) searches when -pfull < 1")
 	tanh := flag.Bool("tanh", false, "map exact margins to tanh(margin/vscale) (AlphaHole nets) instead of clipping")
 	vscale := flag.Float64("vscale", 0, "net value margin scale (0 = AZValueScale)")
+	exactEmpties := flag.Int("exactempties", 0, "label positions with <= this many empties with their exact value (0 = off)")
+	pRandom := flag.Float64("prandom", 0, "probability a game plays one uniformly random move (endgame diversity)")
+	randMaxPly := flag.Int("randmaxply", 16, "latest ply for the -prandom move (earliest is -tempmoves)")
 	flag.Parse()
+	if *pRandom > 0 && *randMaxPly < *tempMoves {
+		fmt.Println("-randmaxply must be >= -tempmoves")
+		os.Exit(2)
+	}
 	if *pFull < 1 && *fastSims <= 0 {
 		fmt.Println("-pfull < 1 needs -fastsims > 0")
 		os.Exit(2)
@@ -113,9 +139,10 @@ func main() {
 	gc := gameConfig{
 		net: net, sims: *sims, fastSims: *fastSims, pFull: *pFull, k: *k, c: *c,
 		alpha: *alpha, eps: *eps, temp: *temp, tempMoves: *tempMoves, tanh: *tanh, vscale: *vscale,
+		exactEmpties: *exactEmpties, pRandom: *pRandom, randMaxPly: *randMaxPly,
 	}
 	jobs := make(chan int)
-	results := make(chan []sample, *workers)
+	results := make(chan gameResult, *workers)
 	var wg sync.WaitGroup
 
 	// Workers play games; each game is deterministic in its own seed.
@@ -141,28 +168,35 @@ func main() {
 	enc := json.NewEncoder(w)
 	var nPos int64
 	var nGames int64
-	var sumLen, winsP1, wins, draws int64
+	var sumLen, winsP1, wins, draws, nExact, nRand, nNoValue int64
 	t0 := time.Now()
 	for buf := range results {
-		for _, s := range buf {
+		for _, s := range buf.samples {
 			if err := enc.Encode(&s); err != nil {
 				fmt.Printf("encode: %v\n", err)
 				os.Exit(1)
 			}
-		}
-		atomic.AddInt64(&nPos, int64(len(buf)))
-		g := atomic.AddInt64(&nGames, 1)
-		if len(buf) > 0 {
-			sumLen += int64(len(buf))
-			switch z := buf[0].Z; {
-			case z > 0:
-				winsP1++
-				wins++
-			case z < 0:
-				wins++
-			default:
-				draws++
+			if s.Exact {
+				nExact++
 			}
+			if s.Rand {
+				nRand++
+			}
+			if s.NoValue {
+				nNoValue++
+			}
+		}
+		atomic.AddInt64(&nPos, int64(len(buf.samples)))
+		g := atomic.AddInt64(&nGames, 1)
+		sumLen += int64(len(buf.samples))
+		switch z := buf.z; {
+		case z > 0:
+			winsP1++
+			wins++
+		case z < 0:
+			wins++
+		default:
+			draws++
 		}
 		if g%50 == 0 || g == int64(*games) {
 			fmt.Printf("  %d/%d games  %d positions  %.1f games/s\n",
@@ -174,12 +208,27 @@ func main() {
 		fmt.Printf("  avg net-consulted plies/game=%.1f  decisive=%.0f%% (P1 won %.0f%% of decisive)  draws=%.0f%%\n",
 			float64(sumLen)/float64(nGames), 100*float64(wins)/float64(nGames),
 			100*float64(winsP1)/math.Max(1, float64(wins)), 100*float64(draws)/float64(nGames))
+		if gc.exactEmpties > 0 || gc.pRandom > 0 {
+			fmt.Printf("  exact-labeled=%.0f%%  after-random-move=%.0f%%  no-value (before it)=%.0f%%\n",
+				100*float64(nExact)/math.Max(1, float64(nPos)), 100*float64(nRand)/math.Max(1, float64(nPos)),
+				100*float64(nNoValue)/math.Max(1, float64(nPos)))
+		}
 	}
 }
 
-func playGame(gc gameConfig, rng *rand.Rand) []sample {
+// gameResult is one game's recorded samples plus its stats.
+type gameResult struct {
+	samples []sample
+	z       int // final P1 margin
+}
+
+func playGame(gc gameConfig, rng *rand.Rand) gameResult {
 	board := bh.NewMutableBoard()
 	var buf []sample
+	randPly := -1
+	if gc.pRandom > 0 && rng.Float64() < gc.pRandom {
+		randPly = gc.tempMoves + rng.Intn(gc.randMaxPly-gc.tempMoves+1)
+	}
 	for !board.IsGameOver() {
 		full := gc.pFull >= 1 || rng.Float64() < gc.pFull
 		cfg := bh.MCTSConfig{
@@ -197,23 +246,33 @@ func playGame(gc gameConfig, rng *rand.Rand) []sample {
 			cfg.Simulations = gc.fastSims
 		}
 		res := bh.MCTSSearch(board, cfg)
+		ply := int(board.Filled())
 
 		var mv int8
 		if len(res.Moves) > 0 {
 			// Net-consulted position (above the frontier): record it.
 			cells := board.Cells()
-			buf = append(buf, sample{
+			s := sample{
 				Cells:    append([]int8(nil), cells[:]...),
 				NextMove: int(board.NextMove()),
 				Moves:    append([]int8(nil), res.Moves...),
 				Visits:   append([]int(nil), res.Visits...),
-				Ply:      int(board.Filled()),
+				Ply:      ply,
 				Q:        res.RootValue,
 				Full:     full,
-			})
-			if int(board.Filled()) < gc.tempMoves {
+				Rand:     randPly >= 0 && ply > randPly,
+			}
+			if len(res.Moves) <= gc.exactEmpties {
+				_, s.Z = bh.GetBestMove(board, false)
+				s.Exact = true
+			}
+			buf = append(buf, s)
+			switch {
+			case ply == randPly:
+				mv = res.Moves[rng.Intn(len(res.Moves))]
+			case ply < gc.tempMoves:
 				mv = sampleByVisits(res.Moves, res.Visits, gc.temp, rng)
-			} else {
+			default:
 				// Search's own pick: the visit leader, overridden by any
 				// strictly better proven move.
 				mv = res.Move
@@ -227,11 +286,16 @@ func playGame(gc gameConfig, rng *rand.Rand) []sample {
 		board.Play(mv)
 	}
 
-	z := board.Score()
-	for i := range buf {
-		buf[i].Z = z
+	r := gameResult{z: board.Score()}
+	for _, s := range buf {
+		if !s.Exact {
+			s.Z = r.z
+			// z reflects the random move, not this position's play.
+			s.NoValue = randPly >= 0 && s.Ply <= randPly
+		}
+		r.samples = append(r.samples, s)
 	}
-	return buf
+	return r
 }
 
 // sampleByVisits draws a move with probability proportional to visits^(1/temp).

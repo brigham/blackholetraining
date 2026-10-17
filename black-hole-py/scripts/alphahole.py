@@ -7,8 +7,12 @@ One process drives the whole loop (see ALPHAHOLE_PLAN.md, Phase 2):
         +---------------- scripts/az_eval.py (fast every gen, full every N) <---------------+
 
 Starts from a random net. Training sees only self-play data: the opening book
-and exact labels are used solely by the evaluator. Value targets are
+and the eval set's labels are used solely by the evaluator. Value targets are
 tanh(mover_margin / vscale), optionally blended with the root search value q;
+with --exact-empties E, positions with <= E empties instead use their exact
+value from the rules-only solver (no book). --prandom adds one random move to
+some games so endgames come from more than the net's own line of play; the
+positions before it are dropped or (--prerand policy) kept as policy targets.
 policy targets are root visit distributions from full (not playout-capped)
 searches. Every generation's weights, optimizer state, data and eval report are
 kept under runs/alphahole/<run>/, and rerunning the same command resumes.
@@ -48,7 +52,8 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--gens", type=int, required=True, help="train until this generation exists")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--arch", default="plain",
-                    help="net architecture: 'plain' (shipped AZNet shape) or 'res<blocks>x<ch>', e.g. res6x64")
+                    help="net architecture: 'plain' (shipped AZNet shape) or 'res<blocks>x<ch>', e.g. res6x64; "
+                         "add '-v<N>' for an N-channel value head, e.g. plain-v8")
     # Self-play.
     ap.add_argument("--games", type=int, default=2000, help="self-play games per generation")
     ap.add_argument("--sims", type=int, default=200, help="full-search simulations")
@@ -60,6 +65,15 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--eps", type=float, default=0.25, help="root Dirichlet weight")
     ap.add_argument("--tempmoves", type=int, default=6, help="sample moves by visits for plies < this")
     ap.add_argument("--workers", type=int, default=os.cpu_count())
+    ap.add_argument("--exact-empties", type=int, default=0,
+                    help="value target = exact solved value for positions with <= this many empties "
+                         "(rules-only solver; 0 = game result everywhere)")
+    ap.add_argument("--prandom", type=float, default=0.0,
+                    help="probability a self-play game plays one uniformly random move (endgame diversity)")
+    ap.add_argument("--randmaxply", type=int, default=16, help="latest ply for the --prandom move")
+    ap.add_argument("--prerand", choices=("drop", "policy"), default="drop",
+                    help="positions before a game's random move (their z is distorted): drop them, "
+                         "or keep them as policy-only targets with the value loss masked")
     # Training.
     ap.add_argument("--window", type=int, default=400_000, help="replay window (positions)")
     ap.add_argument("--reuse", type=float, default=4.0,
@@ -120,12 +134,15 @@ def selfplay(args, run: Path, gen: int, selfplay_bin: Path) -> Path:
            "-k", str(args.k), "-c", str(args.c), "-alpha", str(args.alpha), "-eps", str(args.eps),
            "-tempmoves", str(args.tempmoves), "-tanh", "-vscale", str(args.vscale),
            "-workers", str(args.workers), "-seed", str(args.seed * 1_000_000 + gen * 10_000),
-           "-out", str(jsonl)]
+           "-exactempties", str(args.exact_empties), "-prandom", str(args.prandom),
+           "-randmaxply", str(args.randmaxply), "-out", str(jsonl)]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout + proc.stderr)
         raise SystemExit(f"selfplay failed for gen {gen}")
-    print("    " + "\n    ".join(proc.stdout.strip().splitlines()[-2:]))
+    lines = proc.stdout.strip().splitlines()
+    done = next((i for i, l in enumerate(lines) if l.startswith("Done:")), len(lines) - 2)
+    print("    " + "\n    ".join(lines[done:]))
     data = parse_selfplay(jsonl)
     np.savez_compressed(npz, **data)
     jsonl.unlink()  # npz holds everything; the JSONL is ~10x larger
@@ -133,7 +150,7 @@ def selfplay(args, run: Path, gen: int, selfplay_bin: Path) -> Path:
 
 
 def parse_selfplay(path: Path) -> dict:
-    cells, p1, pi, legal, full, z, q, ply = [], [], [], [], [], [], [], []
+    cells, p1, pi, legal, full, z, q, ply, exact, rand, novalue = [], [], [], [], [], [], [], [], [], [], []
     with open(path) as f:
         for line in f:
             e = json.loads(line)
@@ -153,6 +170,9 @@ def parse_selfplay(path: Path) -> dict:
             z.append(e["z"])
             q.append(e.get("q", 0.0))
             ply.append(e.get("ply", -1))
+            exact.append(bool(e.get("exact", False)))
+            rand.append(bool(e.get("rand", False)))
+            novalue.append(bool(e.get("novalue", False)))
     return {
         "cells": np.asarray(cells, dtype=np.int8),
         "p1": np.asarray(p1, dtype=np.int8),
@@ -162,6 +182,9 @@ def parse_selfplay(path: Path) -> dict:
         "z": np.asarray(z, dtype=np.int16),
         "q": np.asarray(q, dtype=np.float32),
         "ply": np.asarray(ply, dtype=np.int8),
+        "exact": np.asarray(exact, dtype=bool),  # z is the position's exact value
+        "rand": np.asarray(rand, dtype=bool),    # game took a random move earlier
+        "novalue": np.asarray(novalue, dtype=bool),  # z distorted by a later random move
     }
 
 
@@ -170,6 +193,8 @@ def load_window(run: Path, upto_gen: int, window: int) -> tuple[dict, int]:
     parts, total, g = [], 0, upto_gen
     while g >= 0 and total < window:
         d = dict(np.load(run / "selfplay" / f"gen_{g:03d}.npz"))
+        for k in ("exact", "rand", "novalue"):  # absent in older data
+            d.setdefault(k, np.zeros(len(d["z"]), dtype=bool))
         parts.append(d)
         total += len(d["z"])
         g -= 1
@@ -194,12 +219,16 @@ def train_gen(args, run: Path, gen: int, device: str) -> dict:
             group["lr"], group["weight_decay"] = args.lr, args.wd
 
     data, new = load_window(run, gen, args.window)
+    if args.prerand == "drop":
+        keep = ~data["novalue"]
+        new -= int((~keep[-new:]).sum())
+        data = {k: v[keep] for k, v in data.items()}
     n = len(data["z"])
     steps = max(args.min_steps, int(args.reuse * new / args.batch))
     persp = np.where(data["p1"] == 1, 1.0, -1.0).astype(np.float32)
     vt = np.tanh(persp * data["z"].astype(np.float32) / args.vscale)
-    if args.q_weight:
-        vt = (1 - args.q_weight) * vt + args.q_weight * data["q"]
+    if args.q_weight:  # exact labels need no blending
+        vt = np.where(data["exact"], vt, (1 - args.q_weight) * vt + args.q_weight * data["q"])
     vt = vt.astype(np.float32)
 
     rng = np.random.default_rng(args.seed * 1_000_003 + gen)
@@ -214,13 +243,15 @@ def train_gen(args, run: Path, gen: int, device: str) -> dict:
         legal_t = torch.from_numpy(np.ascontiguousarray(legal)).to(device)
         full_t = torch.from_numpy(data["full"][idx]).to(device)
         vt_t = torch.from_numpy(vt[idx]).to(device)
+        vmask_t = torch.from_numpy(~data["novalue"][idx]).to(device)
 
         logits, v = net(obs)
         logp = F.log_softmax(logits.masked_fill(~legal_t, -1e9), dim=1)
         ce = -(pi_t * logp).sum(1)
         nfull = full_t.sum()
         ploss = (ce * full_t).sum() / nfull.clamp(min=1)
-        vloss = F.mse_loss(v[:, 0], vt_t)
+        verr = (v[:, 0] - vt_t).square() * vmask_t
+        vloss = verr.sum() / vmask_t.sum().clamp(min=1)
         loss = ploss + vloss
         opt.zero_grad(set_to_none=True)
         loss.backward()
@@ -242,6 +273,9 @@ def train_gen(args, run: Path, gen: int, device: str) -> dict:
         "train_s": round(time.time() - t0, 1),
         "selfplay_z_mean": float(data["z"][-new:].mean()),
         "selfplay_draw_pct": float(100 * (data["z"][-new:] == 0).mean()),
+        "selfplay_exact_pct": float(100 * data["exact"][-new:].mean()),
+        "selfplay_rand_pct": float(100 * data["rand"][-new:].mean()),
+        "selfplay_novalue_pct": float(100 * data["novalue"][-new:].mean()),
     }
 
 

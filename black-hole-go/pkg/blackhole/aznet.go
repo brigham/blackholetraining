@@ -23,11 +23,16 @@ import (
 var embeddedNetBytes []byte
 
 // AlphaHole: the net trained from scratch by self-play alone (black-hole-py/
-// ALPHAHOLE_PLAN.md). Its value head was trained on tanh(margin/AZValueScale)
-// targets, so search with it must set MCTSConfig.NetValueTanh.
+// ALPHAHOLE_PLAN.md). Its value head was trained on
+// tanh(margin/AlphaHoleValueScale) targets, so search with it must set
+// MCTSConfig.NetValueTanh and NetValueScale = AlphaHoleValueScale.
 //
 //go:embed weights/alphahole.bhn
 var embeddedAlphaHoleBytes []byte
+
+// AlphaHoleValueScale is the margin scale the embedded AlphaHole net was
+// trained with (run x3, --vscale 2: nearly a win/draw/loss value).
+const AlphaHoleValueScale = 2.0
 
 // AZValueScale normalizes an exact P1-margin into the net's [-1,1] value range.
 // It MUST match black_hole/az_net.py:VALUE_SCALE so that, in net-guided MCTS,
@@ -63,8 +68,9 @@ type AZNet struct {
 	convs      []packedConv
 	policyW    []float32 // [ch]
 	policyB    float32
-	valueConvW []float32 // [ch]
-	valueConvB float32
+	valueCh    int       // value-head 1x1 conv width (1 for the shipped net)
+	valueConvW []float32 // [valueCh][ch]
+	valueConvB []float32 // [valueCh]
 	scratch    sync.Pool // *netScratch; Forward is called concurrently
 }
 
@@ -80,6 +86,7 @@ type packedConv struct {
 type netScratch struct {
 	obs     []float32 // plane-major, ObsSize
 	a, b, c []float32 // rotating activations, netN*netN*max(ObsPlanes, ch)
+	vspat   []float32 // value-head conv output, PyTorch flatten order [vc][pos]
 	hid     []float32
 	nz      nonzeros
 }
@@ -140,7 +147,8 @@ var (
 
 // AlphaHoleNet returns the embedded AlphaHole self-play net, or nil if it
 // cannot be used (non-6-row build, or malformed weights). Search with it
-// should set MCTSConfig.NetValueTanh (see embeddedAlphaHoleBytes).
+// should set MCTSConfig.NetValueTanh and NetValueScale (see
+// embeddedAlphaHoleBytes).
 func AlphaHoleNet() *AZNet {
 	alphaHoleNetOnce.Do(func() {
 		if BoardRows != 6 {
@@ -276,12 +284,19 @@ func (net *AZNet) pack(convNames []string) error {
 		cin = cout
 	}
 	net.policyW, net.policyB = net.t["policy.weight"].data, net.t["policy.bias"].data[0]
-	net.valueConvW, net.valueConvB = net.t["value_conv.weight"].data, net.t["value_conv.bias"].data[0]
-	if len(net.policyW) != net.ch || len(net.valueConvW) != net.ch {
+	vw := net.t["value_conv.weight"]
+	net.valueCh = vw.dims[0]
+	net.valueConvW, net.valueConvB = vw.data, net.t["value_conv.bias"].data
+	if len(net.policyW) != net.ch || len(net.valueConvW) != net.valueCh*net.ch ||
+		len(net.valueConvB) != net.valueCh {
 		return fmt.Errorf("aznet: head width mismatch")
 	}
 	act := netN * netN * max(ObsPlanes, net.ch)
-	hid := net.t["value_fc1.weight"].dims[0]
+	fc1 := net.t["value_fc1.weight"]
+	if len(fc1.dims) != 2 || fc1.dims[1] != net.valueCh*netN*netN {
+		return fmt.Errorf("aznet: value_fc1.weight has shape %v, want [*, %d]", fc1.dims, net.valueCh*netN*netN)
+	}
+	hid := fc1.dims[0]
 	net.scratch.New = func() any {
 		return &netScratch{
 			obs: make([]float32, ObsSize),
@@ -292,7 +307,8 @@ func (net *AZNet) pack(convNames []string) error {
 				off: make([]int32, act),
 				val: make([]float32, act),
 			},
-			hid: make([]float32, hid),
+			vspat: make([]float32, net.valueCh*netN*netN),
+			hid:   make([]float32, hid),
 		}
 	}
 	return nil
@@ -472,19 +488,21 @@ func (net *AZNet) Forward(b *MutableBoard) (policy [CellCount]float32, value flo
 		policy[i] = dot(h[p*ch:(p+1)*ch], net.policyW, net.policyB)
 	}
 
-	// Value head: 1x1 conv -> ReLU -> flatten(36) -> fc1 -> ReLU -> fc2 -> tanh.
-	var vspatial [area]float32
-	for p := range vspatial {
-		if v := dot(h[p*ch:(p+1)*ch], net.valueConvW, net.valueConvB); v > 0 {
-			vspatial[p] = v
+	// Value head: 1x1 conv (valueCh) -> ReLU -> flatten(valueCh*36, channel-major
+	// like PyTorch) -> fc1 -> ReLU -> fc2 -> tanh.
+	vspatial := s.vspat
+	for vc := 0; vc < net.valueCh; vc++ {
+		w, b := net.valueConvW[vc*ch:(vc+1)*ch], net.valueConvB[vc]
+		for p := 0; p < area; p++ {
+			vspatial[vc*area+p] = max(dot(h[p*ch:(p+1)*ch], w, b), 0)
 		}
 	}
-	fc1w := net.t["value_fc1.weight"] // [hid][inDim]
+	fc1w := net.t["value_fc1.weight"] // [hid][inDim], inDim == len(vspatial)
 	fc1b := net.t["value_fc1.bias"]
 	hidDim, inDim := fc1w.dims[0], fc1w.dims[1]
 	hid := s.hid[:hidDim]
 	for o := range hid {
-		v := dot(vspatial[:inDim], fc1w.data[o*inDim:(o+1)*inDim], fc1b.data[o])
+		v := dot(vspatial, fc1w.data[o*inDim:(o+1)*inDim], fc1b.data[o])
 		hid[o] = max(v, 0)
 	}
 	fc2 := net.t["value_fc2.weight"]
