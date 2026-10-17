@@ -436,6 +436,17 @@ With the exact solver from 12 empties, both nets only decide plies 2–8 and
 both play them almost perfectly, so the pure-mode advantage doesn't show. In
 the app, AlphaHole is "as strong as Singularity, learned without the book".
 
+**Update (2026-10-17): shipped `x3` gen 100** (`plain-v8`, vscale 2) as
+AlphaHole, replacing `p0`. `AlphaHoleValueScale = 2` in `aznet.go`; the wasm
+`alphahole` model sets `NetValueScale` to it. App conditions (K=12, 2000
+sims, `ms=2500`), 100 games from ply-2 openings:
+
+| match | result |
+|---|---|
+| x3 vs p0 (old AlphaHole) | 49-18-33 (58%), mean margin +0.18 |
+| x3 vs Singularity | 45-16-39 (53%), mean margin +0.25 |
+| x3 vs perfect | −0.10 pts/game, result drop 5% (p0: −0.20, ~6%) |
+
 ## Risks / open questions
 
 - **Throughput** is unmeasured — Phase 0 may change budgets by an order of magnitude.

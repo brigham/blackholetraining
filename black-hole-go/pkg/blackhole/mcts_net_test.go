@@ -287,7 +287,8 @@ func TestAlphaHoleNetPlaysLegalGame(t *testing.T) {
 	}
 	b := NewMutableBoard()
 	for !b.IsGameOver() {
-		res := MCTSSearch(b, MCTSConfig{Simulations: 100, K: 8, Exploration: 1.6, Net: net, NetValueTanh: true})
+		res := MCTSSearch(b, MCTSConfig{Simulations: 100, K: 8, Exploration: 1.6, Net: net, NetValueTanh: true,
+			NetValueScale: AlphaHoleValueScale})
 		legal := false
 		for _, m := range b.EmptyIndices() {
 			legal = legal || m == res.Move

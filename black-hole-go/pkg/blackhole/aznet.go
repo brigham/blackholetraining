@@ -23,11 +23,16 @@ import (
 var embeddedNetBytes []byte
 
 // AlphaHole: the net trained from scratch by self-play alone (black-hole-py/
-// ALPHAHOLE_PLAN.md). Its value head was trained on tanh(margin/AZValueScale)
-// targets, so search with it must set MCTSConfig.NetValueTanh.
+// ALPHAHOLE_PLAN.md). Its value head was trained on
+// tanh(margin/AlphaHoleValueScale) targets, so search with it must set
+// MCTSConfig.NetValueTanh and NetValueScale = AlphaHoleValueScale.
 //
 //go:embed weights/alphahole.bhn
 var embeddedAlphaHoleBytes []byte
+
+// AlphaHoleValueScale is the margin scale the embedded AlphaHole net was
+// trained with (run x3, --vscale 2: nearly a win/draw/loss value).
+const AlphaHoleValueScale = 2.0
 
 // AZValueScale normalizes an exact P1-margin into the net's [-1,1] value range.
 // It MUST match black_hole/az_net.py:VALUE_SCALE so that, in net-guided MCTS,
@@ -142,7 +147,8 @@ var (
 
 // AlphaHoleNet returns the embedded AlphaHole self-play net, or nil if it
 // cannot be used (non-6-row build, or malformed weights). Search with it
-// should set MCTSConfig.NetValueTanh (see embeddedAlphaHoleBytes).
+// should set MCTSConfig.NetValueTanh and NetValueScale (see
+// embeddedAlphaHoleBytes).
 func AlphaHoleNet() *AZNet {
 	alphaHoleNetOnce.Do(func() {
 		if BoardRows != 6 {

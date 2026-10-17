@@ -254,6 +254,7 @@ func mctsMove(_ js.Value, args []js.Value) any {
 		if model == "alphahole" {
 			net = blackhole.AlphaHoleNet()
 			cfg.NetValueTanh = true
+			cfg.NetValueScale = blackhole.AlphaHoleValueScale
 		}
 		if net != nil {
 			cfg.Net = net
