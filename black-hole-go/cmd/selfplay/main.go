@@ -78,6 +78,7 @@ type gameConfig struct {
 	tempMoves      int
 	tanh           bool
 	vscale         float64
+	wdl            float64
 	exactEmpties   int
 	pRandom        float64
 	randMaxPly     int
@@ -100,6 +101,7 @@ func main() {
 	fastSims := flag.Int("fastsims", 0, "simulations for the non-full (fast) searches when -pfull < 1")
 	tanh := flag.Bool("tanh", false, "map exact margins to tanh(margin/vscale) (AlphaHole nets) instead of clipping")
 	vscale := flag.Float64("vscale", 0, "net value margin scale (0 = AZValueScale)")
+	wdl := flag.Float64("wdl", 0, "search on win/draw/loss first, margin second, with this margin weight (MCTSConfig.NetWDLMargin; needs a WDL head; 0 = off)")
 	exactEmpties := flag.Int("exactempties", 0, "label positions with <= this many empties with their exact value (0 = off)")
 	pRandom := flag.Float64("prandom", 0, "probability a game plays one uniformly random move (endgame diversity)")
 	randMaxPly := flag.Int("randmaxply", 16, "latest ply for the -prandom move (earliest is -tempmoves)")
@@ -126,6 +128,10 @@ func main() {
 		fmt.Println("no net (non-6-row build or missing weights)")
 		os.Exit(1)
 	}
+	if *wdl > 0 && !net.HasWDL() {
+		fmt.Println("-wdl needs a net with a WDL head")
+		os.Exit(1)
+	}
 
 	f, err := os.Create(*out)
 	if err != nil {
@@ -138,7 +144,7 @@ func main() {
 
 	gc := gameConfig{
 		net: net, sims: *sims, fastSims: *fastSims, pFull: *pFull, k: *k, c: *c,
-		alpha: *alpha, eps: *eps, temp: *temp, tempMoves: *tempMoves, tanh: *tanh, vscale: *vscale,
+		alpha: *alpha, eps: *eps, temp: *temp, tempMoves: *tempMoves, tanh: *tanh, vscale: *vscale, wdl: *wdl,
 		exactEmpties: *exactEmpties, pRandom: *pRandom, randMaxPly: *randMaxPly,
 	}
 	jobs := make(chan int)
@@ -238,6 +244,7 @@ func playGame(gc gameConfig, rng *rand.Rand) gameResult {
 			Net:           gc.net,
 			NetValueTanh:  gc.tanh,
 			NetValueScale: gc.vscale,
+			NetWDLMargin:  gc.wdl,
 			Rng:           rng,
 		}
 		if full {

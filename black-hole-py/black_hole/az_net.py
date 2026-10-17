@@ -109,7 +109,7 @@ class AZNet(nn.Module):
     # net is not data-limited here (432k exact positions vs ~55k params), and the
     # wider net is ~2x slower per eval, hurting under the play-time budget.
     def __init__(self, planes: int = OBS_PLANES, ch: int = 48, value_hidden: int = 48,
-                 value_ch: int = 1):
+                 value_ch: int = 1, wdl: bool = False):
         super().__init__()
         self.conv1 = nn.Conv2d(planes, ch, 3, padding=1)
         self.conv2 = nn.Conv2d(ch, ch, 3, padding=1)
@@ -118,6 +118,8 @@ class AZNet(nn.Module):
         self.value_conv = nn.Conv2d(ch, value_ch, 1)  # -> (B,value_ch,6,6)
         self.value_fc1 = nn.Linear(value_ch * BOARD * BOARD, value_hidden)
         self.value_fc2 = nn.Linear(value_hidden, 1)
+        # Optional win/draw/loss logits off the same hidden layer (mover's view).
+        self.value_wdl = nn.Linear(value_hidden, 3) if wdl else None
         self.register_buffer("valid_flat", torch.tensor(VALID_FLAT, dtype=torch.long))
 
     def forward(self, x: torch.Tensor):
@@ -126,10 +128,7 @@ class AZNet(nn.Module):
         h = F.relu(self.conv3(h))
         p = self.policy(h).flatten(1)                 # (B,36)
         p = p.index_select(1, self.valid_flat)        # (B,21) raw logits, cell order
-        v = F.relu(self.value_conv(h)).flatten(1)     # (B,value_ch*36)
-        v = F.relu(self.value_fc1(v))
-        v = torch.tanh(self.value_fc2(v))             # (B,1) in (-1,1)
-        return p, v
+        return p, _value_head(self, h)
 
 
 class AZResNet(nn.Module):
@@ -143,7 +142,7 @@ class AZResNet(nn.Module):
     """
 
     def __init__(self, planes: int = OBS_PLANES, ch: int = 64, blocks: int = 6,
-                 value_hidden: int = 64, value_ch: int = 1):
+                 value_hidden: int = 64, value_ch: int = 1, wdl: bool = False):
         super().__init__()
         self.stem = nn.Conv2d(planes, ch, 3, padding=1)
         self.blocks = nn.ModuleList(_ResBlock(ch) for _ in range(blocks))
@@ -151,6 +150,8 @@ class AZResNet(nn.Module):
         self.value_conv = nn.Conv2d(ch, value_ch, 1)
         self.value_fc1 = nn.Linear(value_ch * BOARD * BOARD, value_hidden)
         self.value_fc2 = nn.Linear(value_hidden, 1)
+        # Optional win/draw/loss logits off the same hidden layer (mover's view).
+        self.value_wdl = nn.Linear(value_hidden, 3) if wdl else None
         self.register_buffer("valid_flat", torch.tensor(VALID_FLAT, dtype=torch.long))
 
     def forward(self, x: torch.Tensor):
@@ -158,10 +159,18 @@ class AZResNet(nn.Module):
         for blk in self.blocks:
             h = blk(h)
         p = self.policy(h).flatten(1).index_select(1, self.valid_flat)
-        v = F.relu(self.value_conv(h)).flatten(1)
-        v = F.relu(self.value_fc1(v))
-        v = torch.tanh(self.value_fc2(v))
-        return p, v
+        return p, _value_head(self, h)
+
+
+def _value_head(net: nn.Module, h: torch.Tensor) -> torch.Tensor:
+    """(B,1) tanh margin value in (-1,1), or (B,4) with the WDL head: column 0
+    is the margin value, columns 1-3 the win/draw/loss logits."""
+    v = F.relu(net.value_conv(h)).flatten(1)          # (B,value_ch*36)
+    v = F.relu(net.value_fc1(v))
+    out = torch.tanh(net.value_fc2(v))
+    if net.value_wdl is not None:
+        out = torch.cat([out, net.value_wdl(v)], dim=1)
+    return out
 
 
 class _ResBlock(nn.Module):
@@ -179,18 +188,22 @@ class _ResBlock(nn.Module):
 def make_net(arch: str) -> nn.Module:
     """Build a net from an arch string: 'plain' (AZNet, the shipped shape) or
     'res<blocks>x<ch>' (AZResNet), e.g. 'res6x64', optionally suffixed '-v<N>'
-    for an N-channel value-head conv (default 1), e.g. 'plain-v8'."""
-    trunk, _, vsuffix = arch.partition("-")
-    value_ch = 1
-    if vsuffix:
-        if not (vsuffix.startswith("v") and vsuffix[1:].isdigit() and int(vsuffix[1:]) > 0):
+    for an N-channel value-head conv (default 1) and/or '-wdl' for a
+    win/draw/loss head, e.g. 'plain-v8-wdl'."""
+    trunk, *suffixes = arch.split("-")
+    value_ch, wdl = 1, False
+    for sfx in suffixes:
+        if sfx == "wdl" and not wdl:
+            wdl = True
+        elif sfx.startswith("v") and sfx[1:].isdigit() and int(sfx[1:]) > 0:
+            value_ch = int(sfx[1:])
+        else:
             raise ValueError(f"unknown arch {arch!r}")
-        value_ch = int(vsuffix[1:])
     if trunk == "plain":
-        return AZNet(value_ch=value_ch)
+        return AZNet(value_ch=value_ch, wdl=wdl)
     if trunk.startswith("res") and "x" in trunk:
         blocks, ch = (int(t) for t in trunk[3:].split("x"))
-        return AZResNet(ch=ch, blocks=blocks, value_hidden=ch, value_ch=value_ch)
+        return AZResNet(ch=ch, blocks=blocks, value_hidden=ch, value_ch=value_ch, wdl=wdl)
     raise ValueError(f"unknown arch {arch!r}")
 
 
@@ -220,7 +233,9 @@ def bhn_arch(state: dict[str, torch.Tensor]) -> str:
     else:
         arch = "plain"
     value_ch = state["value_conv.weight"].shape[0]
-    return arch if value_ch == 1 else f"{arch}-v{value_ch}"
+    if value_ch > 1:
+        arch += f"-v{value_ch}"
+    return arch + "-wdl" if "value_wdl.weight" in state else arch
 
 
 def net_from_bhn(path: str | Path) -> nn.Module:
@@ -228,12 +243,13 @@ def net_from_bhn(path: str | Path) -> nn.Module:
     state = read_bhn(path)
     hidden = state["value_fc1.weight"].shape[0]
     value_ch = state["value_conv.weight"].shape[0]
+    wdl = "value_wdl.weight" in state
     if "stem.weight" in state:
         blocks = len({k.split(".")[1] for k in state if k.startswith("blocks.")})
         net = AZResNet(ch=state["stem.weight"].shape[0], blocks=blocks, value_hidden=hidden,
-                       value_ch=value_ch)
+                       value_ch=value_ch, wdl=wdl)
     else:
-        net = AZNet(ch=state["conv1.weight"].shape[0], value_hidden=hidden, value_ch=value_ch)
+        net = AZNet(ch=state["conv1.weight"].shape[0], value_hidden=hidden, value_ch=value_ch, wdl=wdl)
     missing, unexpected = net.load_state_dict(state, strict=False)
     if unexpected or [k for k in missing if k != "valid_flat"]:
         raise ValueError(f"{path}: missing {missing}, unexpected {unexpected}")

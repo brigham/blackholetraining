@@ -75,6 +75,9 @@ def main() -> None:
     ap.add_argument("--value-transform", choices=("tanh", "clip"), default="tanh",
                     help="how this net maps margins to values (AlphaHole: tanh; shipped: clip)")
     ap.add_argument("--vscale", type=float, default=VALUE_SCALE)
+    ap.add_argument("--wdl", type=float, default=0.0,
+                    help="search on win/draw/loss first, margin second, with this margin weight "
+                         "(needs a WDL head; 0 = off)")
     ap.add_argument("--k", type=int, default=1, help="solver handoff (1 = rules only)")
     ap.add_argument("--sims", type=int, default=200, help="search budget (full tier adds 4x)")
     ap.add_argument("--fast-perply", type=int, default=50)
@@ -93,8 +96,8 @@ def main() -> None:
     tanh = args.value_transform == "tanh"
     workers = ["-workers", str(args.workers)] if args.workers else []
     value_flags = ["-tanh"] if tanh else []
-    value_flags += ["-vscale", str(args.vscale)]
-    net_opts = f"sims={args.sims},k={args.k},tanh={int(tanh)},vscale={args.vscale}"
+    value_flags += ["-vscale", str(args.vscale), "-wdl", str(args.wdl)]
+    net_opts = f"sims={args.sims},k={args.k},tanh={int(tanh)},vscale={args.vscale},wdl={args.wdl}"
 
     report: dict = {
         "weights": str(weights),

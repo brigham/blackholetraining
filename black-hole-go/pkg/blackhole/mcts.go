@@ -66,6 +66,13 @@ type MCTSConfig struct {
 	NetValueTanh bool
 	// NetValueScale is the margin scale for net mode (0 = AZValueScale).
 	NetValueScale float64
+	// NetWDLMargin > 0 searches on result first, margin second, with a net
+	// that has a win/draw/loss head: a net leaf is worth
+	// (1-w)*(P(win)-P(loss)) + w*value and an exact margin m is worth
+	// (1-w)*sign(m) + w*tanh(m/scale), w = NetWDLMargin. With w small (e.g.
+	// 0.2) every exact win outranks every draw, which outranks every loss, and
+	// the margin only orders positions with the same result. 0 = off.
+	NetWDLMargin float64
 }
 
 // netValue maps an exact mover-perspective margin into net value space.
@@ -73,6 +80,15 @@ func (cfg *MCTSConfig) netValue(moverMargin float64) float64 {
 	scale := cfg.NetValueScale
 	if scale == 0 {
 		scale = AZValueScale
+	}
+	if w := cfg.NetWDLMargin; w > 0 {
+		sign := 0.0
+		if moverMargin > 0 {
+			sign = 1
+		} else if moverMargin < 0 {
+			sign = -1
+		}
+		return (1-w)*sign + w*math.Tanh(moverMargin/scale)
 	}
 	if cfg.NetValueTanh {
 		return math.Tanh(moverMargin / scale)
@@ -275,7 +291,21 @@ func mctsSimulate(work *MutableBoard, root *mctsNode, cfg *MCTSConfig) int {
 // Below the K-frontier the exact solver still runs and MCTS-Solver proof
 // propagation is unchanged.
 
+// netEval runs the net on a leaf: its policy logits and its value in the
+// search's value space (see MCTSConfig.NetWDLMargin).
+func (cfg *MCTSConfig) netEval(b *MutableBoard) ([CellCount]float32, float64) {
+	if w := cfg.NetWDLMargin; w > 0 {
+		policy, val, wdl := cfg.Net.ForwardWDL(b)
+		return policy, (1-w)*float64(wdl[0]-wdl[2]) + w*float64(val)
+	}
+	policy, val := cfg.Net.Forward(b)
+	return policy, float64(val)
+}
+
 func mctsSearchNet(work *MutableBoard, cfg *MCTSConfig, res MCTSResult) MCTSResult {
+	if cfg.NetWDLMargin > 0 && !cfg.Net.HasWDL() {
+		panic("blackhole: MCTSConfig.NetWDLMargin set but the net has no WDL head")
+	}
 	if work.IsGameOver() {
 		res.Move = -1
 		return res
@@ -300,9 +330,9 @@ func mctsSearchNet(work *MutableBoard, cfg *MCTSConfig, res MCTSResult) MCTSResu
 	// requires the root to be expanded first. Prime it with one net evaluation
 	// (counts as the root's first visit), then perturb its priors.
 	if cfg.DirichletAlpha > 0 {
-		policy, val := cfg.Net.Forward(work)
+		policy, val := cfg.netEval(work)
 		mctsInitNet(root, work, policy[:])
-		root.visits, root.valueSum = 1, float64(val)
+		root.visits, root.valueSum = 1, val
 		eps := cfg.DirichletEps
 		if eps == 0 {
 			eps = 0.25
@@ -468,9 +498,9 @@ func mctsSimulateNet(work *MutableBoard, root *mctsNode, cfg *MCTSConfig) int {
 		node.provenVal = v
 		leafProven = true
 	default: // above the frontier: score + expand with the net
-		policy, val := cfg.Net.Forward(work)
+		policy, val := cfg.netEval(work)
 		mctsInitNet(node, work, policy[:])
-		v = float64(val)
+		v = val
 	}
 
 	// BACKUP (negamax).

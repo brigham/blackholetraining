@@ -97,6 +97,7 @@ func main() {
 	noRaw := flag.Bool("noraw", false, "skip the raw-policy strategy")
 	tanh := flag.Bool("tanh", false, "map exact margins to tanh(margin/vscale) (AlphaHole nets) instead of clipping")
 	vscale := flag.Float64("vscale", 0, "net value margin scale (0 = AZValueScale)")
+	wdl := flag.Float64("wdl", 0, "search on win/draw/loss first, margin second, with this margin weight (MCTSConfig.NetWDLMargin; needs a WDL head; 0 = off)")
 	flag.Parse()
 
 	if *dataCSV == "" {
@@ -119,6 +120,10 @@ func main() {
 	net, err := loadNet(*weights)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "labeled_eval: %v\n", err)
+		os.Exit(1)
+	}
+	if *wdl > 0 && !net.HasWDL() {
+		fmt.Fprintln(os.Stderr, "labeled_eval: -wdl needs a net with a WDL head")
 		os.Exit(1)
 	}
 	fmt.Printf("%d labeled positions, net=%s, k=%d, c=%.2f, workers=%d\n\n",
@@ -165,6 +170,7 @@ func main() {
 				Net:           net,
 				NetValueTanh:  *tanh,
 				NetValueScale: *vscale,
+				NetWDLMargin:  *wdl,
 				Rng:           rand.New(rand.NewSource(*seed + int64(i))),
 			}
 			st := time.Now()
@@ -179,7 +185,7 @@ func main() {
 		out := map[string]any{
 			"config": map[string]any{
 				"data": *dataCSV, "weights": *weights, "sims": *simsCSV, "k": *k, "c": *c,
-				"maxmillis": *maxMillis, "tanh": *tanh, "vscale": *vscale, "perply": *perPly, "plies": *pliesCSV, "seed": *seed,
+				"maxmillis": *maxMillis, "tanh": *tanh, "vscale": *vscale, "wdl": *wdl, "perply": *perPly, "plies": *pliesCSV, "seed": *seed,
 				"positions": len(positions),
 			},
 			"results": results,

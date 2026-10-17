@@ -13,6 +13,8 @@ with --exact-empties E, positions with <= E empties instead use their exact
 value from the rules-only solver (no book). --prandom adds one random move to
 some games so endgames come from more than the net's own line of play; the
 positions before it are dropped or (--prerand policy) kept as policy targets.
+With --wdl W (arch with '-wdl') a win/draw/loss head is trained on the same
+targets' result, and search values positions by result first, margin second.
 policy targets are root visit distributions from full (not playout-capped)
 searches. Every generation's weights, optimizer state, data and eval report are
 kept under runs/alphahole/<run>/, and rerunning the same command resumes.
@@ -43,7 +45,7 @@ GO_DIR = ROOT.parent / "black-hole-go"
 RUNS = ROOT / "runs" / "alphahole"
 
 # Flags that define a run; changing them on resume is refused (pass --force-config to override).
-RUN_KEYS = ("k", "vscale", "seed", "arch")
+RUN_KEYS = ("k", "vscale", "seed", "arch", "wdl")
 
 
 def parse_args() -> argparse.Namespace:
@@ -53,7 +55,8 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--arch", default="plain",
                     help="net architecture: 'plain' (shipped AZNet shape) or 'res<blocks>x<ch>', e.g. res6x64; "
-                         "add '-v<N>' for an N-channel value head, e.g. plain-v8")
+                         "add '-v<N>' for an N-channel value head and '-wdl' for a win/draw/loss head, "
+                         "e.g. plain-v8-wdl")
     # Self-play.
     ap.add_argument("--games", type=int, default=2000, help="self-play games per generation")
     ap.add_argument("--sims", type=int, default=200, help="full-search simulations")
@@ -85,6 +88,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--q-weight", type=float, default=0.0,
                     help="value target = (1-w)*tanh(z/vscale) + w*q")
     ap.add_argument("--vscale", type=float, default=VALUE_SCALE)
+    ap.add_argument("--wdl", type=float, default=0.0,
+                    help="search on win/draw/loss first, margin second: a position is worth "
+                         "(1-W)*(P(win)-P(loss)) + W*margin value (needs an arch with '-wdl'; 0 = off)")
     ap.add_argument("--device", default="auto")
     # Evaluation.
     ap.add_argument("--eval-every", type=int, default=1, help="fast eval every N gens (0 = never)")
@@ -135,7 +141,7 @@ def selfplay(args, run: Path, gen: int, selfplay_bin: Path) -> Path:
            "-tempmoves", str(args.tempmoves), "-tanh", "-vscale", str(args.vscale),
            "-workers", str(args.workers), "-seed", str(args.seed * 1_000_000 + gen * 10_000),
            "-exactempties", str(args.exact_empties), "-prandom", str(args.prandom),
-           "-randmaxply", str(args.randmaxply), "-out", str(jsonl)]
+           "-randmaxply", str(args.randmaxply), "-wdl", str(args.wdl), "-out", str(jsonl)]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout + proc.stderr)
@@ -230,10 +236,12 @@ def train_gen(args, run: Path, gen: int, device: str) -> dict:
     if args.q_weight:  # exact labels need no blending
         vt = np.where(data["exact"], vt, (1 - args.q_weight) * vt + args.q_weight * data["q"])
     vt = vt.astype(np.float32)
+    # WDL class from the (unblended) target's result: win/draw/loss = 0/1/2, mover's view.
+    wdl_cls = (1 - np.sign(persp * data["z"])).astype(np.int64)
 
     rng = np.random.default_rng(args.seed * 1_000_003 + gen)
     net.train()
-    sums = {"policy_ce": 0.0, "value_mse": 0.0, "policy_n": 0}
+    sums = {"policy_ce": 0.0, "value_mse": 0.0, "wdl_ce": 0.0, "policy_n": 0}
     t0 = time.time()
     for _ in range(steps):
         idx = rng.integers(0, n, size=args.batch)
@@ -253,6 +261,12 @@ def train_gen(args, run: Path, gen: int, device: str) -> dict:
         verr = (v[:, 0] - vt_t).square() * vmask_t
         vloss = verr.sum() / vmask_t.sum().clamp(min=1)
         loss = ploss + vloss
+        if v.shape[1] == 4:  # WDL head
+            cls_t = torch.from_numpy(wdl_cls[idx]).to(device)
+            wce = F.cross_entropy(v[:, 1:], cls_t, reduction="none") * vmask_t
+            wloss = wce.sum() / vmask_t.sum().clamp(min=1)
+            loss = loss + wloss
+            sums["wdl_ce"] += wloss.item()
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
@@ -270,6 +284,7 @@ def train_gen(args, run: Path, gen: int, device: str) -> dict:
         "steps": steps,
         "policy_ce": sums["policy_ce"] / max(sums["policy_n"], 1),
         "value_mse": sums["value_mse"] / steps,
+        "wdl_ce": sums["wdl_ce"] / steps,
         "train_s": round(time.time() - t0, 1),
         "selfplay_z_mean": float(data["z"][-new:].mean()),
         "selfplay_draw_pct": float(100 * (data["z"][-new:] == 0).mean()),
@@ -286,7 +301,7 @@ def evaluate(args, run: Path, gen: int, tier: str) -> dict:
     if not report.exists():
         cmd = [sys.executable, str(ROOT / "scripts" / "az_eval.py"), "--weights", str(bhn(run, gen)),
                "--tier", tier, "--k", str(args.k), "--vscale", str(args.vscale),
-               "--value-transform", "tanh", "--out", str(report)]
+               "--value-transform", "tanh", "--wdl", str(args.wdl), "--out", str(report)]
         if gen > 0:
             cmd += ["--prev", str(bhn(run, gen - 1))]
         subprocess.run(cmd, cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
@@ -296,6 +311,8 @@ def evaluate(args, run: Path, gen: int, tier: str) -> dict:
          f"{tier}/raw_regret": r["raw"]["all"]["regret"],
          f"{tier}/value_mae": r["raw"]["all"]["value_mae"],
          f"{tier}/value_winner_pct": r["raw"]["all"]["value_sign_pct"]}
+    if "wdl_result_pct" in r["raw"]["all"]:
+        m[f"{tier}/wdl_result_pct"] = r["raw"]["all"]["wdl_result_pct"]
     for res in r["search"]["results"]:
         if res["strategy"].startswith("net/"):
             s = res["strategy"].replace("/", "")
@@ -321,11 +338,14 @@ def main() -> None:
     run.mkdir(parents=True, exist_ok=True)
     device = pick_device(args.device)
 
+    if (args.wdl > 0) != ("wdl" in args.arch.split("-")):
+        raise SystemExit("--wdl > 0 and an arch with '-wdl' go together")
     cfg_path = run / "config.json"
     cfg = {k: v for k, v in vars(args).items()}
     if cfg_path.exists() and not args.force_config:
         old = json.loads(cfg_path.read_text())
         old.setdefault("arch", "plain")  # runs predating --arch
+        old.setdefault("wdl", 0.0)  # runs predating --wdl
         changed = [k for k in RUN_KEYS if old.get(k) != cfg[k]]
         if changed:
             raise SystemExit(f"run {args.run} was started with different {changed}; use --force-config")
@@ -382,7 +402,8 @@ def main() -> None:
             f.write(json.dumps(m) + "\n")
         if wb:
             wb.log(m, step=new)
-        summary = (f"  gen {new}: ce {m['policy_ce']:.3f}  vmse {m['value_mse']:.4f}  "
+        wdl = f"  wdl ce {m['wdl_ce']:.3f}" if args.wdl else ""
+        summary = (f"  gen {new}: ce {m['policy_ce']:.3f}  vmse {m['value_mse']:.4f}{wdl}  "
                    f"sp {m['selfplay_s']:.0f}s  train {m['train_s']:.0f}s")
         if "fast/raw_optimal_pct" in m:
             summary += (f"  | raw opt {m['fast/raw_optimal_pct']:.1f}%  search opt "

@@ -299,3 +299,43 @@ func TestAlphaHoleNetPlaysLegalGame(t *testing.T) {
 		b.Play(res.Move)
 	}
 }
+
+// TestMCTSNetWDLMargin: in WDL mode exact values rank by result first (any win
+// above any draw above any loss), then by margin, and search still picks the
+// largest proven win.
+func TestMCTSNetWDLMargin(t *testing.T) {
+	if BoardRows != 6 {
+		t.Skip("net is 6-row only")
+	}
+	net, err := LoadNetFile("testdata/aznet_res_golden.bhn") // tiny net with a WDL head
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := MCTSConfig{NetWDLMargin: 0.2}
+	for _, pair := range [][2]float64{{1, 0}, {0, -1}, {1, 26}, {-26, -1}} {
+		if lo, hi := cfg.netValue(pair[0]), cfg.netValue(pair[1]); (pair[0] < pair[1]) != (lo < hi) {
+			t.Errorf("netValue(%v)=%v vs netValue(%v)=%v out of order", pair[0], lo, pair[1], hi)
+		}
+	}
+	if win, draw := cfg.netValue(1), cfg.netValue(0); win < 0.8 || draw != 0 {
+		t.Errorf("netValue(+1)=%v, netValue(0)=%v; want >= 0.8 and 0", win, draw)
+	}
+	// Ply 18, P1 to move; exact child margins: 4 -> +6, 12 -> +26, 1 -> +12.
+	b, err := BoardFromCells([]int8{-2, 0, -5, -9, 0, 2, 4, -3, -8, 8, 9, 3, 0, -4, 7, 6, 5, 1, -1, -7, -6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := MCTSSearch(b, MCTSConfig{Simulations: 2000, K: 1, Exploration: 1.6, Net: net, NetWDLMargin: 0.2})
+	if res.Move != 12 || !res.Proven {
+		t.Fatalf("got move %d proven=%v, want proven move 12 (+26)", res.Move, res.Proven)
+	}
+	if want := 0.8 + 0.2*math.Tanh(26/AZValueScale); math.Abs(res.ProvenValue-want) > 1e-12 {
+		t.Fatalf("proven value %v, want %v", res.ProvenValue, want)
+	}
+	// A full search from the root runs net leaves through the WDL head.
+	res = MCTSSearch(NewMutableBoard(), MCTSConfig{Simulations: 100, K: 1, Exploration: 1.6, Net: net,
+		NetWDLMargin: 0.2, Rng: rand.New(rand.NewSource(1))})
+	if res.Move < 0 || math.IsNaN(res.Value) || math.Abs(res.Value) > 1 {
+		t.Fatalf("root search: move %d value %v", res.Move, res.Value)
+	}
+}

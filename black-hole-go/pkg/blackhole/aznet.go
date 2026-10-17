@@ -71,6 +71,8 @@ type AZNet struct {
 	valueCh    int       // value-head 1x1 conv width (1 for the shipped net)
 	valueConvW []float32 // [valueCh][ch]
 	valueConvB []float32 // [valueCh]
+	wdlW       []float32 // [3][hid] optional win/draw/loss head off value_fc1 (nil if absent)
+	wdlB       []float32 // [3]
 	scratch    sync.Pool // *netScratch; Forward is called concurrently
 }
 
@@ -297,6 +299,13 @@ func (net *AZNet) pack(convNames []string) error {
 		return fmt.Errorf("aznet: value_fc1.weight has shape %v, want [*, %d]", fc1.dims, net.valueCh*netN*netN)
 	}
 	hid := fc1.dims[0]
+	if w, ok := net.t["value_wdl.weight"]; ok {
+		b, ok := net.t["value_wdl.bias"]
+		if !ok || len(w.dims) != 2 || w.dims[0] != 3 || w.dims[1] != hid || len(b.data) != 3 {
+			return fmt.Errorf("aznet: value_wdl has shape %v, want [3, %d] + bias", w.dims, hid)
+		}
+		net.wdlW, net.wdlB = w.data, b.data
+	}
 	net.scratch.New = func() any {
 		return &netScratch{
 			obs: make([]float32, ObsSize),
@@ -447,10 +456,20 @@ func dot(x, w []float32, b float32) float32 {
 	return sum
 }
 
+// HasWDL reports whether the net has a win/draw/loss value head.
+func (net *AZNet) HasWDL() bool { return net.wdlW != nil }
+
 // Forward runs the net on board b, returning raw policy logits per cell (index
 // 0..CellCount-1, in cell order) and the tanh value in [-1,1] from the
 // perspective of the player to move. Safe for concurrent use.
 func (net *AZNet) Forward(b *MutableBoard) (policy [CellCount]float32, value float32) {
+	policy, value, _ = net.ForwardWDL(b)
+	return policy, value
+}
+
+// ForwardWDL is Forward plus the win/draw/loss head's probabilities (mover's
+// perspective; all zero if the net has no WDL head).
+func (net *AZNet) ForwardWDL(b *MutableBoard) (policy [CellCount]float32, value float32, wdl [3]float32) {
 	s := net.scratch.Get().(*netScratch)
 	defer net.scratch.Put(s)
 
@@ -508,5 +527,21 @@ func (net *AZNet) Forward(b *MutableBoard) (policy [CellCount]float32, value flo
 	fc2 := net.t["value_fc2.weight"]
 	sum := dot(hid, fc2.data, net.t["value_fc2.bias"].data[0])
 	value = float32(math.Tanh(float64(sum)))
-	return policy, value
+	if net.wdlW != nil { // softmax over win/draw/loss logits
+		var logit [3]float64
+		top := math.Inf(-1)
+		for k := range logit {
+			logit[k] = float64(dot(hid, net.wdlW[k*hidDim:(k+1)*hidDim], net.wdlB[k]))
+			top = max(top, logit[k])
+		}
+		var z float64
+		for k := range logit {
+			logit[k] = math.Exp(logit[k] - top)
+			z += logit[k]
+		}
+		for k := range wdl {
+			wdl[k] = float32(logit[k] / z)
+		}
+	}
+	return policy, value, wdl
 }

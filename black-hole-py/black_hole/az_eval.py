@@ -99,23 +99,25 @@ def grade_moves(data: LabeledSet, moves: np.ndarray) -> dict[str, np.ndarray]:
 @torch.no_grad()
 def net_outputs(net: AZNet, data: LabeledSet, device: str = "cpu",
                 batch: int = 4096) -> tuple[np.ndarray, np.ndarray]:
-    """Raw policy logits (N, 21) and values (N,) for every labeled position."""
+    """Raw policy logits (N, 21) and value-head outputs (N, 1), or (N, 4) with a
+    WDL head (margin value, then win/draw/loss logits), for every position."""
     net.eval()
     logits, values = [], []
     for i in range(0, len(data), batch):
         obs = encode_obs_v0(data.cells[i:i + batch], data.p1_to_move[i:i + batch])
         p, v = net(torch.from_numpy(obs).to(device))
         logits.append(p.float().cpu().numpy())
-        values.append(v.float().cpu().numpy()[:, 0])
+        values.append(v.float().cpu().numpy())
     return np.concatenate(logits), np.concatenate(values)
 
 
 def _summarize(mask: np.ndarray, g: dict[str, np.ndarray], value_err: np.ndarray,
-               sign_ok: np.ndarray, sign_mask: np.ndarray) -> dict:
+               sign_ok: np.ndarray, sign_mask: np.ndarray, wdl_ok: np.ndarray | None) -> dict:
     n = int(mask.sum())
     if n == 0:
         return {"n": 0}
     sm = mask & sign_mask
+    extra = {} if wdl_ok is None else {"wdl_result_pct": 100 * float(wdl_ok[mask].mean())}
     return {
         "n": n,
         "optimal_pct": 100 * float(g["optimal"][mask].mean()),
@@ -123,6 +125,7 @@ def _summarize(mask: np.ndarray, g: dict[str, np.ndarray], value_err: np.ndarray
         "regret": float(g["regret"][mask].mean()),
         "value_mae": float(value_err[mask].mean()),
         "value_sign_pct": 100 * float(sign_ok[sm].mean()) if sm.any() else None,
+        **extra,
     }
 
 
@@ -130,8 +133,10 @@ def raw_metrics(net: AZNet, data: LabeledSet, device: str = "cpu",
                 value_transform: str = "clip", value_scale: float = VALUE_SCALE) -> dict:
     """Raw-policy (argmax over legal moves, no search) and value-head metrics,
     overall and by ply. value_mae is in net value space; value_sign_pct is how
-    often the value head gets the winner right on non-drawn positions."""
-    logits, values = net_outputs(net, data, device)
+    often the value head gets the winner right on non-drawn positions, and
+    wdl_result_pct (WDL nets) how often the WDL head's likeliest result is right."""
+    logits, heads = net_outputs(net, data, device)
+    values = heads[:, 0]
     legal = ~np.isnan(data.move_score)
     moves = np.where(legal, logits, -np.inf).argmax(axis=1)
     g = grade_moves(data, moves)
@@ -140,11 +145,14 @@ def raw_metrics(net: AZNet, data: LabeledSet, device: str = "cpu",
     value_err = np.abs(values - target)
     sign_mask = data.score != 0
     sign_ok = np.sign(values) == np.sign(data.persp * data.score)
+    wdl_ok = None
+    if heads.shape[1] == 4:  # classes win/draw/loss = 0/1/2, mover's view
+        wdl_ok = heads[:, 1:].argmax(axis=1) == 1 - np.sign(data.persp * data.score)
 
-    out = {"all": _summarize(np.ones(len(data), bool), g, value_err, sign_ok, sign_mask),
+    out = {"all": _summarize(np.ones(len(data), bool), g, value_err, sign_ok, sign_mask, wdl_ok),
            "by_ply": {}}
     for p in np.unique(data.ply):
-        out["by_ply"][int(p)] = _summarize(data.ply == p, g, value_err, sign_ok, sign_mask)
+        out["by_ply"][int(p)] = _summarize(data.ply == p, g, value_err, sign_ok, sign_mask, wdl_ok)
     return out
 
 

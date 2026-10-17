@@ -22,6 +22,7 @@ type goldenPos struct {
 	P1ToMove int       `json:"p1_to_move"`
 	Policy   []float32 `json:"policy"`
 	Value    float32   `json:"value"`
+	WDL      []float32 `json:"wdl"` // win/draw/loss probabilities, if the net has the head
 }
 
 // TestAZNetGolden checks the Go forward pass matches the PyTorch model on the
@@ -72,7 +73,15 @@ func checkGolden(t *testing.T, net *AZNet, path string) {
 		if wantP1 != (g.P1ToMove == 1) {
 			t.Fatalf("pos %d: reconstructed turn %v disagrees with golden p1_to_move=%d", i, wantP1, g.P1ToMove)
 		}
-		policy, value := net.Forward(b)
+		policy, value, wdl := net.ForwardWDL(b)
+		if net.HasWDL() != (g.WDL != nil) {
+			t.Fatalf("pos %d: HasWDL=%v but golden wdl=%v", i, net.HasWDL(), g.WDL)
+		}
+		for k, want := range g.WDL {
+			if math.Abs(float64(wdl[k]-want)) > tol {
+				t.Errorf("pos %d: wdl[%d] got %.6f want %.6f", i, k, wdl[k], want)
+			}
+		}
 		if math.Abs(float64(value-g.Value)) > tol {
 			t.Errorf("pos %d: value got %.6f want %.6f", i, value, g.Value)
 		}

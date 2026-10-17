@@ -3,8 +3,9 @@
 //
 // Player specs are kind[:key=val,...]:
 //
-//	net[:w=FILE,sims=200,k=1,c=1.6,tanh=1,vscale=8,ms=0]  net-guided PUCT (w empty = embedded net;
-//	                                                  ms = wall-clock cap per move, 0 = none)
+//	net[:w=FILE,sims=200,k=1,c=1.6,tanh=1,vscale=8,wdl=0,ms=0]  net-guided PUCT (w empty = embedded net;
+//	                                                  ms = wall-clock cap per move, 0 = none;
+//	                                                  wdl = MCTSConfig.NetWDLMargin, 0 = off)
 //	raw[:w=FILE]                                      argmax of the net's raw policy
 //	random                                            uniform random legal move
 //	perfect                                           opening book through its last ply, then
@@ -42,6 +43,7 @@ type player struct {
 	c       float64
 	tanh    bool
 	vscale  float64
+	wdl     float64
 	book    *bh.OpeningBook
 }
 
@@ -71,6 +73,8 @@ func parsePlayer(spec string) (*player, error) {
 				p.tanh = val == "1" || val == "true"
 			case "vscale":
 				p.vscale, err = strconv.ParseFloat(val, 64)
+			case "wdl":
+				p.wdl, err = strconv.ParseFloat(val, 64)
 			default:
 				return nil, fmt.Errorf("%s: unknown option %q", spec, key)
 			}
@@ -92,6 +96,9 @@ func parsePlayer(spec string) (*player, error) {
 				return nil, fmt.Errorf("%s: %v", spec, err)
 			}
 			p.net = n
+		}
+		if p.wdl > 0 && !p.net.HasWDL() {
+			return nil, fmt.Errorf("%s: wdl set but the net has no WDL head", spec)
 		}
 	case "random", "perfect":
 	default:
@@ -129,6 +136,7 @@ func (p *player) move(b *bh.MutableBoard, rng *rand.Rand) int8 {
 			Net:           p.net,
 			NetValueTanh:  p.tanh,
 			NetValueScale: p.vscale,
+			NetWDLMargin:  p.wdl,
 			Rng:           rng,
 		})
 		return res.Move
