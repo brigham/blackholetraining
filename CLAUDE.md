@@ -46,6 +46,11 @@ The task shards cover all 406,920 canonical ply-5 positions (the book is
 complete through ply 5); check with `cd black-hole-go && go run
 ./cmd/validate_ply5`, which fails if any ply-4 child is missing.
 
+Deeper layers are solved with `solve_v4 --ply=N` (scripts: `SOLVE_V4_PLY`) and
+stored under `results_ply<N>/` (GCS and `opening-book/`) so they never collide
+with ply 5's `results/`; validate with `go run ./cmd/validate_ply5 -ply=N`,
+which cross-checks against the ply N-1 task results.
+
 Regenerate from the Go repo via `cd black-hole-ts && npm run build:solver`
 (expects `../black-hole-go`, override with `GO_REPO=`; add `-- --book` for the
 5-row book). `black-hole-ts` depends on `black-hole-board` via a `file:` path, so
