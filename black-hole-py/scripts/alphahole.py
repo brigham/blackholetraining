@@ -354,7 +354,7 @@ def main() -> None:
     cfg_path.write_text(json.dumps(cfg, indent=2) + "\n")
 
     selfplay_bin = go_build("selfplay")
-    for name in ("labeled_eval", "arena"):
+    for name in ("labeled_eval", "arena", "strat_curve"):
         go_build(name)
 
     if latest_gen(run) < 0:

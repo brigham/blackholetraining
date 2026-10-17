@@ -8,6 +8,9 @@
 //	                                                  wdl = MCTSConfig.NetWDLMargin, 0 = off)
 //	raw[:w=FILE]                                      argmax of the net's raw policy
 //	random                                            uniform random legal move
+//	strat[:s=rule,seed=0,bin=FILE]                    a cmd/strat_curve strategy (e.g. RuleBot), via
+//	                                                  `strat_curve choose` coprocesses; ';' in s stands
+//	                                                  for ',' (bin defaults to strat_curve next to arena)
 //	perfect                                           opening book through its last ply, then
 //	                                                  the exact solver (expensive at plies 6-8)
 //
@@ -19,12 +22,16 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"math"
 	"math/rand"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -44,6 +51,8 @@ type player struct {
 	tanh    bool
 	vscale  float64
 	wdl     float64
+	strat   []string        // strat_curve choose command line
+	procs   chan *stratProc // idle coprocesses
 	book    *bh.OpeningBook
 }
 
@@ -75,6 +84,12 @@ func parsePlayer(spec string) (*player, error) {
 				p.vscale, err = strconv.ParseFloat(val, 64)
 			case "wdl":
 				p.wdl, err = strconv.ParseFloat(val, 64)
+			case "s":
+				p.strat = append(p.strat, "-s", strings.ReplaceAll(val, ";", ","))
+			case "seed":
+				p.strat = append(p.strat, "-seed", val)
+			case "bin":
+				weights = val
 			default:
 				return nil, fmt.Errorf("%s: unknown option %q", spec, key)
 			}
@@ -100,6 +115,20 @@ func parsePlayer(spec string) (*player, error) {
 		if p.wdl > 0 && !p.net.HasWDL() {
 			return nil, fmt.Errorf("%s: wdl set but the net has no WDL head", spec)
 		}
+	case "strat":
+		bin := weights
+		if bin == "" {
+			exe, err := os.Executable()
+			if err != nil {
+				return nil, fmt.Errorf("%s: %v", spec, err)
+			}
+			bin = filepath.Join(filepath.Dir(exe), "strat_curve")
+		}
+		p.strat = append([]string{bin, "choose"}, p.strat...)
+		p.procs = make(chan *stratProc, 1024)
+		if _, err := p.stratMove(bh.NewMutableBoard()); err != nil { // fail fast on a bad bin or strategy
+			return nil, fmt.Errorf("%s: %v", spec, err)
+		}
 	case "random", "perfect":
 	default:
 		return nil, fmt.Errorf("%s: unknown player kind %q", spec, kind)
@@ -112,6 +141,12 @@ func (p *player) move(b *bh.MutableBoard, rng *rand.Rand) int8 {
 	case "random":
 		e := b.EmptyIndices()
 		return e[rng.Intn(len(e))]
+	case "strat":
+		mv, err := p.stratMove(b)
+		if err != nil {
+			panic(fmt.Sprintf("%s: %v", p.spec, err))
+		}
+		return mv
 	case "raw":
 		policy, _ := p.net.Forward(b)
 		best, bestL := int8(-1), float32(math.Inf(-1))
@@ -141,6 +176,61 @@ func (p *player) move(b *bh.MutableBoard, rng *rand.Rand) int8 {
 		})
 		return res.Move
 	}
+}
+
+// stratProc is one `strat_curve choose` coprocess.
+type stratProc struct {
+	in  io.WriteCloser
+	out *bufio.Scanner
+}
+
+// stratMove asks an idle coprocess (starting one if none is free) for the
+// strategy's move. The board's move order is implied by piece values.
+func (p *player) stratMove(b *bh.MutableBoard) (int8, error) {
+	var sp *stratProc
+	select {
+	case sp = <-p.procs:
+	default:
+		cmd := exec.Command(p.strat[0], p.strat[1:]...)
+		cmd.Stderr = os.Stderr
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			return -1, err
+		}
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return -1, err
+		}
+		if err := cmd.Start(); err != nil {
+			return -1, err
+		}
+		sp = &stratProc{in: in, out: bufio.NewScanner(out)}
+	}
+	moves := make([]int8, b.Filled())
+	for i, v := range b.Cells() {
+		switch {
+		case v > 0:
+			moves[2*(int(v)-1)] = int8(i)
+		case v < 0:
+			moves[2*(-int(v))-1] = int8(i)
+		}
+	}
+	req, _ := json.Marshal(map[string]any{"moves": moves})
+	if _, err := sp.in.Write(append(req, '\n')); err != nil {
+		return -1, err
+	}
+	if !sp.out.Scan() {
+		return -1, fmt.Errorf("strat_curve choose exited: %v", sp.out.Err())
+	}
+	var resp struct{ Move int8 }
+	if err := json.Unmarshal(sp.out.Bytes(), &resp); err != nil {
+		return -1, err
+	}
+	p.procs <- sp
+	if b.Mask()&(1<<uint(resp.Move)) == 0 {
+		return -1, fmt.Errorf("strategy chose occupied cell %d", resp.Move)
+	}
+	return resp.Move, nil
 }
 
 // bestBookMove returns the mover's best move in a (board-oriented) book entry.

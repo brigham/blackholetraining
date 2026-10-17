@@ -23,6 +23,8 @@ func runMore(cmd string, args []string) bool {
 		cmdEvalSet(args)
 	case "sweep":
 		cmdSweep(args)
+	case "choose":
+		cmdChoose(args)
 	default:
 		return false
 	}

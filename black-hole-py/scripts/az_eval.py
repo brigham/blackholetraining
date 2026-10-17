@@ -10,7 +10,8 @@ Tiers (see ALPHAHOLE_PLAN.md, Phase 1):
   full  (every ~10 generations / candidates; minutes)
     * search over the whole eval set at two budgets
     * arena vs random, vs the shipped net (same search settings), and vs
-      perfect play -- the headline "points lost vs perfect" number
+      perfect play -- the headline "points lost vs perfect" number -- and vs
+      RuleBot (cmd/strat_curve), the rule-based bot
 
 The eval set (scripts/build_az_evalset.py) and the opening book are used only
 to grade; nothing here feeds training. Writes one JSON report.
@@ -40,7 +41,7 @@ GO_DIR = ROOT.parent / "black-hole-go"
 SHIPPED_BHN = GO_DIR / "pkg" / "blackhole" / "weights" / "aznet.bhn"
 DEFAULT_EVALSET = ROOT / "runs" / "evalset_v1.jsonl"
 BOOK = ROOT.parent / "opening-book" / "book_v3.jsonl"
-GO_CMDS = ("labeled_eval", "arena")
+GO_CMDS = ("labeled_eval", "arena", "strat_curve")  # strat_curve: the arena's RuleBot player
 
 
 def go_bin(name: str, rebuild: bool) -> Path:
@@ -141,6 +142,7 @@ def main() -> None:
                 arena("shipped", f"net:w={SHIPPED_BHN},sims={args.sims},k={args.k}",
                       args.arena_openings, ["-book", str(BOOK)])
             arena("perfect", "perfect", args.perfect_openings, ["-book", str(BOOK)])
+            arena("rulebot", "strat:s=rule", args.arena_openings, ["-book", str(BOOK)])
         report["arena"] = arenas
 
     report["wall_s"] = round(time.time() - t_start, 1)
