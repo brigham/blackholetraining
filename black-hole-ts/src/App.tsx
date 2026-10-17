@@ -168,7 +168,7 @@ export default function App() {
                     : page === 'puzzle' ? (sharedBoard ? <PuzzleMode key={payload} sharedBoard={sharedBoard} onExit={() => navigate('')}/> : <InvalidLink/>)
                     : page === 'replay' || page === 'review' ? (sharedBoard ? <Replay key={route} board={sharedBoard} players={page === 'review' ? reviewPlayers : undefined}
                         onBack={() => navigate(board.filled > 0 && encodeBoard(board) === encodeBoard(sharedBoard) ? 'play' : '')}
-                        onPlay={() => resumable ? navigate('play') : startGame()}/> : <InvalidLink/>)
+                        onPlay={() => resumable ? navigate('play') : startGame(settings)}/> : <InvalidLink/>)
                     : page === 'play' ? <section className="play-screen" aria-label="Play Black Hole">
                         <div className="play-heading"><a className="back-link" href="#/">← Home</a><p className="eyebrow">{settings.players.length === 0 ? 'Pass & play' : settings.players.length === 2 ? 'Watch a game' : `${opponentName} · Practice`}</p><button className="icon-button" aria-pressed={sound} onClick={toggleSound}>{sound ? 'Sound on' : 'Sound off'}</button></div>
                         {!learned && board.filled < 3 && <div className="first-game-tip">The last empty space swallows its neighbors. <a href="#/learn">Quick lesson</a><button className="text-button" aria-label="Dismiss introduction" onClick={() => {setLearned(true); writeFlag('black-hole:learned', true)}}>Got it</button></div>}
