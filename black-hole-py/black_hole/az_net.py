@@ -108,14 +108,15 @@ class AZNet(nn.Module):
     # (64/128) plus symmetry augmentation was measured and played *worse* — the
     # net is not data-limited here (432k exact positions vs ~55k params), and the
     # wider net is ~2x slower per eval, hurting under the play-time budget.
-    def __init__(self, planes: int = OBS_PLANES, ch: int = 48, value_hidden: int = 48):
+    def __init__(self, planes: int = OBS_PLANES, ch: int = 48, value_hidden: int = 48,
+                 value_ch: int = 1):
         super().__init__()
         self.conv1 = nn.Conv2d(planes, ch, 3, padding=1)
         self.conv2 = nn.Conv2d(ch, ch, 3, padding=1)
         self.conv3 = nn.Conv2d(ch, ch, 3, padding=1)
         self.policy = nn.Conv2d(ch, 1, 1)          # -> (B,1,6,6) spatial logits
-        self.value_conv = nn.Conv2d(ch, 1, 1)      # -> (B,1,6,6)
-        self.value_fc1 = nn.Linear(BOARD * BOARD, value_hidden)
+        self.value_conv = nn.Conv2d(ch, value_ch, 1)  # -> (B,value_ch,6,6)
+        self.value_fc1 = nn.Linear(value_ch * BOARD * BOARD, value_hidden)
         self.value_fc2 = nn.Linear(value_hidden, 1)
         self.register_buffer("valid_flat", torch.tensor(VALID_FLAT, dtype=torch.long))
 
@@ -125,7 +126,7 @@ class AZNet(nn.Module):
         h = F.relu(self.conv3(h))
         p = self.policy(h).flatten(1)                 # (B,36)
         p = p.index_select(1, self.valid_flat)        # (B,21) raw logits, cell order
-        v = F.relu(self.value_conv(h)).flatten(1)     # (B,36)
+        v = F.relu(self.value_conv(h)).flatten(1)     # (B,value_ch*36)
         v = F.relu(self.value_fc1(v))
         v = torch.tanh(self.value_fc2(v))             # (B,1) in (-1,1)
         return p, v
@@ -142,13 +143,13 @@ class AZResNet(nn.Module):
     """
 
     def __init__(self, planes: int = OBS_PLANES, ch: int = 64, blocks: int = 6,
-                 value_hidden: int = 64):
+                 value_hidden: int = 64, value_ch: int = 1):
         super().__init__()
         self.stem = nn.Conv2d(planes, ch, 3, padding=1)
         self.blocks = nn.ModuleList(_ResBlock(ch) for _ in range(blocks))
         self.policy = nn.Conv2d(ch, 1, 1)
-        self.value_conv = nn.Conv2d(ch, 1, 1)
-        self.value_fc1 = nn.Linear(BOARD * BOARD, value_hidden)
+        self.value_conv = nn.Conv2d(ch, value_ch, 1)
+        self.value_fc1 = nn.Linear(value_ch * BOARD * BOARD, value_hidden)
         self.value_fc2 = nn.Linear(value_hidden, 1)
         self.register_buffer("valid_flat", torch.tensor(VALID_FLAT, dtype=torch.long))
 
@@ -177,12 +178,19 @@ class _ResBlock(nn.Module):
 
 def make_net(arch: str) -> nn.Module:
     """Build a net from an arch string: 'plain' (AZNet, the shipped shape) or
-    'res<blocks>x<ch>' (AZResNet), e.g. 'res6x64'."""
-    if arch == "plain":
-        return AZNet()
-    if arch.startswith("res") and "x" in arch:
-        blocks, ch = (int(t) for t in arch[3:].split("x"))
-        return AZResNet(ch=ch, blocks=blocks, value_hidden=ch)
+    'res<blocks>x<ch>' (AZResNet), e.g. 'res6x64', optionally suffixed '-v<N>'
+    for an N-channel value-head conv (default 1), e.g. 'plain-v8'."""
+    trunk, _, vsuffix = arch.partition("-")
+    value_ch = 1
+    if vsuffix:
+        if not (vsuffix.startswith("v") and vsuffix[1:].isdigit() and int(vsuffix[1:]) > 0):
+            raise ValueError(f"unknown arch {arch!r}")
+        value_ch = int(vsuffix[1:])
+    if trunk == "plain":
+        return AZNet(value_ch=value_ch)
+    if trunk.startswith("res") and "x" in trunk:
+        blocks, ch = (int(t) for t in trunk[3:].split("x"))
+        return AZResNet(ch=ch, blocks=blocks, value_hidden=ch, value_ch=value_ch)
     raise ValueError(f"unknown arch {arch!r}")
 
 
@@ -208,19 +216,24 @@ def bhn_arch(state: dict[str, torch.Tensor]) -> str:
     """Infer the arch string of a '.bhn' state dict (see make_net)."""
     if "stem.weight" in state:
         blocks = len({k.split(".")[1] for k in state if k.startswith("blocks.")})
-        return f"res{blocks}x{state['stem.weight'].shape[0]}"
-    return "plain"
+        arch = f"res{blocks}x{state['stem.weight'].shape[0]}"
+    else:
+        arch = "plain"
+    value_ch = state["value_conv.weight"].shape[0]
+    return arch if value_ch == 1 else f"{arch}-v{value_ch}"
 
 
 def net_from_bhn(path: str | Path) -> nn.Module:
     """Build the right net class for a '.bhn' file and load its weights."""
     state = read_bhn(path)
     hidden = state["value_fc1.weight"].shape[0]
+    value_ch = state["value_conv.weight"].shape[0]
     if "stem.weight" in state:
         blocks = len({k.split(".")[1] for k in state if k.startswith("blocks.")})
-        net = AZResNet(ch=state["stem.weight"].shape[0], blocks=blocks, value_hidden=hidden)
+        net = AZResNet(ch=state["stem.weight"].shape[0], blocks=blocks, value_hidden=hidden,
+                       value_ch=value_ch)
     else:
-        net = AZNet(ch=state["conv1.weight"].shape[0], value_hidden=hidden)
+        net = AZNet(ch=state["conv1.weight"].shape[0], value_hidden=hidden, value_ch=value_ch)
     missing, unexpected = net.load_state_dict(state, strict=False)
     if unexpected or [k for k in missing if k != "valid_flat"]:
         raise ValueError(f"{path}: missing {missing}, unexpected {unexpected}")

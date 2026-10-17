@@ -2,7 +2,8 @@
 
 black-hole-go/pkg/blackhole/aznet_test.go (TestAZResNetGolden) checks the Go
 residual forward pass against these. All weights are randomized -- including
-each block's c2, which is zero at init -- so the skip path is exercised.
+each block's c2, which is zero at init -- so the skip path is exercised,
+and the value head is 4 channels wide to exercise the multi-channel flatten.
 
 Usage: uv run python scripts/make_resnet_golden.py
 """
@@ -33,7 +34,7 @@ def random_position(rng: np.random.Generator, ply: int) -> np.ndarray:
 def main() -> None:
     torch.manual_seed(0)
     rng = np.random.default_rng(0)
-    net = AZResNet(ch=16, blocks=2, value_hidden=12)
+    net = AZResNet(ch=16, blocks=2, value_hidden=12, value_ch=4)
     with torch.no_grad():
         for p in net.parameters():
             p.copy_(torch.randn_like(p) * 0.2)

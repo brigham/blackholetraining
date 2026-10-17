@@ -48,7 +48,8 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--gens", type=int, required=True, help="train until this generation exists")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--arch", default="plain",
-                    help="net architecture: 'plain' (shipped AZNet shape) or 'res<blocks>x<ch>', e.g. res6x64")
+                    help="net architecture: 'plain' (shipped AZNet shape) or 'res<blocks>x<ch>', e.g. res6x64; "
+                         "add '-v<N>' for an N-channel value head, e.g. plain-v8")
     # Self-play.
     ap.add_argument("--games", type=int, default=2000, help="self-play games per generation")
     ap.add_argument("--sims", type=int, default=200, help="full-search simulations")
