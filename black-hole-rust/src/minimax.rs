@@ -33,6 +33,23 @@ const STATIC_MOVE_MASKS: [u32; 21] = {
     masks
 };
 
+const NB_MASK: [u32; 21] = {
+    let mut masks = [0u32; 21];
+    let mut i = 0;
+    while i < 21 {
+        let count = crate::tables::NEIGHBOR_COUNTS[i] as usize;
+        let mut k = 0;
+        let mut m = 0u32;
+        while k < count {
+            m |= 1 << (crate::tables::NEIGHBORS[i][k] as usize);
+            k += 1;
+        }
+        masks[i] = m;
+        i += 1;
+    }
+    masks
+};
+
 pub struct TranspositionTable {
     table: Vec<AtomicU64>,
     index_bits: u32,
@@ -225,6 +242,124 @@ pub struct SearchState {
     pub aborted: bool,
 }
 
+const LEAF_INF: i16 = 127;
+
+#[inline(always)]
+fn pair_val(c0: usize, s0: i16, c1: usize, s1: i16) -> i16 {
+    let mut m = s0;
+    if s1 < m {
+        m = s1;
+    }
+    if (NB_MASK[c0] & (1 << c1)) != 0 {
+        m += 10;
+    }
+    m
+}
+
+#[inline(always)]
+fn tri_val(c0: usize, s0: i16, c1: usize, s1: i16, c2: usize, s2: i16) -> i16 {
+    let a01 = (((NB_MASK[c0] >> c1) & 1) * 10) as i16;
+    let a02 = (((NB_MASK[c0] >> c2) & 1) * 10) as i16;
+    let a12 = (((NB_MASK[c1] >> c2) & 1) * 10) as i16;
+    let mut best = pair_val(c1, s1 - a01, c2, s2 - a02);
+    let v1 = pair_val(c0, s0 - a01, c2, s2 - a12);
+    if v1 > best {
+        best = v1;
+    }
+    let v2 = pair_val(c0, s0 - a02, c1, s1 - a12);
+    if v2 > best {
+        best = v2;
+    }
+    best
+}
+
+#[inline(always)]
+fn quad_val(cs: [usize; 4], ss: [i16; 4], alpha: i16) -> i16 {
+    let mut best = LEAF_INF;
+    for i in 0..4 {
+        let mut rc = [0usize; 3];
+        let mut rs = [0i16; 3];
+        let mut k = 0;
+        let mask = NB_MASK[cs[i]];
+        for j in 0..4 {
+            if j == i {
+                continue;
+            }
+            rc[k] = cs[j];
+            rs[k] = ss[j] + (((mask >> cs[j]) & 1) * 9) as i16;
+            k += 1;
+        }
+        let v = tri_val(rc[0], rs[0], rc[1], rs[1], rc[2], rs[2]);
+        if v < best {
+            best = v;
+            if best <= alpha {
+                return best;
+            }
+        }
+    }
+    best
+}
+
+#[inline(always)]
+fn quint_val(cs: [usize; 5], ss: [i16; 5], mut alpha: i16, beta: i16) -> i16 {
+    let mut best = -LEAF_INF;
+    for i in 0..5 {
+        let mut rc = [0usize; 4];
+        let mut rs = [0i16; 4];
+        let mut k = 0;
+        let mask = NB_MASK[cs[i]];
+        for j in 0..5 {
+            if j == i {
+                continue;
+            }
+            rc[k] = cs[j];
+            rs[k] = ss[j] - (((mask >> cs[j]) & 1) * 9) as i16;
+            k += 1;
+        }
+        let v = quad_val(rc, rs, alpha);
+        if v > best {
+            best = v;
+            if v > alpha {
+                alpha = v;
+                if alpha >= beta {
+                    return best;
+                }
+            }
+        }
+    }
+    best
+}
+
+#[inline(always)]
+fn sext_val(cs: [usize; 6], ss: [i16; 6], alpha: i16, mut beta: i16) -> i16 {
+    let mut best = LEAF_INF;
+    for i in 0..6 {
+        let mut rc = [0usize; 5];
+        let mut rs = [0i16; 5];
+        let mut k = 0;
+        let mask = NB_MASK[cs[i]];
+        for j in 0..6 {
+            if j == i {
+                continue;
+            }
+            rc[k] = cs[j];
+            rs[k] = ss[j] + (((mask >> cs[j]) & 1) * 8) as i16;
+            k += 1;
+        }
+        let v = quint_val(rc, rs, alpha, beta);
+        if v < best {
+            best = v;
+            if v < beta {
+                beta = v;
+                if alpha >= beta {
+                    return best;
+                }
+            }
+        }
+    }
+    best
+}
+
 pub fn minimax(
     b: &mut Board,
     mut alpha: i16,
@@ -253,8 +388,34 @@ pub fn minimax(
         return (0, true);
     }
 
-    if b.is_game_over() {
-        let score = b.score;
+    if b.filled >= 15 {
+        let n = 21 - b.filled as usize;
+        let mut cs = [0usize; 6];
+        let mut ss = [0i16; 6];
+        let mut m = b.mask;
+        for i in 0..n {
+            let c = m.trailing_zeros() as usize;
+            m &= m - 1;
+            cs[i] = c;
+            let count = crate::tables::NEIGHBOR_COUNTS[c] as usize;
+            let mut s = 0i16;
+            for k in 0..count {
+                let n_idx = crate::tables::NEIGHBORS[c][k] as usize;
+                s -= b.cells[n_idx] as i16;
+            }
+            ss[i] = s;
+        }
+        let leaf_alpha = if use_win_loss { -LEAF_INF } else { alpha };
+        let leaf_beta = if use_win_loss { LEAF_INF } else { beta };
+        let score = match n {
+            1 => ss[0],
+            2 => pair_val(cs[0], ss[0], cs[1], ss[1]),
+            3 => tri_val(cs[0], ss[0], cs[1], ss[1], cs[2], ss[2]),
+            4 => quad_val([cs[0], cs[1], cs[2], cs[3]], [ss[0], ss[1], ss[2], ss[3]], leaf_alpha),
+            5 => quint_val([cs[0], cs[1], cs[2], cs[3], cs[4]], [ss[0], ss[1], ss[2], ss[3], ss[4]], leaf_alpha, leaf_beta),
+            6 => sext_val(cs, ss, leaf_alpha, leaf_beta),
+            _ => unreachable!(),
+        };
         if use_win_loss {
             if score > 0 {
                 return (1, false);
@@ -490,4 +651,58 @@ pub fn evaluate_moves(
     }
     stats.flush();
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_minimax_endgame() {
+        let mut b = Board::new();
+        for i in 0..19 {
+            b.play(i);
+        }
+        let tt = TranspositionTable::new(1024);
+        let mut stats = SearchStats::new();
+        let mut state = SearchState {
+            start_time: std::time::Instant::now(),
+            limits: SearchLimits { _win_seconds: 0.0, _draw_seconds: 0.0, limit_seconds: 0.0 },
+            aborted: false,
+        };
+        let maximizing = b.next_move > 0;
+        let (score, aborted) = minimax(&mut b, -SCORE_LIMIT - 2, SCORE_LIMIT + 2, maximizing, false, &mut state, &mut stats, &tt);
+        assert!(!aborted);
+
+        // Verify with the actual plays
+        let empty: Vec<usize> = (0..21).filter(|&i| (b.mask & (1 << i)) != 0).collect();
+        assert_eq!(empty.len(), 2);
+        let mut best_sim = if maximizing { -1000 } else { 1000 };
+        for &m in &empty {
+            b.play(m as i8);
+            let s = b.score;
+            b.undo();
+            if maximizing {
+                if s > best_sim { best_sim = s; }
+            } else {
+                if s < best_sim { best_sim = s; }
+            }
+        }
+        assert_eq!(score, best_sim);
+    }
+
+    #[test]
+    fn test_evaluate_moves_depth_14() {
+        let mut b = Board::new();
+        for i in 0..14 {
+            b.play(i);
+        }
+        let tt = TranspositionTable::new(65536);
+        let mut stats = SearchStats::new();
+        let moves = evaluate_moves(&mut b, false, &mut stats, &tt);
+        assert_eq!(moves.len(), 7);
+        for m in moves {
+            assert!(m.score >= -55 && m.score <= 55);
+        }
+    }
 }

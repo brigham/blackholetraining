@@ -228,6 +228,114 @@ func (b *MutableBoard) flushNodes() {
 	}
 }
 
+const leafInf = 127
+
+func pairVal(c0 int8, s0 int, c1 int8, s1 int) int {
+	m := s0
+	if s1 < m {
+		m = s1
+	}
+	if nbMask[c0]&(1<<uint(c1)) != 0 {
+		m += 10
+	}
+	return m
+}
+
+func triVal(c0 int8, s0 int, c1 int8, s1 int, c2 int8, s2 int) int {
+	a01 := int((nbMask[c0] >> uint(c1)) & 1) * 10
+	a02 := int((nbMask[c0] >> uint(c2)) & 1) * 10
+	a12 := int((nbMask[c1] >> uint(c2)) & 1) * 10
+	best := pairVal(c1, s1-a01, c2, s2-a02)
+	if v := pairVal(c0, s0-a01, c2, s2-a12); v > best {
+		best = v
+	}
+	if v := pairVal(c0, s0-a02, c1, s1-a12); v > best {
+		best = v
+	}
+	return best
+}
+
+func quadVal(cs [4]int8, ss [4]int, alpha int) int {
+	best := leafInf
+	for i := 0; i < 4; i++ {
+		var rc [3]int8
+		var rs [3]int
+		k := 0
+		mask := nbMask[cs[i]]
+		for j := 0; j < 4; j++ {
+			if j == i {
+				continue
+			}
+			rc[k] = cs[j]
+			rs[k] = ss[j] + int((mask>>uint(cs[j]))&1)*9
+			k++
+		}
+		if v := triVal(rc[0], rs[0], rc[1], rs[1], rc[2], rs[2]); v < best {
+			best = v
+			if best <= alpha {
+				return best
+			}
+		}
+	}
+	return best
+}
+
+func quintVal(cs [5]int8, ss [5]int, alpha, beta int) int {
+	best := -leafInf
+	for i := 0; i < 5; i++ {
+		var rc [4]int8
+		var rs [4]int
+		k := 0
+		mask := nbMask[cs[i]]
+		for j := 0; j < 5; j++ {
+			if j == i {
+				continue
+			}
+			rc[k] = cs[j]
+			rs[k] = ss[j] - int((mask>>uint(cs[j]))&1)*9
+			k++
+		}
+		if v := quadVal(rc, rs, alpha); v > best {
+			best = v
+			if v > alpha {
+				alpha = v
+				if alpha >= beta {
+					return best
+				}
+			}
+		}
+	}
+	return best
+}
+
+func sextVal(cs [6]int8, ss [6]int, alpha, beta int) int {
+	best := leafInf
+	for i := 0; i < 6; i++ {
+		var rc [5]int8
+		var rs [5]int
+		k := 0
+		mask := nbMask[cs[i]]
+		for j := 0; j < 6; j++ {
+			if j == i {
+				continue
+			}
+			rc[k] = cs[j]
+			rs[k] = ss[j] + int((mask>>uint(cs[j]))&1)*8
+			k++
+		}
+		if v := quintVal(rc, rs, alpha, beta); v < best {
+			best = v
+			if v < beta {
+				beta = v
+				if alpha >= beta {
+					return best
+				}
+			}
+		}
+	}
+	return best
+}
+
 func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool, state *searchState) (int, bool) {
 	b.localNodes++
 	b.localNodesAtDepth[b.filled]++
@@ -243,8 +351,42 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool,
 		return 0, true
 	}
 
-	if b.IsGameOver() {
-		score := b.Score()
+	if b.filled >= 15 {
+		n := CellCount - int(b.filled)
+		var cs [6]int8
+		var ss [6]int
+		m := b.mask
+		for i := 0; i < n; i++ {
+			c := int8(bits.TrailingZeros32(m))
+			m &= m - 1
+			cs[i] = c
+			s := 0
+			for k := int8(0); k < neighborCounts[c]; k++ {
+				s -= int(b.cells[neighbors[c][k]])
+			}
+			ss[i] = s
+		}
+		leafAlpha := alpha
+		leafBeta := beta
+		if useWinLoss {
+			leafAlpha = -leafInf
+			leafBeta = leafInf
+		}
+		var score int
+		switch n {
+		case 1:
+			score = ss[0]
+		case 2:
+			score = pairVal(cs[0], ss[0], cs[1], ss[1])
+		case 3:
+			score = triVal(cs[0], ss[0], cs[1], ss[1], cs[2], ss[2])
+		case 4:
+			score = quadVal([4]int8{cs[0], cs[1], cs[2], cs[3]}, [4]int{ss[0], ss[1], ss[2], ss[3]}, leafAlpha)
+		case 5:
+			score = quintVal([5]int8{cs[0], cs[1], cs[2], cs[3], cs[4]}, [5]int{ss[0], ss[1], ss[2], ss[3], ss[4]}, leafAlpha, leafBeta)
+		case 6:
+			score = sextVal(cs, ss, leafAlpha, leafBeta)
+		}
 		if useWinLoss {
 			if score > 0 {
 				return 1, false

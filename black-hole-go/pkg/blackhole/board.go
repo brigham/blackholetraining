@@ -47,6 +47,7 @@ type ttDepthCounters struct {
 
 var neighbors [CellCount][MaxNeighbors]int8
 var neighborCounts [CellCount]int8
+var nbMask [CellCount]uint32
 
 // staticMoveOrder lists every cell index ordered by descending neighbor count.
 // Move ordering in the search depends only on neighborCounts, which never
@@ -90,6 +91,9 @@ func init() {
 				}
 			}
 			neighborCounts[idx] = int8(count)
+			for i := 0; i < count; i++ {
+				nbMask[idx] |= 1 << uint(neighbors[idx][i])
+			}
 		}
 	}
 

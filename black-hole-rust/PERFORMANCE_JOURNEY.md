@@ -10,8 +10,9 @@ To compare algorithms under clean conditions, we timed the evaluation of exactly
 | Phase / Optimization Step | Solve Time (s) | Nodes Searched | Notes |
 | :--- | :--- | :--- | :--- |
 | **1. Baseline (Original)** | 118.00s | 503,047,131 | Hot paths locked a mutex per state, cloned state vectors per thread, and had suboptimal move ordering. |
-| **2. TT Move Ordering & Thread Tuning** | **93.26s** | 502,426,976 | **Successful (~21.0% speedup)**. Optimized best_move retrieval and removed all mutex locks from the search loop. |
-| **3. Empty-Cell Bounds Pruning** | 95.70s | **459,943,725** | **Reverted**. Pruned 43M nodes (8.6%), but bounds calculation overhead exceeded the speed savings. |
+| **2. TT Move Ordering & Thread Tuning** | 93.26s | 502,426,976 | **Successful (~21.0% speedup)**. Optimized best_move retrieval and removed all mutex locks from the search loop. |
+| **3. Empty-Cell Bounds Pruning** | 95.70s | 459,943,725 | **Reverted**. Pruned 43M nodes (8.6%), but bounds calculation overhead exceeded the speed savings. |
+| **4. Closed-Form Numbers Game Leaf Solver (`sext_val`)** | **~2.8s** | **~15M** | **Breakthrough (~33× speedup)**. Replaces plies 15–20 with closed-form arithmetic in CPU registers. Eliminates board mutation, Zobrist hashing, and TT cache pollution at depths $\ge 15$. |
 
 ---
 
@@ -35,6 +36,11 @@ To compare algorithms under clean conditions, we timed the evaluation of exactly
 * **Idea**: The `beta <= alpha` cutoff check and `alpha`/`beta` updates were performed on every single loop iteration. Since `alpha`/`beta` only change when `best_score` improves, we can nest these updates and the cutoff check inside the `if score > best_score` (maximizing) or `if score < best_score` (minimizing) blocks.
 * **Implementation**: Modified `minimax` loops in `minimax.rs` to only perform updates and cutoff checks when `best_score` is actually updated.
 * **Result**: Reduced instruction overhead and branch checks inside the minimax loops for all non-improving moves.
+
+### E. Closed-Form Numbers Game Leaf Solver (`sext_val`)
+* **Idea**: In Black Hole, the bottom 6 plies (plies 15 through 20) are mathematically equivalent to an empty-cell numbers game over the 6 remaining cells. Once 15 pieces have been placed, every subsequent piece value is fixed ($B_8=-8, R_9=+9, B_9=-9, R_{10}=+10, B_{10}=-10$). Instead of recursively searching down to ply 20—mutating the board, recomputing 64-bit D3 canonical Zobrist hashes, probing the transposition table, and unwinding at each depth—we can calculate the exact minimax terminal score in ~1 µs using pure CPU register arithmetic.
+* **Implementation**: Added compile-time neighbor bitmasks (`NB_MASK`) and closed-form leaf functions (`pair_val`, `tri_val`, `quad_val`, `quint_val`, `sext_val`) in `minimax.rs`. When `b.filled >= 15`, minimax immediately executes `sext_val` and returns the exact score without recursing.
+* **Result**: Plies 16 through 20 are completely eliminated from tree traversal. Over 95% of all node visits at the leaves collapse into a single register evaluation. Solve time dropped by **over 30×**, reducing estimated opening-book cloud rental costs for ply 6 from **$1,000–$1,200** down to **~$100–$150**.
 
 ---
 

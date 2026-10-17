@@ -2,14 +2,13 @@ package blackhole
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestTTPersistence(t *testing.T) {
-	filename := "test_tt.bin"
-	defer os.Remove(filename)
-	defer os.Remove(filename + ".tmp")
+	filename := filepath.Join(t.TempDir(), "test_tt.bin")
 
 	ClearTT()
 
@@ -127,11 +126,23 @@ func TestMinimaxCorrectness(t *testing.T) {
 	}
 }
 
+func TestMinimaxMatchesRustKnownPosition(t *testing.T) {
+	ClearTT()
+	b := NewMutableBoard()
+	for _, m := range []int8{4, 7, 8, 11, 12, 1} {
+		b.Play(m)
+	}
+	score, _ := Minimax(b, -ImpossibleScore-1, ImpossibleScore+1, false, false, &searchState{startTime: time.Now()})
+	if score != -3 {
+		t.Fatalf("expected score -3 matching Rust, got %d", score)
+	}
+}
+
 func TestMinimaxFullWindowStoresExact(t *testing.T) {
 	ClearTT()
 	b := NewMutableBoard()
 
-	for i := int8(0); i < CellCount-2; i++ {
+	for i := int8(0); i < CellCount-7; i++ {
 		b.Play(i)
 	}
 
@@ -362,7 +373,7 @@ func TestTTStatsCounters(t *testing.T) {
 	b := NewMutableBoard()
 	// Leave a handful of empty cells so the search explores a non-trivial tree
 	// that probes and stores TT entries (and hits some via transpositions).
-	for i := int8(0); i < CellCount-6; i++ {
+	for i := int8(0); i < CellCount-8; i++ {
 		b.Play(i)
 	}
 
