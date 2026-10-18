@@ -27,21 +27,25 @@ The TS app consumes build outputs from the Go repo — they are not imported, th
 are copied as static runtime assets into `black-hole-ts/public/`:
 
 - Go WASM solvers (`solver.wasm` 5-row / `solver6.wasm` 6-row) + `wasm_exec.js`
-- Opening books (5-row `smallgame_book.jsonl`; 6-row sharded under `public/books/solver6/`)
+- Opening books (5-row `smallgame_book.jsonl`; 6-row binary format v3 under `public/books/solver6/v3/`)
 
-The raw 6-row opening book and ply-5 task results live in the shared top-level
+The raw 6-row opening book and solve_v4 task results live in the shared top-level
 `opening-book/` directory. Use `bash opening-book/download.sh` to refresh them
-from GCS; do not create project-local copies under Go or TypeScript.
+from GCS (it fetches every layer in `RESULTS_PREFIXES`); do not create
+project-local copies under Go or TypeScript.
 
 Opening-book layering: the GCS `book_v3.jsonl` covers **plies 0–4 only**; the
 ply-5 layer lives in `opening-book/results/task_*.json` (one shard per
-`solve_v4` task) and is merged at consumption time (e.g. by
-`black-hole-ts/scripts/split-solver6-book.mjs`). A local `book_v3.jsonl` that
-already contains ply-5 entries is a historical pre-merged copy — running
-`download.sh` replaces it with the plies-0–4 GCS version, moving any local
-file that differs aside as `book_v3.jsonl.bak.<timestamp>`. The splitter
-builds into a staging dir and refuses to replace shards with a smaller book
-(fewer entries or lower max ply) unless passed `--allow-shrink`.
+`solve_v4` task) and is merged at consumption time by
+`black-hole-go/cmd/build_book_v3` (`cd black-hole-ts && npm run book:build`),
+which writes the web book in format v3 (`pkg/blackhole/book_v3.go`). A local
+`book_v3.jsonl` that already contains ply-5 entries is a historical pre-merged
+copy — running `download.sh` replaces it with the plies-0–4 GCS version, moving
+any local file that differs aside as `book_v3.jsonl.bak.<timestamp>`. The
+builder checks every entry, verifies the new book against the JSON lookup in
+all six orientations, builds in a staging dir, and refuses to replace a book
+with a smaller one (fewer entries or lower max ply) unless passed
+`-allow-shrink`.
 The task shards cover all 406,920 canonical ply-5 positions (the book is
 complete through ply 5); check with `cd black-hole-go && go run
 ./cmd/validate_ply5`, which fails if any ply-4 child is missing.

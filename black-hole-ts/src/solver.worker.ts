@@ -12,13 +12,16 @@ type EvaluateResult = { moves?: MoveScore[]; error?: string };
 type BookEvaluateResult = { moves?: MoveScore[]; fromBook?: boolean; error?: string };
 type BookHashResult = { hash?: string; error?: string };
 type LoadBookResult = { ok?: boolean; error?: string };
-type BookShard = { path: string; entries: number; bytes: number };
+// Format v3 (see black-hole-go/pkg/blackhole/book_v3.go): one layer per ply,
+// each split into 2^shardBits shards by the low bits of the canonical hash.
+type BookLayer = { ply: number; shardBits: number; recordBytes: number; shardEntries: number[] };
 type BookManifest = {
-    version: number;
-    format: "jsonl";
-    hashSliceStart: number;
-    hashSliceLength: number;
-    shards: Record<string, BookShard>;
+    version: 3;
+    format: "bhbook";
+    buildId: string;
+    keyBytes: number;
+    scoreBias: number;
+    layers: BookLayer[];
 };
 
 type MctsOptions = { sims?: number; maxMillis?: number; k?: number; exploration?: number; scale?: number; winloss?: boolean; seed?: number; model?: "aznet" | "alphahole" };
@@ -38,6 +41,7 @@ declare const blackHoleBookMove: (cells: number[]) => SolveResult;
 declare const blackHoleBookEvaluate: (cells: number[]) => BookEvaluateResult;
 declare const blackHoleEvaluateMoves: (cells: number[]) => EvaluateResult;
 declare const blackHoleLoadBook: (jsonl: string) => LoadBookResult;
+declare const blackHoleSetBookShard: (ply: number, shardBits: number, shard: number, bytes: Uint8Array) => LoadBookResult;
 declare const blackHoleBookHash: (cells: number[]) => BookHashResult;
 
 // 5-row loads the smallgame book eagerly; 6-row loads hash-slice book shards
@@ -45,14 +49,19 @@ declare const blackHoleBookHash: (cells: number[]) => BookHashResult;
 const SMALL_BOARD_ROWS = 5;
 const DEFAULT_BOARD_ROWS = 6;
 const SAFARI_SOLVER_TT_BITS = "20";
-const SOLVER6_BOOK_DIR = "books/solver6";
-const SOLVER6_BOOK_MANIFEST = "manifest-v2.json";
+const SOLVER6_BOOK_DIR = "books/solver6/v3";
+const SOLVER6_BOOK_MANIFEST = "manifest.json";
+// Shards are about 22 KB; the hint overlay and the AI's tie-breaks look up
+// neighboring plies, so keep a few recent ones instead of refetching.
+const SOLVER6_SHARD_CACHE_SIZE = 64;
 
 let ready: Promise<void> | null = null;
 let workerRows = DEFAULT_BOARD_ROWS;
 let workerBaseUrl = "";
 let solver6BookManifest: Promise<BookManifest | null> | null = null;
-let loadedSolver6Shard: string | null = null;
+// Shard fetches by path, least recently used first (Map keeps insertion order).
+const solver6Shards = new Map<string, Promise<Uint8Array | null>>();
+let activeSolver6Shard: string | null = null;
 
 function waitFor(predicate: () => boolean, timeoutMs = 10000): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -151,13 +160,12 @@ async function getSolver6BookManifest(): Promise<BookManifest | null> {
                 }
                 const manifest = await res.json() as BookManifest;
                 if (
-                    manifest.version !== 2 ||
-                    manifest.format !== "jsonl" ||
-                    !Number.isInteger(manifest.hashSliceStart) ||
-                    !Number.isInteger(manifest.hashSliceLength) ||
-                    manifest.hashSliceStart < 0 ||
-                    manifest.hashSliceLength < 1 ||
-                    manifest.hashSliceStart + manifest.hashSliceLength > 16
+                    manifest.version !== 3 ||
+                    manifest.format !== "bhbook" ||
+                    manifest.keyBytes !== 6 ||
+                    manifest.scoreBias !== 8 ||
+                    typeof manifest.buildId !== "string" ||
+                    !Array.isArray(manifest.layers)
                 ) {
                     return null;
                 }
@@ -170,51 +178,92 @@ async function getSolver6BookManifest(): Promise<BookManifest | null> {
     return solver6BookManifest;
 }
 
-async function loadSolver6BookShard(cells: number[]): Promise<boolean> {
-    if (workerRows !== DEFAULT_BOARD_ROWS || typeof blackHoleBookHash !== "function") {
-        return false;
+// Must match BookV3ShardPath in book_v3.go.
+function shardPath(ply: number, shardBits: number, shard: number): string {
+    const digits = Math.max(Math.ceil(shardBits / 4), 1);
+    return `p${ply}/${shard.toString(16).padStart(digits, "0")}.bin`;
+}
+
+// buildId makes each build's shard URLs distinct, so the service worker's
+// cache-first shard cache can never serve a shard from another build. The
+// cache holds promises so concurrent requests for one shard share a fetch.
+function fetchSolver6Shard(path: string, buildId: string): Promise<Uint8Array | null> {
+    let pending = solver6Shards.get(path);
+    if (pending) {
+        solver6Shards.delete(path);
+    } else {
+        pending = (async () => {
+            try {
+                const res = await fetch(`${workerBaseUrl}${SOLVER6_BOOK_DIR}/${path}?v=${buildId}`);
+                return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+            } catch {
+                return null;
+            }
+        })();
+        // Don't keep failures, so a later request can retry.
+        pending.then((bytes) => {
+            if (!bytes && solver6Shards.get(path) === pending) {
+                solver6Shards.delete(path);
+            }
+        });
+        if (solver6Shards.size >= SOLVER6_SHARD_CACHE_SIZE) {
+            solver6Shards.delete(solver6Shards.keys().next().value!);
+        }
+    }
+    solver6Shards.set(path, pending);
+    return pending;
+}
+
+type Solver6Shard = { path: string; ply: number; shardBits: number; shard: number; bytes: Uint8Array };
+
+// Fetches the book shard that covers cells. Returns null when the book has no
+// entry there (no layer for the ply, an empty shard, or a failed fetch), so
+// callers can skip the lookup.
+async function fetchSolver6BookShard(cells: number[]): Promise<Solver6Shard | null> {
+    if (workerRows !== DEFAULT_BOARD_ROWS || typeof blackHoleSetBookShard !== "function") {
+        return null;
     }
 
     const manifest = await getSolver6BookManifest();
     if (!manifest) {
-        return false;
+        return null;
+    }
+
+    const ply = cells.filter((v) => v !== 0).length;
+    const layer = manifest.layers.find((l) => l.ply === ply);
+    if (!layer) {
+        return null;
     }
 
     const hashResult = blackHoleBookHash(cells);
     if (hashResult.error || !hashResult.hash) {
-        return false;
+        return null;
+    }
+    // shardBits is at most 16, so the last four hex digits hold the shard.
+    const shard = parseInt(hashResult.hash.slice(-4), 16) & ((1 << layer.shardBits) - 1);
+    if (!(layer.shardEntries[shard] > 0)) {
+        return null;
     }
 
-    const shardKey = hashResult.hash
-        .slice(manifest.hashSliceStart, manifest.hashSliceStart + manifest.hashSliceLength)
-        .toLowerCase();
-    if (shardKey === loadedSolver6Shard) {
-        return true;
-    }
+    const path = shardPath(ply, layer.shardBits, shard);
+    const bytes = await fetchSolver6Shard(path, manifest.buildId);
+    return bytes ? { path, ply, shardBits: layer.shardBits, shard, bytes } : null;
+}
 
-    const shard = manifest.shards[shardKey];
+// Makes shard the solver's active shard. Call it in the same synchronous block
+// as the lookup: requests run concurrently, so another one may have switched
+// shards while this one awaited its fetch.
+function activateSolver6Shard(shard: Solver6Shard | null): boolean {
     if (!shard) {
-        loadedSolver6Shard = null;
         return false;
     }
-
-    try {
-        const res = await fetch(`${workerBaseUrl}${SOLVER6_BOOK_DIR}/${shard.path}`);
-        if (!res.ok) {
-            loadedSolver6Shard = null;
+    if (shard.path !== activeSolver6Shard) {
+        if (!blackHoleSetBookShard(shard.ply, shard.shardBits, shard.shard, shard.bytes).ok) {
             return false;
         }
-        const result = blackHoleLoadBook(await res.text());
-        if (!result.ok) {
-            loadedSolver6Shard = null;
-            return false;
-        }
-        loadedSolver6Shard = shardKey;
-        return true;
-    } catch {
-        loadedSolver6Shard = null;
-        return false;
+        activeSolver6Shard = shard.path;
     }
+    return true;
 }
 
 self.onmessage = (event: MessageEvent<InMessage>) => {
@@ -230,7 +279,7 @@ self.onmessage = (event: MessageEvent<InMessage>) => {
     if (msg.type === "solve") {
         const run = ready ?? Promise.reject(new Error("solver not initialized"));
         run.then(async () => {
-            await loadSolver6BookShard(msg.cells);
+            activateSolver6Shard(await fetchSolver6BookShard(msg.cells));
             const result = blackHoleSolve(msg.cells, msg.limits);
             self.postMessage({ type: "result", id: msg.id, ...result });
         }).catch((err: unknown) => {
@@ -251,8 +300,8 @@ self.onmessage = (event: MessageEvent<InMessage>) => {
     if (msg.type === "book") {
         const run = ready ?? Promise.reject(new Error("solver not initialized"));
         run.then(async () => {
-            const loaded = await loadSolver6BookShard(msg.cells);
-            const result = loaded
+            const shard = await fetchSolver6BookShard(msg.cells);
+            const result = activateSolver6Shard(shard)
                 ? blackHoleBookMove(msg.cells)
                 : { move: -1, fromBook: false };
             self.postMessage({ type: "result", id: msg.id, ...result });
@@ -274,8 +323,8 @@ self.onmessage = (event: MessageEvent<InMessage>) => {
     if (msg.type === "bookEvaluate") {
         const run = ready ?? Promise.reject(new Error("solver not initialized"));
         run.then(async () => {
-            const loaded = await loadSolver6BookShard(msg.cells);
-            const result = loaded
+            const shard = await fetchSolver6BookShard(msg.cells);
+            const result = activateSolver6Shard(shard)
                 ? blackHoleBookEvaluate(msg.cells)
                 : { moves: [], fromBook: false };
             self.postMessage({ type: "result", id: msg.id, move: -1, ...result });

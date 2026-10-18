@@ -6,7 +6,9 @@ PROJECT_ID="${GCP_PROJECT_ID:-your-gcp-project}"
 BUCKET_NAME="${GCS_BUCKET:-black-hole-checkpoints-$PROJECT_ID}"
 BOOK_FILE="${BOOK_FILE:-book_v3.jsonl}"
 LOCAL_BOOK_FILE="${LOCAL_BOOK_FILE:-$BOOK_FILE}"
-RESULTS_PREFIX="${RESULTS_PREFIX:-results}"
+# solve_v4 task results, one GCS prefix per layer: results/ is ply 5 and
+# results_ply<N>/ is ply N. RESULTS_PREFIX (one prefix) is still honored.
+RESULTS_PREFIXES="${RESULTS_PREFIXES:-${RESULTS_PREFIX:-results results_ply6}}"
 GAP_LABELS_PREFIX="${GAP_LABELS_PREFIX:-gap-labels}"
 
 STORE_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -14,10 +16,6 @@ BOOK_SOURCE="gs://$BUCKET_NAME/$BOOK_FILE"
 BOOK_DEST="$STORE_DIR/$LOCAL_BOOK_FILE"
 PROGRESS_SOURCE="$BOOK_SOURCE.progress.jsonl"
 PROGRESS_DEST="$BOOK_DEST.progress.jsonl"
-RESULTS_SOURCE="gs://$BUCKET_NAME/$RESULTS_PREFIX"
-# Each layer keeps its own local directory (results/ for ply 5,
-# results_ply<N>/ for deeper plies) so task_<i>.json names never collide.
-RESULTS_DEST="$STORE_DIR/$RESULTS_PREFIX"
 GAP_LABELS_SOURCE="gs://$BUCKET_NAME/$GAP_LABELS_PREFIX"
 GAP_LABELS_DEST="$STORE_DIR/gap-labels"
 CURRENT_TEMP=""
@@ -66,15 +64,21 @@ if gsutil -q stat "$PROGRESS_SOURCE" 2>/dev/null; then
   download_atomically "$PROGRESS_SOURCE" "$PROGRESS_DEST"
 fi
 
-echo "Downloading new task results from $RESULTS_SOURCE/ -> $RESULTS_DEST/ ..."
-mkdir -p "$RESULTS_DEST"
-if gsutil -q stat "$RESULTS_SOURCE/task_0.json" 2>/dev/null \
-  || gsutil -q ls "$RESULTS_SOURCE/**" >/dev/null 2>&1; then
-  gsutil -m cp -n "$RESULTS_SOURCE/task_*.json" "$RESULTS_DEST/"
-  echo "Local task files: $(find "$RESULTS_DEST" -name 'task_*.json' | wc -l | tr -d ' ')"
-else
-  echo "No task results found at $RESULTS_SOURCE/."
-fi
+# Each layer keeps its own local directory, named after its prefix, so
+# task_<i>.json names never collide.
+for RESULTS_PREFIX in $RESULTS_PREFIXES; do
+  RESULTS_SOURCE="gs://$BUCKET_NAME/$RESULTS_PREFIX"
+  RESULTS_DEST="$STORE_DIR/$RESULTS_PREFIX"
+  echo "Downloading new task results from $RESULTS_SOURCE/ -> $RESULTS_DEST/ ..."
+  mkdir -p "$RESULTS_DEST"
+  if gsutil -q stat "$RESULTS_SOURCE/task_0.json" 2>/dev/null \
+    || gsutil -q ls "$RESULTS_SOURCE/**" >/dev/null 2>&1; then
+    gsutil -m cp -n "$RESULTS_SOURCE/task_*.json" "$RESULTS_DEST/"
+    echo "Local task files: $(find "$RESULTS_DEST" -name 'task_*.json' | wc -l | tr -d ' ')"
+  else
+    echo "No task results found at $RESULTS_SOURCE/."
+  fi
+done
 
 echo "Downloading gap labels from $GAP_LABELS_SOURCE/ -> $GAP_LABELS_DEST/ ..."
 mkdir -p "$GAP_LABELS_DEST"

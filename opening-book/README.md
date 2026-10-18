@@ -22,26 +22,24 @@ The downloader uses the same defaults as the Go solver:
 - `GCP_PROJECT_ID=your-gcp-project`
 - `GCS_BUCKET=black-hole-checkpoints-$GCP_PROJECT_ID`
 - `BOOK_FILE=book_v3.jsonl`
-- `RESULTS_PREFIX=results`
+- `RESULTS_PREFIXES="results results_ply6"` (the GCS prefixes of the
+  solve_v4 layers to fetch; a single `RESULTS_PREFIX` also works)
 
 If a local `book_v3.jsonl` (or progress file) differs from the GCS copy, it is
 moved aside as `<name>.bak.<timestamp>` rather than overwritten. Task results
 and gap labels are only added, never replaced.
 
-Task results are saved under a local directory named after
-`RESULTS_PREFIX`, so fetch the ply-6 layer with:
-
-```sh
-RESULTS_PREFIX=results_ply6 bash opening-book/download.sh
-```
+Each layer's task results are saved under a local directory named after its
+prefix (`results/`, `results_ply6/`).
 
 Override any of those environment variables when using another project,
 bucket, book, or results prefix. `LOCAL_BOOK_FILE` can override the local book
 filename without changing the GCS object name.
 
-After downloading, build the web shards with:
+After downloading, build the web app's book (format v3, under
+`black-hole-ts/public/books/solver6/v3/`) with:
 
 ```sh
 cd black-hole-ts
-npm run split:solver6-book -- --force
+npm run book:build
 ```

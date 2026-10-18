@@ -71,7 +71,7 @@ export default defineConfig({
         // Solver binaries, models and the five-row book load on first use.
         // Visiting the homepage should not download either solver or book.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,jsonl}'],
-        globIgnores: ['**/books/solver6/*.jsonl', '**/solver6_book.jsonl', '**/smallgame_book.jsonl'],
+        globIgnores: ['**/books/solver6/**', '**/solver6_book.jsonl', '**/smallgame_book.jsonl'],
         runtimeCaching: [
           {
             urlPattern: /(?:\.(?:ort|wasm)|\/smallgame_book\.jsonl)$/,
@@ -86,17 +86,28 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: ({ url }) => url.pathname.includes('/books/solver6/'),
+            // The 6-row book manifest changes whenever the book is rebuilt, so
+            // check the network first and fall back to the cached copy offline.
+            urlPattern: ({ url }) => url.pathname.endsWith('/books/solver6/v3/manifest.json'),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'solver6-book-manifest',
+              networkTimeoutSeconds: 5,
+            },
+          },
+          {
+            // Shard URLs carry the manifest's buildId (?v=...), so a cached
+            // shard always belongs to the build that requested it, and shards
+            // of older builds age out of this cache instead of going stale.
+            urlPattern: ({ url }) => url.pathname.includes('/books/solver6/v3/') && url.pathname.endsWith('.bin'),
             handler: 'CacheFirst',
             options: {
-              // Bump when the manifest's shard-key contract changes. Version 2
-              // uses hash[13:16], so v1 prefix shards must never satisfy it.
-              cacheName: 'solver6-book-shards-v2',
+              cacheName: 'solver6-book-shards-v3',
               expiration: {
-                // One manifest plus all 16^3 possible three-character shards.
-                // If hashSliceLength changes, bump the manifest/cache version
-                // and update this limit to at least 1 + 16^hashSliceLength.
-                maxEntries: 4097,
+                // More than one build's shards (about 4,400 files through ply
+                // 6); a visitor normally fetches only a few.
+                maxEntries: 5000,
+                purgeOnQuotaError: true,
               },
             },
           },

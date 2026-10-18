@@ -11,6 +11,10 @@
 //	blackHoleLoadBook(jsonl string) -> {ok: bool, error?: string}
 //	    Loads an opening book (JSONL text) used to answer lookups instantly.
 //
+//	blackHoleSetBookShard(ply, shardBits, shard number, bytes Uint8Array) -> {ok: bool, error?: string}
+//	    Sets the format-v3 book shard (see pkg/blackhole/book_v3.go) that
+//	    lookups use. The 6-row app fetches the shard for each position first.
+//
 //	blackHoleSolve(cells number[]) -> {move: number, score: number}
 //	    cells is a length-CellCount array of piece values indexed by triangular
 //	    cell index (row*(row+1)/2 + col): 0 = empty, positive = player 1,
@@ -31,8 +35,30 @@ import (
 // book holds the optional opening book; nil means "always solve live".
 var book *blackhole.OpeningBook
 
+// bookShard is the format-v3 shard set by blackHoleSetBookShard, if any.
+var bookShard *v3Shard
+
+type v3Shard struct {
+	ply, shardBits, index int
+	data                  []byte
+}
+
+// lookupBook answers from the v3 shard when it covers board, else from the
+// JSONL book. The entry's moves are oriented to board.
+func lookupBook(board *blackhole.MutableBoard) (blackhole.BookEntry, bool) {
+	if s := bookShard; s != nil && int(board.Filled()) == s.ply &&
+		blackhole.BookV3ShardIndex(board.CanonicalHash(), s.shardBits) == s.index {
+		return blackhole.LookupBookV3(board, s.shardBits, s.data)
+	}
+	if book != nil {
+		return book.Lookup(board)
+	}
+	return blackhole.BookEntry{}, false
+}
+
 func main() {
 	js.Global().Set("blackHoleLoadBook", js.FuncOf(loadBook))
+	js.Global().Set("blackHoleSetBookShard", js.FuncOf(setBookShard))
 	js.Global().Set("blackHoleBookHash", js.FuncOf(bookHash))
 	js.Global().Set("blackHoleBookMove", js.FuncOf(bookMove))
 	js.Global().Set("blackHoleBookEvaluate", js.FuncOf(bookEvaluate))
@@ -53,6 +79,23 @@ func loadBook(_ js.Value, args []js.Value) any {
 	}
 	book = b
 	return map[string]any{"ok": true, "entries": book.Len()}
+}
+
+func setBookShard(_ js.Value, args []js.Value) any {
+	if len(args) < 4 || args[3].Type() != js.TypeObject {
+		return errResult("blackHoleSetBookShard requires ply, shardBits, shard and the shard bytes")
+	}
+	ply, shardBits, index := args[0].Int(), args[1].Int(), args[2].Int()
+	if ply < 0 || ply >= blackhole.CellCount || shardBits < 0 || shardBits > 16 || index < 0 || index >= 1<<shardBits {
+		return errResult("blackHoleSetBookShard: bad ply, shardBits or shard")
+	}
+	data := make([]byte, args[3].Get("length").Int())
+	js.CopyBytesToGo(data, args[3])
+	if len(data)%blackhole.BookV3RecordBytes(ply) != 0 {
+		return errResult("blackHoleSetBookShard: shard size doesn't match the ply's record size")
+	}
+	bookShard = &v3Shard{ply: ply, shardBits: shardBits, index: index, data: data}
+	return map[string]any{"ok": true}
 }
 
 func bookHash(_ js.Value, args []js.Value) any {
@@ -89,10 +132,7 @@ func bookMove(_ js.Value, args []js.Value) any {
 	if board.IsGameOver() {
 		return map[string]any{"move": -1, "score": board.Score(), "fromBook": false}
 	}
-	if book == nil {
-		return map[string]any{"move": -1, "fromBook": false}
-	}
-	if entry, ok := book.Lookup(board); ok {
+	if entry, ok := lookupBook(board); ok {
 		return map[string]any{"move": int(entry.BestMove), "score": entry.Score, "fromBook": true}
 	}
 	return map[string]any{"move": -1, "fromBook": false}
@@ -122,10 +162,10 @@ func bookEvaluate(_ js.Value, args []js.Value) any {
 	if err != nil {
 		return map[string]any{"moves": []any{}, "fromBook": false, "error": err.Error()}
 	}
-	if book == nil || board.IsGameOver() {
+	if board.IsGameOver() {
 		return map[string]any{"moves": []any{}, "fromBook": false}
 	}
-	entry, ok := book.Lookup(board)
+	entry, ok := lookupBook(board)
 	if !ok {
 		return map[string]any{"moves": []any{}, "fromBook": false}
 	}
@@ -155,10 +195,8 @@ func solve(_ js.Value, args []js.Value) any {
 	}
 
 	// Book lookup first; Lookup re-orients BestMove to this board's orientation.
-	if book != nil {
-		if entry, ok := book.Lookup(board); ok {
-			return map[string]any{"move": int(entry.BestMove), "score": entry.Score, "fromBook": true}
-		}
+	if entry, ok := lookupBook(board); ok {
+		return map[string]any{"move": int(entry.BestMove), "score": entry.Score, "fromBook": true}
 	}
 
 	var limits blackhole.SearchLimits
