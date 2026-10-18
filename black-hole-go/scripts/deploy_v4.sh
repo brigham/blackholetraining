@@ -23,6 +23,7 @@ fi
 
 args=(
     --mode=deploy
+    "--ply=${SOLVE_V4_PLY:-5}"
     "--total-tasks=${SOLVE_V4_TOTAL_TASKS:-10173}"
     "--task-offset=${SOLVE_V4_TASK_OFFSET:-0}"
     "--parallelism=${SOLVE_V4_PARALLELISM:-10}"
@@ -32,8 +33,8 @@ args=(
 for setting in PROJECT REGION BUCKET RUN_TASKS; do
     variable="SOLVE_V4_${setting}"
     if [[ -n "${!variable:-}" ]]; then
-        flag="${setting,,}"
-        flag="${flag//_/-}"
+        # tr rather than ${setting,,}: macOS ships bash 3.2.
+        flag="$(printf '%s' "$setting" | tr '[:upper:]_' '[:lower:]-')"
         args+=("--${flag}=${!variable}")
     fi
 done

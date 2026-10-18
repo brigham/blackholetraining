@@ -7,6 +7,9 @@ toolchains = ["go", "python", "rust"]
 memory = "8g"        # torch/sb3 training + a dev server + an agent
 cpus = 4
 
+# Project image layer: adds the x86_64 musl target for the solve_v4 Rust worker.
+containerfile = ".devsandbox/Containerfile"
+
 # Installed inside the container on first boot (cwd = /work). Re-run: ./dev deps
 deps = [
   "cd black-hole-ts && npm ci",

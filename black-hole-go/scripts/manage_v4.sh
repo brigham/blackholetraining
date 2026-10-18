@@ -40,7 +40,10 @@ case "${1:-}" in
             exit 1
         fi
         cd "$REPO_DIR"
-        print_and_run "$SOLVE_V4_BIN" --mode=status "--bucket=$SOLVE_V4_BUCKET"
+        print_and_run "$SOLVE_V4_BIN" --mode=status \
+            "--ply=${SOLVE_V4_PLY:-5}" \
+            "--total-tasks=${SOLVE_V4_TOTAL_TASKS:-10173}" \
+            "--bucket=$SOLVE_V4_BUCKET"
         ;;
     *)
         echo "Usage: $0 {describe|status}" >&2

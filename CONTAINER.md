@@ -6,7 +6,8 @@ Go — or a coding agent gone wrong, can't reach anything on the host: `~/.ssh`,
 `~/.aws`, tokens, shell history. Only this repo is mounted. Never ship the image.
 
 Tooling is shared from `~/Projects/devsandbox`; this repo carries only the thin
-`./dev` wrapper and `devsandbox.toml`.
+`./dev` wrapper, `devsandbox.toml`, and `.devsandbox/Containerfile` (a small
+image layer adding the x86_64 musl Rust target for the solve_v4 worker).
 
 ## Subprojects
 

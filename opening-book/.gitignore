@@ -2,4 +2,5 @@
 /*.jsonl
 /*.jsonl.*
 /results/
+/results_ply*/
 /gap-labels/

@@ -9,6 +9,7 @@
 `solve_v4` replaces the single-machine search of `solve_v3` with a distributed master-worker pattern that achieves near-linear scaling without any complex message queue infrastructure:
 
 1. **Deterministic Indexing**: The worker nodes do not use an active queue broker (like Cloud Pub/Sub or Redis). Because the game tree down to ply 5 is 100% deterministic and takes under 400ms to generate, each worker VM generates the entire list of `406,920` canonical ply 5 states locally. It uses its GCP-assigned task index (`BATCH_TASK_INDEX`) to slice and solve exactly its portion of the work.
+   With `--ply=6` the frontier is `6,505,800` canonical ply 6 states (about 5s in Rust, ~620MB peak).
 2. **Transient Transposition Tables (TT)**: Because two distinct ply 5 canonical board configurations are mathematically disjoint (their pieces are fixed and can never merge into the same state), their search trees have zero overlap. Therefore, workers do not need to share a global TT or checkpoint it. Each worker allocates a transient, lockless TT in RAM, solves its slice, and discards the TT when done.
 3. **GCS Storage**: Workers write their finished results to a single JSON file: `gs://<bucket-name>/results/task_<task_idx>.json`. 
 4. **Bottom-Up Compilation**: Once all tasks are complete, the compile command merges all chunk files and runs a bottom-up minimax search to reconstruct plies 0 through 4, creating the final self-contained `book_v4.jsonl`.
@@ -116,6 +117,7 @@ The compiled book will contain the complete solved game tree for plies 0 to 5.
 | :--- | :--- | :--- |
 | `--mode` | `count` | Execution mode (`count`, `worker`, `compile`, `status`, `deploy`). |
 | `--task-index` | `-1` | Task ID to run. If `-1`, falls back to the `BATCH_TASK_INDEX` env var. |
+| `--ply` | `5` | Frontier ply the workers solve. Results go to `results/` for ply 5 and `results_ply<N>/` otherwise, so layers never collide (workers skip any task whose result file already exists). |
 | `--total-tasks` | `10173` | The total number of partition tasks in the array job. Determines slice size. |
 | `--run-tasks` | `-1` | Number of tasks to run (useful to set `100` for testing). Defaults to `--total-tasks`. |
 | `--parallelism` | `10` | The maximum number of concurrent VM instances Batch is allowed to allocate. |
@@ -123,8 +125,8 @@ The compiled book will contain the complete solved game tree for plies 0 to 5.
 | `--project` | `your-gcp-project` | Google Cloud project ID for job submission. |
 | `--region` | `us-central1` | Google Cloud region for VM allocation. |
 | `--bucket` | `""` | The GCS bucket name to upload results to or download results from. |
-| `--local-output` | `""` | Directory to save task output JSON locally (disables GCS uploads). |
+| `--local-output` | `""` | Directory to save task output JSON locally. A worker with this set gets no default bucket, so it neither checks nor uploads to GCS unless `--bucket` is given explicitly. |
 | `--output` | `../opening-book/book_v4.jsonl` | Output file path for compile mode. |
-| `--results-dir` | `../opening-book/results` | Shared local task-result store used by compile mode. |
+| `--results-dir` | `../opening-book/<results prefix>` | Shared local task-result store used by compile mode. |
 | `--workers` | `0` | Number of concurrent local CPU threads to use. `0` defaults to `runtime.NumCPU()`. |
 | `--win-loss` | `false` | If true, solves for Win/Loss/Draw margin `[-1, 1]` instead of exact points. |
