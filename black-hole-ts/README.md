@@ -245,10 +245,15 @@ with uncommitted changes. Hashed neural-model asset URLs change with their
 contents. Existing installations offer an update outside active games; runtime
 assets needed by a new version can download again after accepting it.
 
-The six-row opening-book cache retains its separate `v2` contract. If book
-contents or hash partitioning change, version the manifest and shard filenames,
-update the client references, and bump the cache name together. Reusing stable
-filenames with changed contents can retain stale `CacheFirst` entries.
+The six-row book manifest is fetched network-first, and shard URLs carry its
+`buildId`, so a rebuilt book is picked up on the next visit. If the book format
+changes, move it to a new directory (`v4/`) and cache name together.
+
+Workbox only cleans up its own precache. The build also emits
+`sw-cache-cleanup.js`, which the service worker imports; when a new service
+worker activates, it deletes every `ai-runtime-*` and `solver6-book-*` cache the
+build no longer uses. Keep new cache names under those prefixes (or add the
+prefix in `vite.config.ts`) so old copies get cleaned up.
 
 Loading and worker errors preserve the current game and offer **Try again**.
 A worker failure rejects outstanding requests so an opponent or hint does not
