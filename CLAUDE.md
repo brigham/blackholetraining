@@ -64,8 +64,9 @@ The 5-row game is fully solved (build tag `smallgame`, `BoardRows = 5`); the
 
 Development normally happens inside a hardened container (Apple `container`) so a
 compromised npm/PyPI/Go dependency can't reach host secrets. Shared tooling lives
-in `~/Projects/devsandbox`; this repo carries only the `./dev` wrapper and
-`devsandbox.toml`. See `CONTAINER.md`. The sandbox has **no push credentials by
+in `~/Projects/devsandbox`; this repo carries only the `./dev` wrapper,
+`devsandbox.toml`, and `.devsandbox/Containerfile` (adds the x86_64 musl Rust
+target for cross-compiling the solve_v4 worker). See `CONTAINER.md`. The sandbox has **no push credentials by
 design** — commit inside, push from the host.
 
 ```sh

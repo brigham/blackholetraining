@@ -1,0 +1,19 @@
+# Project layer over the shared composed image (devsandbox-go-python-rust). The
+# `dev` CLI passes BASE_IMAGE=devsandbox-<toolchains> and builds this with the
+# project as context.
+#
+# The x86_64 musl target cross-compiles the solve_v4 Rust worker for GCP Batch
+# (see black-hole-go/cmd/solve_v4/README.md). It is baked into the image rather
+# than added at runtime because the toolchain lives in /usr/local/rustup, which
+# is part of the image: a fresh container would lose a runtime `rustup target
+# add`, and a native volume mounted there would start empty and hide the
+# toolchain entirely.
+ARG BASE_IMAGE=devsandbox-go-python-rust
+FROM ${BASE_IMAGE}
+
+USER root
+
+RUN rustup target add x86_64-unknown-linux-musl \
+    && chmod -R a+w "$RUSTUP_HOME"
+
+USER node
