@@ -60,40 +60,36 @@ npm run build:solver -- --book
 
 ## 6-Row Opening Book
 
-The 6-row book is too large to serve as one raw JSONL file. Its canonical local
-copy is shared at the repository root:
-
-```text
-opening-book/book_v3.jsonl
-```
-
-Refresh the shared book and ply-5 task results from GCS with:
+The 6-row book is served in a compact binary format (v3). Its sources live in
+the shared `opening-book/` directory at the repository root: `book_v3.jsonl`
+(plies 0–4) plus the solve_v4 task results for each deeper ply (`results/` for
+ply 5, `results_ply6/` for ply 6). Refresh them from GCS with:
 
 ```sh
 npm run book:download
 ```
 
-Then split it into shards keyed by the final three hash characters (`[13:16]`)
-under `public/books/solver6/`:
+Then build the web book:
 
 ```sh
-npm run split:solver6-book -- --force
+npm run book:build
 ```
 
-The splitter writes:
+This runs `black-hole-go/cmd/build_book_v3`, which checks every entry, verifies
+the result against the JSON book in all six orientations, and writes:
 
-- `public/books/solver6/manifest-v2.json`
-- `public/books/solver6/v2-<hash-slice>.jsonl`
+- `public/books/solver6/v3/manifest.json`
+- `public/books/solver6/v3/p<ply>/<shard>.bin`
 
-The manifest includes `minPly` and `maxPly`. The UI uses that range for the
-partial-book opponent: it plays random moves before the covered range, book moves
-when available, and exact minmax after the book's max ply.
-
-Useful splitter options:
-
-```sh
-npm run split:solver6-book -- --input ../opening-book/book_v3.jsonl --results ../opening-book/results --out public/books/solver6 --slice-length 3 --force
-```
+Each ply is one layer, split into shards of about 22 KB by the low bits of the
+canonical hash; a record is a 6-byte key plus one 4-bit score per empty cell
+(see `black-hole-go/pkg/blackhole/book_v3.go`). The manifest's `minPly`,
+`maxPly` and `completeMaxPly` set where the app uses the book: book opponents
+play from it through `completeMaxPly` and solve live after that, and hints use
+it through `maxPly`. Its `buildId` is added to shard URLs so the service worker
+never mixes shards from different builds. The builder refuses to replace a
+larger book unless passed `-allow-shrink`; `go run ./cmd/build_book_v3
+-dump=<cells>` prints one position as JSON.
 
 ## Endgame Puzzles
 

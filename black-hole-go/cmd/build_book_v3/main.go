@@ -21,6 +21,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -177,6 +179,7 @@ func run(opt options) error {
 	if err := checkNotShrinking(previous, &manifest, opt.allowShrink); err != nil {
 		return err
 	}
+	manifest.BuildID = buildID(layers)
 
 	staging := fmt.Sprintf("%s.staging-%d", filepath.Clean(opt.out), os.Getpid())
 	if err := os.RemoveAll(staging); err != nil {
@@ -588,6 +591,20 @@ func sameScores(want, got blackhole.BookEntry) error {
 		return fmt.Errorf("score %d best move %d, want score %d", got.Score, got.BestMove, want.Score)
 	}
 	return nil
+}
+
+// buildID digests every shard's path and contents.
+func buildID(layers []*layer) string {
+	h := sha256.New()
+	for _, l := range layers {
+		for shard, data := range l.shards {
+			if len(data) > 0 {
+				fmt.Fprintf(h, "%s %d\n", blackhole.BookV3ShardPath(l.ply, l.shardBits, shard), len(data))
+				h.Write(data)
+			}
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 func writeBook(dir string, layers []*layer, manifest *blackhole.BookV3Manifest) error {

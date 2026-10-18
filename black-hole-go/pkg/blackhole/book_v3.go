@@ -32,8 +32,11 @@ const (
 
 // BookV3Manifest is the manifest.json written next to a v3 book's shards.
 type BookV3Manifest struct {
-	Version        int           `json:"version"`
-	Format         string        `json:"format"`
+	Version int    `json:"version"`
+	Format  string `json:"format"`
+	// BuildID is a digest of every shard. Readers add it to shard URLs so a
+	// cached shard from another build is never used.
+	BuildID        string        `json:"buildId"`
 	KeyBytes       int           `json:"keyBytes"`
 	ScoreBias      int           `json:"scoreBias"`
 	MinPly         int           `json:"minPly"`

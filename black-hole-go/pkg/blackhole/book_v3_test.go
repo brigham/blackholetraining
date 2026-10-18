@@ -135,3 +135,50 @@ func TestBookV3ScoreRange(t *testing.T) {
 		}
 	}
 }
+
+// Boards that differ only in the values of pieces with no empty neighbors
+// share a canonical hash. The JSON book stores one of them and misses the
+// other (its cells don't match); v3 must find both with the same scores.
+func TestBookV3FindsBoardsWithSwappedSafePieces(t *testing.T) {
+	stored, err := BoardFromCells([]int8{1, -1, 2, -2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, err := BoardFromCells([]int8{-1, 1, 2, -2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.CanonicalHash() != query.CanonicalHash() {
+		t.Fatal("expected the two boards to share a canonical hash")
+	}
+
+	entry := BookEntry{Cells: stored.Cells()}
+	scores := map[int8]int{}
+	for i, mv := range stored.EmptyIndices() {
+		scores[mv] = i%5 - 2
+		entry.Moves = append(entry.Moves, BookMoveScore{Move: mv, Score: scores[mv]})
+	}
+	if _, ok := TransformBookEntryForBoard(entry, query); ok {
+		t.Fatal("expected the JSON lookup to miss the query board")
+	}
+
+	record := make([]byte, BookV3KeyBytes)
+	record, hash, err := AppendBookV3Scores(record, stored, func(mv int8) (int, bool) {
+		v, ok := scores[mv]
+		return v, ok
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	PutBookV3Key(record, hash, 0)
+
+	got, ok := LookupBookV3(query, 0, record)
+	if !ok {
+		t.Fatal("v3 lookup missed the query board")
+	}
+	for _, m := range got.Moves {
+		if m.Score != scores[m.Move] {
+			t.Fatalf("move %d scores %d, want %d", m.Move, m.Score, scores[m.Move])
+		}
+	}
+}

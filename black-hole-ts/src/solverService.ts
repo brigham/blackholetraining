@@ -157,7 +157,7 @@ export function getSolverReady(board: Board): Promise<void> {
 
 export function getSolver6BookDepth(): Promise<BookDepth | null> {
     if (!solver6BookDepth) {
-        solver6BookDepth = fetch(`${base}books/solver6/manifest-v2.json`)
+        solver6BookDepth = fetch(`${base}books/solver6/v3/manifest.json`)
             .then(async response => {
                 if (!response.ok) {
                     return null;
@@ -168,12 +168,11 @@ export function getSolver6BookDepth(): Promise<BookDepth | null> {
                 if (!Number.isInteger(minPly) || !Number.isInteger(maxPly)) {
                     return null;
                 }
-                // Older manifests predate the partial top ply: treat the whole
-                // book as complete.
-                const completeMaxPly = Number.isInteger(manifest.completeMaxPly)
-                    ? manifest.completeMaxPly as number
-                    : maxPly as number;
-                return { minPly: minPly as number, maxPly: maxPly as number, completeMaxPly };
+                const completeMaxPly = manifest.completeMaxPly;
+                if (!Number.isInteger(completeMaxPly)) {
+                    return null;
+                }
+                return { minPly: minPly as number, maxPly: maxPly as number, completeMaxPly: completeMaxPly as number };
             })
             .catch(() => null);
     }
