@@ -142,7 +142,7 @@ func TestMinimaxFullWindowStoresExact(t *testing.T) {
 	ClearTT()
 	b := NewMutableBoard()
 
-	for i := int8(0); i < CellCount-7; i++ {
+	for i := int8(0); i < CellCount-10; i++ {
 		b.Play(i)
 	}
 
@@ -373,7 +373,7 @@ func TestTTStatsCounters(t *testing.T) {
 	b := NewMutableBoard()
 	// Leave a handful of empty cells so the search explores a non-trivial tree
 	// that probes and stores TT entries (and hits some via transpositions).
-	for i := int8(0); i < CellCount-8; i++ {
+	for i := int8(0); i < CellCount-10; i++ {
 		b.Play(i)
 	}
 

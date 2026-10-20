@@ -23,6 +23,9 @@ const TT_TYPE_SHIFT: u32 = 8;
 const TT_MOVE_SHIFT: u32 = 10;
 const TT_TAG_SHIFT: u32 = 15;
 
+/// Depth at which TT probing and storing are cut off in favor of uncached alpha-beta search.
+pub const TT_CUTOFF_PLY: u8 = 13;
+
 const STATIC_MOVE_MASKS: [u32; 21] = {
     let mut masks = [0u32; 21];
     let mut idx = 0;
@@ -428,7 +431,60 @@ pub fn minimax(
         return (score, false);
     }
 
-
+    if b.filled >= TT_CUTOFF_PLY {
+        let mask = b.mask;
+        if maximizing {
+            let mut best_score = -SCORE_LIMIT - 2;
+            for loop_idx in 0..21 {
+                let move_mask = STATIC_MOVE_MASKS[loop_idx];
+                if (mask & move_mask) == 0 {
+                    continue;
+                }
+                let i = crate::tables::STATIC_MOVE_ORDER[loop_idx];
+                b.play(i);
+                let (score, aborted) = minimax(b, alpha, beta, false, use_win_loss, state, stats, tt);
+                b.undo();
+                if aborted {
+                    return (0, true);
+                }
+                if score > best_score {
+                    best_score = score;
+                    if best_score > alpha {
+                        alpha = best_score;
+                        if beta <= alpha {
+                            break;
+                        }
+                    }
+                }
+            }
+            return (best_score, false);
+        } else {
+            let mut best_score = SCORE_LIMIT + 2;
+            for loop_idx in 0..21 {
+                let move_mask = STATIC_MOVE_MASKS[loop_idx];
+                if (mask & move_mask) == 0 {
+                    continue;
+                }
+                let i = crate::tables::STATIC_MOVE_ORDER[loop_idx];
+                b.play(i);
+                let (score, aborted) = minimax(b, alpha, beta, true, use_win_loss, state, stats, tt);
+                b.undo();
+                if aborted {
+                    return (0, true);
+                }
+                if score < best_score {
+                    best_score = score;
+                    if best_score < beta {
+                        beta = best_score;
+                        if beta <= alpha {
+                            break;
+                        }
+                    }
+                }
+            }
+            return (best_score, false);
+        }
+    }
 
     let hash = b.canonical_hash();
     let idx = tt.index(hash);

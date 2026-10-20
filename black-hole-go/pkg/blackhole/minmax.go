@@ -98,6 +98,11 @@ const (
 
 var TTSize = configuredTTSize()
 var ttIndexBits = bits.TrailingZeros64(uint64(TTSize))
+
+// TTCutoffPly controls the maximum ply at which the transposition table is
+// probed and populated. For depths >= TTCutoffPly, minimax performs an
+// uncached alpha-beta search down to the closed-form leaf solver at ply 15.
+const TTCutoffPly = 13
 var TT = make([]uint64, TTSize)
 var TTShardGeneration [TTShardCount]atomic.Uint64
 var TTShardSavedGeneration [TTShardCount]atomic.Uint64
@@ -397,6 +402,57 @@ func Minimax(b *MutableBoard, alpha, beta int, maximizing bool, useWinLoss bool,
 			}
 		}
 		return score, false
+	}
+
+	if b.filled >= TTCutoffPly {
+		mask := b.Mask()
+		if maximizing {
+			bestScore := -ImpossibleScore - 1
+			for _, i := range staticMoveOrder {
+				if mask&(uint32(1)<<uint(i)) == 0 {
+					continue
+				}
+				b.Play(i)
+				score, aborted := Minimax(b, alpha, beta, false, useWinLoss, state)
+				b.Undo()
+				if aborted {
+					return 0, true
+				}
+				if score > bestScore {
+					bestScore = score
+				}
+				if bestScore > alpha {
+					alpha = bestScore
+					if beta <= alpha {
+						break
+					}
+				}
+			}
+			return bestScore, false
+		} else {
+			bestScore := ImpossibleScore + 1
+			for _, i := range staticMoveOrder {
+				if mask&(uint32(1)<<uint(i)) == 0 {
+					continue
+				}
+				b.Play(i)
+				score, aborted := Minimax(b, alpha, beta, true, useWinLoss, state)
+				b.Undo()
+				if aborted {
+					return 0, true
+				}
+				if score < bestScore {
+					bestScore = score
+				}
+				if bestScore < beta {
+					beta = bestScore
+					if beta <= alpha {
+						break
+					}
+				}
+			}
+			return bestScore, false
+		}
 	}
 
 	hash := b.CanonicalHash()

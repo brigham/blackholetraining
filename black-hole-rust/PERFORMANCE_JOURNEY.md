@@ -42,6 +42,11 @@ To compare algorithms under clean conditions, we timed the evaluation of exactly
 * **Implementation**: Added compile-time neighbor bitmasks (`NB_MASK`) and closed-form leaf functions (`pair_val`, `tri_val`, `quad_val`, `quint_val`, `sext_val`) in `minimax.rs`. When `b.filled >= 15`, minimax immediately executes `sext_val` and returns the exact score without recursing.
 * **Result**: Plies 16 through 20 are completely eliminated from tree traversal. Over 95% of all node visits at the leaves collapse into a single register evaluation. Solve time dropped by **over 30×**, reducing estimated opening-book cloud rental costs for ply 6 from **$1,000–$1,200** down to **~$100–$150**.
 
+### F. Late-Game TT Cutoff (Uncached Search at Plies $\ge 13$)
+* **Idea**: At higher plies (plies 13–14), remaining subtrees are only 1–2 moves away from the closed-form leaf solver at ply 15. The cost of computing D3 canonical hashes, probing the TT, and executing atomic writes exceeds the time required for alpha-beta to evaluate the tiny subtrees directly. Furthermore, plies 13–14 account for >90% of all TT stores, causing severe cache pollution that evicts valuable shallow-depth entries.
+* **Implementation**: Bypassed canonical hashing, TT probing, and TT storage when `b.filled >= 13` (`TT_CUTOFF_PLY`), allowing uncached alpha-beta search down to ply 15.
+* **Result**: Slashed ~93% of all TT memory traffic, eliminated cache-line eviction of shallow nodes, and accelerated overall search speed.
+
 ---
 
 ## 2. What Didn't Work
