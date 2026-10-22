@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from black_hole.az_net import OBS_PLANES_V1, AZNet, AZResNet, encode_obs, net_planes, save_bhn
+from black_hole.az_net import OBS_PLANES_V1, OBS_PLANES_V2, AZNet, AZResNet, encode_obs, net_planes, save_bhn
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTDATA = ROOT.parent / "black-hole-go" / "pkg" / "blackhole" / "testdata"
@@ -61,6 +61,7 @@ def main() -> None:
     turn = np.array([1 if (c != 0).sum() % 2 == 0 else 0 for c in cells], dtype=np.int8)
     dump(net, cells, turn, "aznet_res_golden")
     dump(AZNet(planes=OBS_PLANES_V1, ch=16, value_hidden=12), cells, turn, "aznet_v1_golden")
+    dump(AZNet(planes=OBS_PLANES_V2, ch=16, value_hidden=12), cells, turn, "aznet_v2_golden")
 
 
 if __name__ == "__main__":

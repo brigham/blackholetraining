@@ -51,6 +51,9 @@ def main() -> None:
     reservoirs: dict[int, list[str]] = defaultdict(list)
     seen: dict[int, int] = defaultdict(int)
     for src in sources:
+        if not src.exists():
+            print(f"skipping {src} (not found)")
+            continue
         print(f"reading {src}")
         with open(src) as f:
             for line in f:
@@ -79,7 +82,7 @@ def main() -> None:
     meta = {
         "perply": args.perply,
         "seed": args.seed,
-        "sources": [{"path": str(s), "bytes": s.stat().st_size} for s in sources],
+        "sources": [{"path": str(s), "bytes": s.stat().st_size} for s in sources if s.exists()],
         "counts": counts,
         "available": dict(sorted(seen.items())),
     }

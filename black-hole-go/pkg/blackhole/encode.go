@@ -31,6 +31,19 @@ package blackhole
 //	22      seat: constant 1 if the mover is P1, else 0 (as v0's turn plane)
 //	23      next piece: constant (value of the piece the mover places next)/10
 //
+// Version 2 (EncodeObsV2, AlphaHole safe-piece collapsing):
+//
+//	0..9    mover's open piece one-hot (value 1..10, where openCount > 0)
+//	10..19  opponent's open piece one-hot (value 1..10, where openCount > 0)
+//	20, 21  empty, valid (as v0)
+//	22      seat: constant 1 if the mover is P1, else 0
+//	23      next piece: constant (value of the piece the mover places next)/10
+//	24      mover safe piece: 1 on in-board cells where mover piece has openCount == 0
+//	25      opponent safe piece: 1 on in-board cells where opponent piece has openCount == 0
+//	26      signed open piece value: spatial plane of open piece values / 10.0
+//	        (+v/10 for mover, -v/10 for opponent, 0 for empty/safe/off-board)
+//	27      mover banked score: constant (mover's banked net score) / 55.0
+//
 // A net's encoding is told apart by its first conv's input channels.
 const (
 	// ObsPlanes is the channel count of the v0 encoding (net input channels).
@@ -40,6 +53,9 @@ const (
 	// ObsPlanesV1 and ObsSizeV1 are the v1 counterparts.
 	ObsPlanesV1 = 24
 	ObsSizeV1   = ObsPlanesV1 * BoardRows * BoardRows
+	// ObsPlanesV2 and ObsSizeV2 are the v2 counterparts.
+	ObsPlanesV2 = 28
+	ObsSizeV2   = ObsPlanesV2 * BoardRows * BoardRows
 )
 
 // rowColOfCell returns the (row, col) of triangular cell index i.
@@ -121,6 +137,56 @@ func EncodeObsV1(b *MutableBoard, out []float32) {
 				out[plane(22, row, col)] = 1
 			}
 			out[plane(23, row, col)] = float32(next) / 10
+		}
+	}
+}
+
+// EncodeObsV2 fills out (length ObsSizeV2) with the v2 (safe-piece collapsed)
+// observation for b; see the package comment above.
+func EncodeObsV2(b *MutableBoard, out []float32) {
+	for i := range out[:ObsSizeV2] {
+		out[i] = 0
+	}
+	const n = BoardRows
+	plane := func(p, row, col int) int { return p*n*n + row*n + col }
+
+	next := int(b.NextMove())
+	sign := 1
+	if next < 0 {
+		sign, next = -1, -next
+	}
+	cells := b.Cells()
+	for i := 0; i < CellCount; i++ {
+		row, col := rowColOfCell(i)
+		v := sign * int(cells[i]) // mover's pieces positive
+		out[plane(21, row, col)] = 1
+		if v == 0 {
+			out[plane(20, row, col)] = 1
+			continue
+		}
+		if b.openCount[i] == 0 {
+			if v > 0 {
+				out[plane(24, row, col)] = 1 // mover safe
+			} else {
+				out[plane(25, row, col)] = 1 // opponent safe
+			}
+		} else {
+			if v > 0 && v <= 10 {
+				out[plane(v-1, row, col)] = 1 // mover open one-hot (0..9)
+			} else if v < 0 && v >= -10 {
+				out[plane(10+(-v)-1, row, col)] = 1 // opponent open one-hot (10..19)
+			}
+			out[plane(26, row, col)] = float32(v) / 10.0 // signed open value / 10.0
+		}
+	}
+	banked := float32(sign*int(b.score)) / 55.0
+	for row := 0; row < n; row++ {
+		for col := 0; col < n; col++ {
+			if sign > 0 {
+				out[plane(22, row, col)] = 1
+			}
+			out[plane(23, row, col)] = float32(next) / 10.0
+			out[plane(27, row, col)] = banked
 		}
 	}
 }

@@ -61,7 +61,7 @@ func (t netTensor) size() int {
 type AZNet struct {
 	t        map[string]netTensor
 	ch       int  // conv channel width
-	planes   int  // input planes: ObsPlanes (v0 encoding) or ObsPlanesV1
+	planes   int  // input planes: ObsPlanes (v0), ObsPlanesV1, or ObsPlanesV2
 	residual bool // stem + residual blocks (AZResNet) rather than plain conv1..3
 
 	// Weights repacked at parse time for the channel-last forward pass, in
@@ -246,9 +246,9 @@ func ParseNet(b []byte) (*AZNet, error) {
 	}
 	net.ch = w.dims[0]
 	net.planes = w.dims[1]
-	if net.planes != ObsPlanes && net.planes != ObsPlanesV1 {
-		return nil, fmt.Errorf("aznet: %s.weight has %d input planes, want %d or %d",
-			convNames[0], net.planes, ObsPlanes, ObsPlanesV1)
+	if net.planes != ObsPlanes && net.planes != ObsPlanesV1 && net.planes != ObsPlanesV2 {
+		return nil, fmt.Errorf("aznet: %s.weight has %d input planes, want %d, %d, or %d",
+			convNames[0], net.planes, ObsPlanes, ObsPlanesV1, ObsPlanesV2)
 	}
 	required := []string{
 		"policy.weight", "policy.bias", "value_conv.weight", "value_conv.bias",
@@ -314,7 +314,7 @@ func (net *AZNet) pack(convNames []string) error {
 	}
 	net.scratch.New = func() any {
 		return &netScratch{
-			obs: make([]float32, ObsSizeV1),
+			obs: make([]float32, ObsSizeV2),
 			a:   make([]float32, act),
 			b:   make([]float32, act),
 			c:   make([]float32, act),
@@ -481,9 +481,12 @@ func (net *AZNet) ForwardWDL(b *MutableBoard) (policy [CellCount]float32, value 
 
 	// Encode plane-major, then transpose to channel-last [pos][plane].
 	planes := net.planes
-	if planes == ObsPlanesV1 {
+	switch planes {
+	case ObsPlanesV2:
+		EncodeObsV2(b, s.obs)
+	case ObsPlanesV1:
 		EncodeObsV1(b, s.obs)
-	} else {
+	default:
 		EncodeObsV0(b, s.obs)
 	}
 	const area = netN * netN

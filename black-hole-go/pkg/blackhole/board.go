@@ -307,6 +307,11 @@ func (b *MutableBoard) GetNeighbors(idx int) []int8 {
 	return res
 }
 
+// Hash returns the orientation-0 Zobrist hash of the current board state.
+func (b *MutableBoard) Hash() uint64 {
+	return b.hashes[0]
+}
+
 func (b *MutableBoard) CanonicalHash() uint64 {
 	minHash := b.hashes[0]
 	for s := 1; s < SymmetryCount; s++ {

@@ -34,6 +34,7 @@ func main() {
 	weights := flag.String("weights", "", "load net from this .bhn file (default: embedded)")
 	seed := flag.Int64("seed", 7, "rng seed")
 	jsonlPath := flag.String("jsonl", "", "write one JSON record per evaluated position here (default: disabled)")
+	twoscale := flag.Bool("twoscale", false, "use two-scale tanh value mapping (0.8*tanh(m/2) + 0.2*tanh(m/12))")
 	flag.Parse()
 
 	net := resolveNet(*weights)
@@ -95,7 +96,8 @@ func main() {
 			_, vPos := bh.GetBestMove(b, false) // exact optimum (P1-positive)
 
 			cfg := bh.MCTSConfig{Simulations: *sims, MaxMillis: *maxMillis, K: *k,
-				Exploration: *c, Net: net, Rng: rand.New(rand.NewSource(*seed + int64(i)))}
+				Exploration: *c, Net: net, Rng: rand.New(rand.NewSource(*seed + int64(i))),
+				NetValueTwoScale: *twoscale, NetValueScale: 2.0, NetValueScale2: 12.0}
 			st := time.Now()
 			res := bh.MCTSSearch(b, cfg)
 			ms := float64(time.Since(st).Microseconds()) / 1000.0

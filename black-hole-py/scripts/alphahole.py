@@ -57,7 +57,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--arch", default="plain",
                     help="net architecture: 'plain' (shipped AZNet shape) or 'res<blocks>x<ch>', e.g. res6x64; "
                          "add '-v<N>' for an N-channel value head, '-wdl' for a win/draw/loss head and "
-                         "'-o1' for the mover-relative input encoding, e.g. plain-v8-wdl-o1")
+                         "'-o1' / '-o2' for v1 (mover-relative) or v2 (safe-piece) encoding, e.g. plain-v8-wdl-o2")
     # Self-play.
     ap.add_argument("--games", type=int, default=2000, help="self-play games per generation")
     ap.add_argument("--sims", type=int, default=200, help="full-search simulations")

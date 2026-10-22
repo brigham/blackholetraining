@@ -49,7 +49,9 @@ type player struct {
 	ms      int // wall-clock cap per move (0 = none)
 	c       float64
 	tanh    bool
+	twoscale bool
 	vscale  float64
+	vscale2 float64
 	wdl     float64
 	strat   []string        // strat_curve choose command line
 	procs   chan *stratProc // idle coprocesses
@@ -80,8 +82,12 @@ func parsePlayer(spec string) (*player, error) {
 				p.c, err = strconv.ParseFloat(val, 64)
 			case "tanh":
 				p.tanh = val == "1" || val == "true"
+			case "twoscale":
+				p.twoscale = val == "1" || val == "true"
 			case "vscale":
 				p.vscale, err = strconv.ParseFloat(val, 64)
+			case "vscale2":
+				p.vscale2, err = strconv.ParseFloat(val, 64)
 			case "wdl":
 				p.wdl, err = strconv.ParseFloat(val, 64)
 			case "s":
@@ -169,8 +175,10 @@ func (p *player) move(b *bh.MutableBoard, rng *rand.Rand) int8 {
 			K:             p.k,
 			Exploration:   p.c,
 			Net:           p.net,
-			NetValueTanh:  p.tanh,
-			NetValueScale: p.vscale,
+			NetValueTanh:     p.tanh,
+			NetValueTwoScale: p.twoscale,
+			NetValueScale:    p.vscale,
+			NetValueScale2:   p.vscale2,
 			NetWDLMargin:  p.wdl,
 			Rng:           rng,
 		})

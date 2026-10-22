@@ -25,6 +25,7 @@ import (
 	"math"
 	"math/bits"
 	"math/rand"
+	"sync"
 	"time"
 )
 
@@ -64,8 +65,14 @@ type MCTSConfig struct {
 	// monotone. Use it with nets whose value head was trained on tanh targets
 	// (AlphaHole); the shipped net was trained on clipped targets.
 	NetValueTanh bool
+	// NetValueTwoScale enables the two-scale tanh map:
+	// 0.8*tanh(m/NetValueScale) + 0.2*tanh(m/NetValueScale2).
+	// NetValueScale2 defaults to 12.0 if 0.
+	NetValueTwoScale bool
 	// NetValueScale is the margin scale for net mode (0 = AZValueScale).
 	NetValueScale float64
+	// NetValueScale2 is the secondary margin scale for NetValueTwoScale (0 = 12.0).
+	NetValueScale2 float64
 	// NetWDLMargin > 0 searches on result first, margin second, with a net
 	// that has a win/draw/loss head: a net leaf is worth
 	// (1-w)*(P(win)-P(loss)) + w*value and an exact margin m is worth
@@ -89,6 +96,13 @@ func (cfg *MCTSConfig) netValue(moverMargin float64) float64 {
 			sign = -1
 		}
 		return (1-w)*sign + w*math.Tanh(moverMargin/scale)
+	}
+	if cfg.NetValueTwoScale {
+		s2 := cfg.NetValueScale2
+		if s2 == 0 {
+			s2 = 12.0
+		}
+		return 0.8*math.Tanh(moverMargin/scale) + 0.2*math.Tanh(moverMargin/s2)
 	}
 	if cfg.NetValueTanh {
 		return math.Tanh(moverMargin / scale)
@@ -126,9 +140,11 @@ type mctsNode struct {
 	valueSum  float64     // sum of sim values, this node's mover perspective
 	children  []*mctsNode // expanded children (UCT path)
 	untried   []int8      // legal moves not yet expanded (UCT path)
-	terminal  bool        // game over here
-	proven    bool        // exact value known
-	provenVal float64     // mover-perspective value when proven
+	terminal      bool        // game over here
+	proven        bool        // exact value known
+	provenVal     float64     // mover-perspective value when proven
+	hasProvenKid  bool        // at least one child is proven
+	bestProvenVal float64     // max(-kid.provenVal) across proven children
 
 	// Net (PUCT) path only. A node is "expanded" once the net has scored it and
 	// its priors are known; kids[j] is the child for moves[j] (nil until first
@@ -302,6 +318,38 @@ func (cfg *MCTSConfig) netEval(b *MutableBoard) ([CellCount]float32, float64) {
 	return policy, float64(val)
 }
 
+type netEvalCacheEntry struct {
+	hash   uint64
+	policy [CellCount]float32
+	val    float64
+}
+
+const netCacheSize = 2048
+const netCacheMask = netCacheSize - 1
+
+type netEvalCache [netCacheSize]netEvalCacheEntry
+
+var netCachePool = sync.Pool{
+	New: func() any {
+		return new(netEvalCache)
+	},
+}
+
+func (cfg *MCTSConfig) netEvalCached(b *MutableBoard, cache *netEvalCache) ([CellCount]float32, float64) {
+	h := b.Hash() ^ 0x9e3779b97f4a7c15
+	slot := h & netCacheMask
+	if cache[slot].hash == h {
+		return cache[slot].policy, cache[slot].val
+	}
+	policy, val := cfg.netEval(b)
+	cache[slot] = netEvalCacheEntry{
+		hash:   h,
+		policy: policy,
+		val:    val,
+	}
+	return policy, val
+}
+
 func mctsSearchNet(work *MutableBoard, cfg *MCTSConfig, res MCTSResult) MCTSResult {
 	if cfg.NetWDLMargin > 0 && !cfg.Net.HasWDL() {
 		panic("blackhole: MCTSConfig.NetWDLMargin set but the net has no WDL head")
@@ -325,6 +373,9 @@ func mctsSearchNet(work *MutableBoard, cfg *MCTSConfig, res MCTSResult) MCTSResu
 	}
 
 	root := mctsNewNodeNet(work, -1, cfg)
+	cache := netCachePool.Get().(*netEvalCache)
+	*cache = netEvalCache{}
+	defer netCachePool.Put(cache)
 
 	// For self-play we inject exploration noise into the root priors, which
 	// requires the root to be expanded first. Prime it with one net evaluation
@@ -345,7 +396,7 @@ func mctsSearchNet(work *MutableBoard, cfg *MCTSConfig, res MCTSResult) MCTSResu
 	// negligible next to any simulation's net forward pass or solve.
 	start := time.Now()
 	for i := 0; i < cfg.Simulations && !root.proven; i++ {
-		res.NodeCount += mctsSimulateNet(work, root, cfg)
+		res.NodeCount += mctsSimulateNet(work, root, cfg, cache)
 		res.Simulations++
 		if cfg.MaxMillis > 0 && time.Since(start) > time.Duration(cfg.MaxMillis)*time.Millisecond {
 			break
@@ -452,7 +503,7 @@ func mctsNewNodeNet(work *MutableBoard, move int8, cfg *MCTSConfig) *mctsNode {
 	return n
 }
 
-func mctsSimulateNet(work *MutableBoard, root *mctsNode, cfg *MCTSConfig) int {
+func mctsSimulateNet(work *MutableBoard, root *mctsNode, cfg *MCTSConfig, cache *netEvalCache) int {
 	path := []*mctsNode{root}
 	node := root
 	created := 0
@@ -498,7 +549,7 @@ func mctsSimulateNet(work *MutableBoard, root *mctsNode, cfg *MCTSConfig) int {
 		node.provenVal = v
 		leafProven = true
 	default: // above the frontier: score + expand with the net
-		policy, val := cfg.netEval(work)
+		policy, val := cfg.netEvalCached(work, cache)
 		mctsInitNet(node, work, policy[:])
 		v = val
 	}
@@ -507,6 +558,9 @@ func mctsSimulateNet(work *MutableBoard, root *mctsNode, cfg *MCTSConfig) int {
 	cur := v
 	for i := len(path) - 1; i >= 0; i-- {
 		n := path[i]
+		if n.hasProvenKid && cur < n.bestProvenVal {
+			cur = n.bestProvenVal
+		}
 		n.visits++
 		n.valueSum += cur
 		cur = -cur
@@ -516,9 +570,6 @@ func mctsSimulateNet(work *MutableBoard, root *mctsNode, cfg *MCTSConfig) int {
 	if leafProven {
 		for i := len(path) - 2; i >= 0; i-- {
 			mctsProveNet(path[i])
-			if !path[i].proven {
-				break
-			}
 		}
 	}
 
@@ -602,16 +653,30 @@ func sampleGamma(rng *rand.Rand, k float64) float64 {
 }
 
 // selectPUCT returns the index into node.moves maximizing the PUCT score
-// Q + c*P*sqrt(N_parent)/(1+N_child). Unvisited children use Q=0 (neutral FPU).
+// Q + c*P*sqrt(N_parent)/(1+N_child).
+//
+// 1. Proven-child pruning: already-proven children are skipped during selection,
+//    forcing search to explore and solve remaining unproven lines.
+// 2. Dynamic FPU: unvisited children use parent-relative Q (parentQ - fpuReduction)
+//    rather than optimistic 0 (draw), avoiding blunders in losing positions.
 func selectPUCT(node *mctsNode, cfg *MCTSConfig) int {
 	sqrtNp := math.Sqrt(float64(node.visits))
+	parentQ := 0.0
+	if node.visits > 0 {
+		parentQ = node.valueSum / float64(node.visits)
+	}
+	fpuQ := math.Max(-1.0, parentQ-0.2)
+
 	best := -1
 	bestU := math.Inf(-1)
 	for j := range node.moves {
 		kid := node.kids[j]
-		var q float64
+		if kid != nil && kid.proven {
+			continue // skip already-proven children
+		}
+		q := fpuQ
 		n := 0
-		if kid != nil {
+		if kid != nil && kid.visits > 0 {
 			q = -mctsChildValue(kid, cfg) // value to node's mover
 			n = kid.visits
 		}
@@ -620,26 +685,45 @@ func selectPUCT(node *mctsNode, cfg *MCTSConfig) int {
 			bestU, best = u, j
 		}
 	}
+	if best == -1 {
+		// All children are proven; pick the best proven child.
+		for j := range node.moves {
+			kid := node.kids[j]
+			if kid != nil && kid.proven {
+				if best == -1 || -kid.provenVal > -node.kids[best].provenVal {
+					best = j
+				}
+			}
+		}
+	}
 	return best
 }
 
-// mctsProveNet proves `node` once every legal move has a proven child, taking
-// the max child value (MCTS-Solver rule, margin/normalized form).
+// mctsProveNet updates proven status and tracks bestProvenVal.
+// If all legal moves have proven children, node itself is proved.
 func mctsProveNet(node *mctsNode) {
 	if node.proven || !node.expanded || len(node.moves) == 0 {
 		return
 	}
+	allProven := true
 	best := math.Inf(-1)
 	for j := range node.moves {
 		kid := node.kids[j]
 		if kid == nil || !kid.proven {
-			return
+			allProven = false
+			continue
 		}
 		if v := -kid.provenVal; v > best {
 			best = v
 		}
 	}
-	node.proven, node.provenVal = true, best
+	if best > math.Inf(-1) {
+		node.hasProvenKid = true
+		node.bestProvenVal = best
+	}
+	if allProven {
+		node.proven, node.provenVal = true, best
+	}
 }
 
 // mctsNewNode builds a node for the current position of `work`. `move` is the

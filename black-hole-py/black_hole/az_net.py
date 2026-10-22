@@ -28,6 +28,7 @@ BOARD = 6
 CELLS = 21
 OBS_PLANES = 23
 OBS_PLANES_V1 = 24  # mover-relative encoding; see encode_obs_v1
+OBS_PLANES_V2 = 28  # safe-piece + mover-relative + scalar-magnitude; see encode_obs_v2
 # Normalizes an exact P1-margin into the net's tanh value range. Chosen so the
 # bulk of book margins land inside (-1, 1) without saturating tanh; see
 # build_az_dataset's printed stats. Go's net-MCTS uses the same constant to keep
@@ -116,8 +117,94 @@ def encode_obs_v1(cells: np.ndarray, p1_to_move: np.ndarray) -> np.ndarray:
     return obs
 
 
+def _build_adj_matrix() -> np.ndarray:
+    adj = np.zeros((CELLS, CELLS), dtype=np.int32)
+    def cell_idx(r, c):
+        return r * (r + 1) // 2 + c
+    for r in range(BOARD):
+        for c in range(r + 1):
+            idx = cell_idx(r, c)
+            nbrs = []
+            if r - 1 >= 0:
+                if c - 1 >= 0:
+                    nbrs.append(cell_idx(r - 1, c - 1))
+                if c <= r - 1:
+                    nbrs.append(cell_idx(r - 1, c))
+            if c - 1 >= 0:
+                nbrs.append(cell_idx(r, c - 1))
+            if c + 1 <= r:
+                nbrs.append(cell_idx(r, c + 1))
+            if r + 1 < BOARD:
+                nbrs.append(cell_idx(r + 1, c))
+                if c + 1 <= r + 1:
+                    nbrs.append(cell_idx(r + 1, c + 1))
+            for n in nbrs:
+                adj[idx, n] = 1
+    return adj
+
+
+ADJ = _build_adj_matrix()
+
+
+def encode_obs_v2(cells: np.ndarray, p1_to_move: np.ndarray) -> np.ndarray:
+    """Vectorized v2 (safe-piece collapsed) encoding, twin of Go's EncodeObsV2.
+
+    Planes 0-9 / 10-19 hold mover's / opponent's open pieces (openCount > 0),
+    20-21 are empty / valid, 22 is seat, 23 is next piece / 10, 24-25 are
+    mover / opponent safe pieces (openCount == 0), 26 is signed open piece
+    value / 10.0 (+v/10 mover, -v/10 opp, 0 empty/safe), and 27 is mover's
+    banked score / 55.0. Returns (B, 28, 6, 6) float32.
+    """
+    b = cells.shape[0]
+    sign = np.where(p1_to_move == 1, 1, -1).astype(np.int32)
+    mover_cells = cells.astype(np.int32) * sign[:, None]
+
+    is_empty = (cells == 0).astype(np.int32)
+    empty_nb = is_empty @ ADJ
+    is_occupied = (cells != 0)
+    is_safe = is_occupied & (empty_nb == 0)
+    is_open = is_occupied & (empty_nb > 0)
+
+    p1_banked = (cells * is_safe).sum(axis=1).astype(np.float32)
+    mover_banked = (p1_banked * sign) / 55.0
+
+    grid = np.zeros((b, BOARD, BOARD), dtype=np.int32)
+    grid[:, _rows, _cols] = mover_cells
+
+    open_mask = np.zeros((b, BOARD, BOARD), dtype=bool)
+    open_mask[:, _rows, _cols] = is_open
+
+    safe_mask = np.zeros((b, BOARD, BOARD), dtype=bool)
+    safe_mask[:, _rows, _cols] = is_safe
+
+    obs = np.zeros((b, OBS_PLANES_V2, BOARD, BOARD), dtype=np.float32)
+    for v in range(1, 11):
+        obs[:, v - 1] = (grid == v) & open_mask
+        obs[:, 10 + v - 1] = (grid == -v) & open_mask
+
+    valid = np.zeros((BOARD, BOARD), dtype=np.float32)
+    valid[_rows, _cols] = 1.0
+    obs[:, 20] = ((grid == 0) & (valid[None] == 1)).astype(np.float32)
+    obs[:, 21] = valid[None]
+    obs[:, 22] = p1_to_move.reshape(b, 1, 1).astype(np.float32)
+    nxt = (cells != 0).sum(axis=1) // 2 + 1
+    obs[:, 23] = (nxt / 10.0).reshape(b, 1, 1)
+
+    obs[:, 24] = ((grid > 0) & safe_mask).astype(np.float32)
+    obs[:, 25] = ((grid < 0) & safe_mask).astype(np.float32)
+
+    signed_open = np.zeros((b, BOARD, BOARD), dtype=np.float32)
+    signed_open[:, _rows, _cols] = np.where(is_open, mover_cells / 10.0, 0.0)
+    obs[:, 26] = signed_open
+
+    obs[:, 27] = mover_banked.reshape(b, 1, 1)
+    return obs
+
+
 def encode_obs(planes: int, cells: np.ndarray, p1_to_move: np.ndarray) -> np.ndarray:
-    """Encode for a net with `planes` input channels (v0: 23, v1: 24)."""
+    """Encode for a net with `planes` input channels (v0: 23, v1: 24, v2: 28)."""
+    if planes == OBS_PLANES_V2:
+        return encode_obs_v2(cells, p1_to_move)
     if planes == OBS_PLANES_V1:
         return encode_obs_v1(cells, p1_to_move)
     return encode_obs_v0(cells, p1_to_move)
@@ -222,13 +309,15 @@ def make_net(arch: str) -> nn.Module:
     """Build a net from an arch string: 'plain' (AZNet, the shipped shape) or
     'res<blocks>x<ch>' (AZResNet), e.g. 'res6x64', optionally suffixed '-v<N>'
     for an N-channel value-head conv (default 1), '-wdl' for a win/draw/loss
-    head and/or '-o1' for the v1 (mover-relative) input encoding, e.g.
-    'plain-v8-wdl-o1'."""
+    head and/or '-o1' / '-o2' for v1 (mover-relative) or v2 (safe-piece)
+    input encoding, e.g. 'plain-v8-wdl-o2'."""
     trunk, *suffixes = arch.split("-")
     value_ch, wdl, planes = 1, False, OBS_PLANES
     for sfx in suffixes:
         if sfx == "wdl" and not wdl:
             wdl = True
+        elif sfx == "o2" and planes == OBS_PLANES:
+            planes = OBS_PLANES_V2
         elif sfx == "o1" and planes == OBS_PLANES:
             planes = OBS_PLANES_V1
         elif sfx.startswith("v") and sfx[1:].isdigit() and int(sfx[1:]) > 0:
@@ -274,7 +363,11 @@ def bhn_arch(state: dict[str, torch.Tensor]) -> str:
     if "value_wdl.weight" in state:
         arch += "-wdl"
     first = state["stem.weight"] if "stem.weight" in state else state["conv1.weight"]
-    return arch + "-o1" if first.shape[1] == OBS_PLANES_V1 else arch
+    if first.shape[1] == OBS_PLANES_V2:
+        return arch + "-o2"
+    if first.shape[1] == OBS_PLANES_V1:
+        return arch + "-o1"
+    return arch
 
 
 def net_from_bhn(path: str | Path) -> nn.Module:

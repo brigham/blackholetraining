@@ -71,6 +71,22 @@ func TestAZNetV1Golden(t *testing.T) {
 	checkGolden(t, net, "testdata/aznet_v1_golden.json")
 }
 
+// TestAZNetV2Golden checks the v2 (safe-piece) encoding end to end: a
+// tiny randomized plain net taking 28 planes (scripts/make_resnet_golden.py).
+func TestAZNetV2Golden(t *testing.T) {
+	if BoardRows != 6 {
+		t.Skip("net is 6-row only")
+	}
+	net, err := LoadNetFile("testdata/aznet_v2_golden.bhn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if net.planes != ObsPlanesV2 {
+		t.Fatalf("parsed planes=%d, want %d", net.planes, ObsPlanesV2)
+	}
+	checkGolden(t, net, "testdata/aznet_v2_golden.json")
+}
+
 func checkGolden(t *testing.T, net *AZNet, path string) {
 	t.Helper()
 	raw, err := os.ReadFile(path)

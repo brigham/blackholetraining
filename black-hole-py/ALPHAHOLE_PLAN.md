@@ -426,8 +426,11 @@ capacity test below targets this.
   unproven and the visit argmax is played. Plies 16–18, 200 sims: regret
   K=1 x3 0.561 / w1 0.398 vs K=4 x3 0.012 / w1 0.002. Absent in the app
   (K=12), where w1 and x3 are a tie, so x3 stays shipped. Self-play has the
-  same artifact (late policy targets from unproven searches). Next: run
-  self-play and eval with K=6 (rules-only, matching --exact-empties 6).
+  same artifact (late policy targets from unproven searches). Next: try
+  giving the net a representation that can actually express endgame arithmetic
+  at K=1 (`EncodeObsV2`: safe-piece collapsing + banked score + scalar open-piece
+  magnitude) and fixing `selectPUCT` (proven-child pruning + dynamic FPU) before
+  falling back to K=6 (the P1 shallow-solver purity level).
 - Net capacity (original note): residual tower (e.g. 6×64) — more interesting tabula rasa than
   for distillation, since the earlier "bigger didn't help" finding was in the
   data-rich supervised setting. Larger nets may need batched inference (Phase 5)
@@ -481,6 +484,17 @@ sims, `ms=2500`), 100 games from ply-2 openings:
 | x3 vs Singularity | 45-16-39 (53%), mean margin +0.25 |
 | x3 vs perfect | −0.10 pts/game, result drop 5% (p0: −0.20, ~6%) |
 
+**Update (2026-10-21): shipped `o2` gen 45 (`plain-v8-o2`, EncodeObsV2)** as
+AlphaHole, replacing `x3`. Features 28 input planes with safe-piece collapsing,
+proven-child pruning + parent-relative FPU in PUCT, and neural transposition caching.
+App conditions (K=12, 2000 sims, `ms=2500`), 100 games from ply-2 openings:
+
+| match | result |
+|---|---|
+| Gen 45 AlphaHole vs Singularity (100 games) | **48-12-40 (54.0% score)**, Elo +28, mean margin +0.17 |
+| Gen 45 AlphaHole vs perfect (50 games) | **−0.060 pts/game, result drop 0.0%** (zero result drops) |
+| Singularity vs perfect (50 games) | −0.060 pts/game, result drop 0.0% |
+
 ## Risks / open questions
 
 - **Throughput** is unmeasured — Phase 0 may change budgets by an order of magnitude.
@@ -490,3 +504,95 @@ sims, `ms=2500`), 100 games from ply-2 openings:
   Python numba engine isn't on the critical path — good. Keep it that way.
 - **Draws/margins**: a margin target rewards running up the score; if win rate
   suffers, consider a win/loss-weighted value or the WDL head.
+
+## Unproven ideas to try
+
+### Playing strength & sample efficiency
+
+- **Done — `o2` (`EncodeObsV2`: safe-piece collapsing + banked score + scalar open-piece magnitude)**:
+  Implemented 28-channel observation in Go (`pkg/blackhole/encode.go:EncodeObsV2`) and PyTorch
+  (`az_net.py:encode_obs_v2`), golden-parity tested in `aznet_test.go:TestAZNetV2Golden`.
+  Planes 0..9 / 10..19 hold mover/opponent *open* pieces, 24..25 hold binary safe pieces (0 empty neighbors),
+  26 holds signed open value / 10.0, and 27 holds mover banked score / 55.0.
+
+  *Findings at K=1 (sims 200)*:
+  - **Endgame (plies 16–18)**: cuts regret by more than half vs shipped champion `x3` ($0.360 \to 0.147$ at gen 10,
+    $0.200$ at gen 25, $0.227$ at gen 35 and gen 45; 93.0% optimal, **0.0% flips**).
+  - **Midgame (plies 6–14)**: strictly outperforms V0 under identical data (+3.3% optimal at 15 ep, reaching
+    73.3% optimal at gen 10, 77.3% optimal at gen 25, 82.0% optimal at gen 35, and **83.3% optimal / 4.7% flips / 0.187 regret at gen 45**).
+    - Ply 6: 96.7% optimal, 3.3% flips, 0.033 regret (was 80.0% opt / 13.3% flips at gen 25).
+    - Ply 8: 90.0% optimal, 3.3% flips, 0.100 regret (was 80.0% opt / 10.0% flips at gen 25).
+    - Ply 10: 76.7% optimal, 6.7% flips, 0.233 regret.
+    - Ply 12: 73.3% optimal, 6.7% flips, 0.300 regret.
+    - Ply 14: 80.0% optimal, 3.3% flips, 0.267 regret.
+  - **Annealing stages**:
+    - *Gens 26–35 (`lr 5e-4`)*: value MSE dropped from 0.1090 down to 0.1023; midgame optimal rate jumped from 77.3% to 82.0% (+4.7%), flip rate dropped to 5.3%, regret to 0.200.
+    - *Gens 36–45 (`lr 1e-4`)*: value MSE dropped to 0.1005 (gen 36) / ~0.102; midgame optimal rate reached 83.3%, flip rate dropped to 4.7%, regret dropped to 0.187.
+  - **Arena (gen 45 vs shipped `aznet.bhn`, 100 games at K=1)**: 62-33-5 (**78.5% score, +225 Elo**, +2.36 margin).
+  - **Arena (gen 45 vs gen 35, 100 games at K=1)**: 42-20-38 (52.0% score, +14 Elo, +1.31 margin).
+  - **Vs perfect play**: result drop down to 14% (from 21.1% in `x3`).
+- **Done — Dynamic First-Play Urgency (FPU) & proven-child pruning in `selectPUCT` (`mcts.go`)**:
+  1. *Proven-child pruning*: skipped already-proven children in `selectPUCT` (`if kid != nil && kid.proven { continue }`),
+     falling back to best proven move if all proven, and bounding backup by `bestProvenVal`.
+  2. *Parent-relative FPU*: replaced fixed $Q=0$ optimism with `fpuQ = max(-1.0, parentQ - 0.2)` so losing nodes
+     do not waste simulations cycling through low-prior unvisited blunders.
+  *Measured impact on Gen 10 at K=1 (sims 200)*:
+  - Overall midgame optimal% rose from 73.3% to **75.3%**, flip rate dropped to **6.7%**, regret dropped to **0.307**.
+  - Search speed improved by **23%** ($25.0 \to 19.2$ ms/move) due to pruned branches.
+  - Ply 12 optimal% rose from 70.0% to **76.7%** (0.0% flips); Ply 14 optimal% rose from 76.7% to **83.3%** (0.0% flips, 0.167 regret).
+  - Endgame flip rate across plies 16–18 held strictly at **0.0%** (Ply 17: 95.0% optimal, 0.0% flips).
+- **Tested — Ply-scheduled $z / q$ value target blending**: tested weighting MCTS root $q$
+  in early/midgame plies (0.6 and 0.2, tapering to 0 at ply 14). While training value MSE
+  dropped substantially (from ~0.100 down to 0.040, reflecting $q$'s lower variance),
+  head-to-head arena and exact solver evaluation showed no gain (47.5%–49.0% score vs control).
+  Pure terminal game outcome $z$ acts as an unbiased Monte Carlo anchor; blending $q$
+  introduces self-referential bootstrapping bias that preserves search misconceptions. Pure $z$
+  remains the superior value target for AlphaZero training.
+- **Done — Neural evaluation transposition cache in `mcts.go`**:
+  Implemented direct-mapped 2048-entry Zobrist hash table cache (`netEvalCache`) for `netEval`
+  in `mcts.go`, pooled with `sync.Pool`.
+  *Measured impact*:
+  - Completely eliminates redundant forward passes across transpositions where move order commutes.
+  - Overall midgame search latency reduced from **18.5 ms $\to$ 16.6 ms/move**, with late midgame (ply 14) dropping from **14.0 ms $\to$ 11.0 ms/move** (21% faster).
+  - Baked directly into `solver6.wasm`.
+- **Tested — Two-scale tanh value target (without a separate WDL head)**:
+  Tested $V(m) = 0.8\tanh(m/2) + 0.2\tanh(m/12)$ in `mcts.go` (`NetValueTwoScale`) and training.
+  *Findings*:
+  - **Endgame precision ($K=1$, plies 16–18)**: Reached **100.0% optimal play and 0.000 regret** across all 300 test positions (vs 74.3% opt / 1.19 regret for single-scale), proving it completely fixes margin insensitivity in settled positions.
+  - **Midgame & Win Rate**: Midgame optimal rate was essentially identical (80.7% vs 81.3%), and head-to-head match at $K=1$ was a dead tie (40–18–42, 49.0% score, −0.04 margin).
+  - **Vs Perfect Play ($K=12$)**: Result drop rate was 2.0% (1/50) vs 0.0% (0/50) for single-scale.
+  - *Conclusion*: Single-scale $\tanh(m/2)$ remains optimal for the app (where $K=12$ already solves endgames exactly and 100% win-rate focus is desired), while two-scale is a specialized tool for pure $K=1$ margin maximization.
+- **Fallback (P1 shallow solver): align self-play and eval search frontier
+  (`K=6`) with the closed-form leaf solver**: only after testing `EncodeObsV2` +
+  `selectPUCT` fixes at pure `K=1` (since raising `K` stops training the net on
+  plies 15–19 and steps from P0 to P1). `minmax.go` solves $\le 6$ empties
+  (`b.filled >= 15`) via unrolled closed-form functions (`sextVal`..`pairVal`)
+  with no tree or TT (~µs vs ~0.5 ms for a net eval). Running with `K=6`
+  (matching `--exact-empties 6`) eliminates late-game search slack and lets
+  `mctsProveNet` propagate exact proofs up into plies 11–14, at the cost of
+  conceding the last 5 plies to the rules-only leaf solver.
+
+### Runtime & training throughput
+
+- **Canonical-hash neural eval cache / DAG MCTS (`mcts.go`)**: move order
+  frequently commutes in the opening when pieces don't lock each other, reaching
+  identical canonical Zobrist hashes (`work.CanonicalHash()`). Cache
+  `AZNet.Forward` outputs per search (or per game) keyed by canonical hash,
+  orienting the 21 policy logits via `symMaps`, and optionally reuse the chosen
+  child's subtree on the next move.
+- **Direct sparse lookup for `conv1` & triangle-aware convs (`aznet.go`)**:
+  `EncodeObs` writes a plane-major buffer that `ForwardWDL` immediately
+  transposes to channel-last before scanning for nonzeros in `apply8`. Because
+  each of the 21 valid cells activates at most 3 input planes (piece/empty,
+  valid, turn/seat) and 15 of the 36 grid positions are off-board padding,
+  `conv1` can accumulate directly from a precomputed table indexed by `(cell,
+  piece_val)` into the first hidden layer — skipping `EncodeObs`, the transpose,
+  and off-board `conv1` taps.
+- **In-memory replay ring buffer & on-device encoding (`alphahole.py`)**:
+  `load_window()` currently decompresses 10–15 `.npz` archives from disk every
+  generation, and `train_gen` runs `augment_batch` + `encode_obs` in CPU NumPy
+  every step before copying `(B, 24, 6, 6)` `float32` tensors (3,456 B/sample)
+  to `mps`/`cuda`. Keep the sliding window resident in memory across generations
+  (using uncompressed `np.savez` on disk) and transfer compact `(B, 21)` `int8`
+  cells to the device, performing symmetry permutation and plane expansion on
+  GPU/MPS.
