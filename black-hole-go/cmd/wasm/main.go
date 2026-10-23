@@ -65,6 +65,7 @@ func main() {
 	js.Global().Set("blackHoleSolve", js.FuncOf(solve))
 	js.Global().Set("blackHoleMcts", js.FuncOf(mctsMove))
 	js.Global().Set("blackHoleEvaluateMoves", js.FuncOf(evaluateMoves))
+	js.Global().Set("blackHoleDiagnose", js.FuncOf(diagnose))
 	// Keep the Go runtime alive so the exported functions stay callable.
 	select {}
 }
@@ -353,6 +354,70 @@ func boardFromCells(cells js.Value) (*blackhole.MutableBoard, error) {
 		vals[i] = int8(cells.Index(i).Int())
 	}
 	return blackhole.BoardFromCells(vals)
+}
+
+// diagnose exposes DiagnoseMistake to JavaScript for coach review analysis.
+//
+//	blackHoleDiagnose(cells number[], playedMove: number, bestMove: number, loss: number) -> object
+func diagnose(_ js.Value, args []js.Value) any {
+	if len(args) < 4 {
+		return map[string]any{"error": "blackHoleDiagnose requires cells, playedMove, bestMove, loss"}
+	}
+	board, err := boardFromCells(args[0])
+	if err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	played := int8(args[1].Int())
+	best := int8(args[2].Int())
+	loss := args[3].Int()
+
+	d := blackhole.DiagnoseMistake(board, played, best, loss)
+
+	res := map[string]any{
+		"player":             d.Player,
+		"playedIndex":        int(d.PlayedIndex),
+		"playedRow":          d.PlayedRow,
+		"playedCol":          d.PlayedCol,
+		"bestIndex":          int(d.BestIndex),
+		"bestRow":            d.BestRow,
+		"bestCol":            d.BestCol,
+		"loss":               d.Loss,
+		"theme":              string(d.Theme),
+		"headline":           d.Headline,
+		"weaknessSummary":    d.WeaknessSummary,
+		"alternativeSummary": d.AlternativeSummary,
+	}
+
+	if d.Threat != nil {
+		res["threat"] = map[string]any{
+			"row":       d.Threat.Row,
+			"col":       d.Threat.Col,
+			"index":     int(d.Threat.Index),
+			"ownLoss":   d.Threat.OwnLoss,
+			"oppLoss":   d.Threat.OppLoss,
+			"netThreat": d.Threat.NetThreat,
+		}
+	}
+
+	if d.PlayedEnding != nil {
+		res["playedEnding"] = map[string]any{
+			"holeRow":    d.PlayedEnding.HoleRow,
+			"holeCol":    d.PlayedEnding.HoleCol,
+			"holeIndex":  int(d.PlayedEnding.HoleIndex),
+			"blueLost":   d.PlayedEnding.BlueLost,
+			"orangeLost": d.PlayedEnding.OrangeLost,
+		}
+	}
+	if d.BestEnding != nil {
+		res["bestEnding"] = map[string]any{
+			"holeRow":    d.BestEnding.HoleRow,
+			"holeCol":    d.BestEnding.HoleCol,
+			"holeIndex":  int(d.BestEnding.HoleIndex),
+			"blueLost":   d.BestEnding.BlueLost,
+			"orangeLost": d.BestEnding.OrangeLost,
+		}
+	}
+	return res
 }
 
 func errResult(msg string) map[string]any {

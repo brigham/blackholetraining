@@ -3,6 +3,7 @@ import {Board} from './black_hole_game';
 import BoardView from './BoardView';
 import {describeOutcome, verifiedCoachingMoves} from './coaching';
 import type {CoachingMoment, CoachingMove, CoachingReview} from './coaching';
+import {computeTerminalEnding} from './coachingAnalysis';
 import {createReviewSolver} from './solverService';
 import './Coaching.css';
 
@@ -64,9 +65,29 @@ export default function ReviewDecision({review, multiplePlayers, onExit, onExamp
             {bestAttempt && <p>Any move tied for the best exact result counts.</p>}
         </div>}
         {revealed && <div className="coaching-panel" aria-live="polite">
-            <h2>{view === 'before' ? 'Compare the choices' : view === 'played' ? moveLabel : review.kind === 'best-play' ? 'An optimal choice' : 'The alternative'}</h2>
+            <div className="coaching-badge-row">
+                <h2>{view === 'before' ? 'Compare the choices' : view === 'played' ? moveLabel : review.kind === 'best-play' ? 'An optimal choice' : 'The alternative'}</h2>
+                {review.kind === 'improvement' && moment.diagnosis && (
+                    <>
+                        <span className="badge-experimental">EXPERIMENTAL COACH</span>
+                        <span className="badge-theme">{moment.diagnosis.theme}</span>
+                    </>
+                )}
+            </div>
             {view !== 'before' && <p><strong>{playerColor}: {describeOutcome(selected.score, moment.player)}</strong>, with best play from here.</p>}
             <p>{moment.explanation}</p>
+            {review.kind === 'improvement' && moment.diagnosis && (
+                <div className="coaching-breakdown">
+                    <div className="breakdown-item">
+                        <span className="breakdown-label">Weakness Exposed</span>
+                        <p>{moment.diagnosis.weaknessSummary}</p>
+                    </div>
+                    <div className="breakdown-item">
+                        <span className="breakdown-label">Better Alternative</span>
+                        <p>{moment.diagnosis.alternativeSummary}</p>
+                    </div>
+                </div>
+            )}
             <p className="coaching-note">Outcomes assume best play by both sides from this position. Your actual game may have ended differently.</p>
         </div>}
         <div className="coaching-actions">
@@ -114,6 +135,7 @@ function Continuation({board: firstBoard, moment}: {board: Board; moment: Coachi
     }, [firstBoard, retry]);
 
     const scores = board.isGameOver() ? board.scores() : null;
+    const terminalEnding = board.isGameOver() ? computeTerminalEnding(board) : null;
     return <section className="coaching-example" aria-label="Example ending with best play">
         <p className="eyebrow">Example ending · Best play by both sides</p>
         <h2>One way this position can finish.</h2>
@@ -126,5 +148,10 @@ function Continuation({board: firstBoard, moment}: {board: Board; moment: Coachi
             <button className="secondary" disabled={!current || !!current.error || step >= positions.length - 1} onClick={() => setStep(value => value + 1)}>Next</button>
         </div>
         {scores && <p role="status">Example final safe points: <span className="coaching-player-1">Blue {scores.player1}</span> · <span className="coaching-player-2">Orange {scores.player2}</span>. {color(moment.player)}: {describeOutcome(scores.player1 - scores.player2, moment.player)}.</p>}
+        {terminalEnding && (
+            <div className="coaching-terminal-summary">
+                <p><strong>Black Hole at row {terminalEnding.holeRow + 1}, space {terminalEnding.holeCol + 1}:</strong> {terminalEnding.swallowedBlue.length > 0 ? `Blue lost piece${terminalEnding.swallowedBlue.length > 1 ? 's' : ''} ${terminalEnding.swallowedBlue.map(p => p.value).join(', ')} (-${terminalEnding.blueLost})` : 'Blue lost 0'}{' · '}{terminalEnding.swallowedOrange.length > 0 ? `Orange lost piece${terminalEnding.swallowedOrange.length > 1 ? 's' : ''} ${terminalEnding.swallowedOrange.map(p => Math.abs(p.value)).join(', ')} (-${terminalEnding.orangeLost})` : 'Orange lost 0'}</p>
+            </div>
+        )}
     </section>;
 }

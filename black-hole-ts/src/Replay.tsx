@@ -100,7 +100,18 @@ export default function Replay({ board: finalBoard, players = BOTH_PLAYERS, onBa
                     {board.isGameOver() && <p>Safe points: <span className="replay-blue">Blue {scores.player1}</span> · <span className="replay-orange">Orange {scores.player2}</span></p>}
                     {step > 0 && <div className="coaching-panel review-decision" aria-label={`Analysis of move ${step}`}>
                         {moment ? <>
-                            <h2>Move {step}: {mistakeLabel(moment)}</h2>
+                            <div className="coaching-badge-row">
+                                <h2>Move {step}: {mistakeLabel(moment)}</h2>
+                                {moment.diagnosis && moment.loss > 0 && (
+                                    <>
+                                        <span className="badge-experimental">EXPERIMENTAL COACH</span>
+                                        <span className="badge-theme">{moment.diagnosis.theme}</span>
+                                    </>
+                                )}
+                            </div>
+                            {moment.diagnosis && moment.loss > 0 && (
+                                <p className="coaching-why-summary"><strong>Why:</strong> {moment.diagnosis.weaknessSummary}</p>
+                            )}
                             <p>{moment.player === 1 ? 'Blue' : 'Orange'}: {describeOutcome(moment.played.score, moment.player)} after the recorded move, with perfect play from here.</p>
                             {moment.loss > 0 && <p>A best move would {describeOutcome(moment.best.score, moment.player)}.</p>}
                             <div className="coaching-actions"><button className="primary" onClick={() => setPractice('try')}>{moment.loss > 0 ? 'Try another move' : 'Try this position'}</button><button className="secondary" onClick={() => setPractice('show')}>Show best move</button></div>

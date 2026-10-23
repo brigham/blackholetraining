@@ -17,5 +17,16 @@
 .coaching-tabs button[aria-pressed="true"] { border-color: #ffd166; background: var(--accent-bg); color: #ffd166; }
 .coaching-example { width: 100%; padding: 22px 0 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .coaching-step-controls > span { min-width: 56px; font-variant-numeric: tabular-nums; }
+.coaching-badge-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.coaching-badge-row h2 { margin: 0; }
+.badge-experimental { font-size: 0.68rem; font-weight: 750; text-transform: uppercase; letter-spacing: 0.08em; padding: 3px 8px; border-radius: 6px; background: rgba(168, 85, 247, 0.16); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.38); line-height: 1.2; display: inline-flex; align-items: center; }
+.badge-theme { font-size: 0.75rem; font-weight: 650; padding: 3px 9px; border-radius: 6px; background: rgba(255, 209, 102, 0.12); color: #ffd166; border: 1px solid rgba(255, 209, 102, 0.32); line-height: 1.2; display: inline-flex; align-items: center; }
+.coaching-breakdown { margin: 14px 0; padding: 14px 16px; background: rgba(255, 255, 255, 0.035); border: 1px solid var(--border); border-radius: 14px; display: flex; flex-direction: column; gap: 10px; }
+.breakdown-item { display: flex; flex-direction: column; gap: 4px; font-size: 0.95rem; line-height: 1.5; }
+.breakdown-item p { margin: 0; }
+.breakdown-label { font-size: 0.72rem; font-weight: 750; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-h); }
+.coaching-why-summary { font-size: 0.95rem; color: #ffd166; background: rgba(255, 209, 102, 0.06); padding: 8px 12px; border-radius: 8px; border-left: 3px solid #ffd166; margin: 8px 0; }
+.coaching-terminal-summary { width: 100%; margin-top: 6px; padding: 10px 14px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border); border-radius: 10px; font-size: 0.9rem; text-align: center; }
+.coaching-terminal-summary p { margin: 2px 0; }
 @media (max-width: 600px) { .coaching-screen { gap: 14px; padding-inline: 12px; } .coaching-panel { padding: 16px; } .coaching-heading { justify-content: center; } .coaching-tabs { gap: 6px; } .coaching-tabs button { padding: 10px 12px; font-size: .85rem; } }
 @media (prefers-reduced-motion: reduce) { .coaching-screen *, .coaching-screen *::before, .coaching-screen *::after { animation: none !important; transition: none !important; } }
