@@ -43,6 +43,12 @@ func moreStrategies(name string) Strategy {
 	if s, ok := parseRuleBot(name); ok {
 		return s
 	}
+	if s, ok := parseFieldGuideBot(name); ok {
+		return s
+	}
+	if s, ok := parseHandBot(name); ok {
+		return s
+	}
 	var pct int
 	if n, _ := fmt.Sscanf(name, "noisy:%d", &pct); n == 1 {
 		return NoisyStrat{Pct: pct}
@@ -67,7 +73,8 @@ func evalByName(n string) Eval {
 	panic("unknown eval " + n)
 }
 func moreKnown() []string {
-	return []string{"phase[:switch=N,switch1=N,switch2=N,expose=N,tail=N,book=0|1]", "random", "perfect", "noisy:PCT"}
+	return []string{"phase[:switch=N,switch1=N,switch2=N,expose=N,tail=N,book=0|1]", "rule[:options]", "field[:fire=N,tail=N]", "hand[:p1=KEYS,p2=KEYS,corner=N,tail=N,read=N,beam=N]",
+		"random", "perfect", "noisy:PCT"}
 }
 
 func parseInts(s string) []int {

@@ -454,6 +454,9 @@ Two cautions for future rule fitting:
 
 ### Summary card
 
+(2026-11-11: a one-rule hand strategy, measured against this card's phase bot
+and found about equal in strength, is in [`human-strategy.md`](human-strategy.md).)
+
 1. Open in a corner; put your 2 on the edge, not touching P2's piece.
 2. If P2's first piece lands in the middle band (the maps in B), answer on
    the far edge, usually a far corner, and keep your 3 and 4 away from it.

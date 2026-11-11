@@ -8,6 +8,13 @@ import (
 	"sync"
 )
 
+// brancher is a bot that can list its equally ranked moves and name the rule
+// that produced them (RuleBot, FieldGuideBot, HandBot).
+type brancher interface {
+	Candidates(b *Board) []int8
+	Branch(b *Board) string
+}
+
 // phaseBranch names the rule the phase bot uses at b.
 func phaseBranch(p PhaseBot, b *Board) string {
 	if Cells-int(b.Ply) <= p.Tail {
@@ -79,7 +86,7 @@ func cmdBlame(args []string) {
 					case PhaseBot:
 						cs = bot.candidates(&bd)
 						branch = phaseBranch(bot, &bd)
-					case RuleBot:
+					case brancher:
 						cs = bot.Candidates(&bd)
 						branch = bot.Branch(&bd)
 					default:

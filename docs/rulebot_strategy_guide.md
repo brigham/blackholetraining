@@ -10,7 +10,7 @@ By recognizing that all 20 played pieces sum to zero ($+55 - 55 = 0$), the game 
 2. **Midgame Tactical Lookahead (`n > 11`)**: Minimax search evaluating moves through an intuitive **StepCost** heuristic that penalizes hole contamination and smothers opponent threats.
 3. **Exact Arithmetic Endgame (`n <= 11`)**: A microsecond-level alpha-beta solver over the remaining empty cells utilizing closed-form 2- to 6-cell analytical formulas.
 
-Against perfect minimax play across 150 games per seat, RuleBot is **undefeated as Player 1 (88W / 62D / 0L)** and cuts scoring loss by **over 70%** compared to earlier heuristic baselines. Furthermore, the core strategy translates directly into a practical, highly memorable set of heuristics playable by human competitors.
+Against perfect minimax play across 150 games per seat, RuleBot is **undefeated as Player 1 (88W / 62D / 0L)** and cuts scoring loss by **over 70%** compared to earlier heuristic baselines. Those results depend on the exact 11-cell endgame, so they are not a hand strategy; the measured hand strategy is in §7 and [`human-strategy.md`](human-strategy.md).
 
 ---
 
@@ -198,42 +198,28 @@ To bring RuleBot's tactical reasoning directly to human players, the web applica
 
 ## 7. Human-Playable Field Guide
 
-A human competitor can apply the core principles of RuleBot without running complex calculations. The strategy condenses into four rules of thumb:
+RuleBot's strength comes from solving the last 11 empty cells exactly, which a
+person cannot do, so its results do not carry over to hand play. The checklist
+that used to be here (corners, Firefighter, Anti-Poison, Low-Exposure, Endgame
+Funnel) was measured on 2026-11-11 by playing it as a bot (`strat_curve`
+strategy `field`): it loses 3.57 points per game to perfect play as Player 1
+and 3.55 as Player 2, and its Endgame Funnel alone costs Player 1 2.46 of
+those points.
 
-```
-[ Human Turn Checklist ]
-  1. Opening (Turns 1-2):
-     -> Grab an empty corner.
-     -> If opponent played near a corner, grab THAT corner.
-  
-  2. Midgame (Turns 3-7):
-     -> Threat Check: Does an empty hole give opponent a big win?
-        YES -> Drop your piece directly ON that space.
-     -> Poisoning Check: Is an empty hole winning for you?
-        YES -> Do NOT play adjacent to it!
-     -> Quiet Spot: Pick an empty space touching the fewest open cells.
-  
-  3. Endgame (Turns 8-10):
-     -> Identify your single best winning hole.
-     -> Spend your remaining pieces filling the other candidate holes.
-```
+The hand strategy that replaced it is one rule for both seats and the whole
+game:
 
-### Turn-by-Turn Instructions
+> **Play the quietest cell: the empty cell that touches the fewest other empty
+> cells. If several are equally quiet, take the one that would be your worst
+> hole** (lowest value of the opponent's points touching it minus your points
+> touching it).
 
-#### Step 1: The Opening (Turns 1 & 2)
-- Claim one of the three board corners (cells with only 2 neighbors).
-- If your opponent plays near a corner on turn 1, immediately claim that adjacent corner to lock down the sector.
-
-#### Step 2: The Midgame Questions (Turns 3 through 7)
-Before choosing a cell, evaluate the board in three passes:
-1. **The Firefighter Rule**: Scan for any empty space bordered heavily by your own pieces. If it exists, drop your piece directly onto it to extinguish the threat.
-2. **The Anti-Poison Rule**: Scan for an empty space bordered heavily by your opponent's pieces (a hole that currently favors you). Avoid placing pieces on cells adjacent to that space.
-3. **The Low-Exposure Rule**: If neither rule applies, place your piece in the "quietest" cell—one bordered mostly by already-placed pieces rather than open empty cells.
-
-#### Step 3: The Endgame Funnel (Turns 8 through 10)
-By turn 8, only a small cluster of empty cells will remain:
-- Identify the single hole that yields your highest margin.
-- Use your remaining moves to fill the other empty spaces, ensuring your target hole is the last one standing.
+Played as a bot (`strat_curve` strategy `hand`) it loses 1.80 points per game to
+perfect play as Player 1 and 3.36 as Player 2, and beats the old checklist
+76% to 11% as Player 1 and 61% to 28% as Player 2 from random openings. It
+needs no exact endgame. The measurements, the ablations for each part of the
+rule, and what was tried without success are in
+[`human-strategy.md`](human-strategy.md).
 
 ---
 
