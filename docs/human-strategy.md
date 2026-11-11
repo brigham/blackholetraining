@@ -35,6 +35,29 @@ What follows from the rule without being a separate rule:
 You only do arithmetic for the tied cells, usually two to four of them, and
 never for the whole board.
 
+### What it looks like on the board
+
+A cell is quiet when its neighbours are already filled or off the board, so
+the rule packs pieces against the edges and against any pieces already placed,
+the opponent's as much as your own:
+
+- **The first few moves spread out.** A corner touches only two cells, so the
+  first three pieces go to the three corners.
+- **Then play grows along the edges.** An edge cell next to a filled corner
+  touches three empty cells, and one between two filled cells touches two. Both
+  beat an interior cell, which touches up to six.
+- **Then it fills inward.** Each piece is tucked into a pocket beside what is
+  already there, and the empty cells shrink as one clump toward the middle.
+
+So the picture is "fill from the outside in", not "build your own group". The
+tie-break adds a mild lean toward your own pieces: your worst hole is the cell
+touching the most of your points and the fewest of the opponent's, so among
+equally quiet cells you cover your own exposed pieces before theirs.
+
+This description is read off how the rule works; bunching was not measured as
+a statistic of its own. It agrees with `strategy-compression-report.md` D,
+where the empty cells stay in one or two large groups under best play.
+
 ### Worked example
 
 Blue (second player) to place its 5. Every empty cell is marked
