@@ -61,4 +61,23 @@ npm run dev        # watch
 npm run typecheck
 ```
 
-Consumed locally via `file:` dependencies; not yet published to a registry.
+### Share links → moves
+
+Turn a black-hole-ts share link (replay or puzzle) into moves for a board:
+
+```sh
+npm run -s share-to-moves -- 'https://playblackhole.com/#/replay/1.6.0b4'
+# {"rows":6,"moves":[[0,0],[4,1],[2,1]]}
+```
+
+It accepts a full URL, the `#/replay/…` hash, or the bare `1.<rows>.<cells>`
+payload (several at once → one line each), and replays every move so an illegal
+link fails with an error. Rebuild the position with:
+
+```ts
+const board = moves.reduce((b, [r, c]) => b.play(r, c), new Board(rows));
+```
+
+Published to npm as `@brigh-am/black-hole-board`. `black-hole-ts` consumes it
+via a `file:` dependency; for fast local iteration in another project, run
+`npm run dev` here and `npm link <path-to-black-hole-board>` there.

@@ -49,6 +49,7 @@
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
     "playground": "vite --config examples/vite.config.ts",
+    "share-to-moves": "node scripts/share-url-to-moves.ts",
     "prepublishOnly": "npm run build"
   },
   "peerDependencies": {
