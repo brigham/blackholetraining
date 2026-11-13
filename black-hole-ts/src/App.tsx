@@ -21,6 +21,7 @@ const Tutorial = lazy(() => import('./Tutorial'))
 const PuzzleMode = (import.meta.env.VITE_FEATURE_PUZZLES === 'true' || (import.meta.env.VITE_FEATURE_PUZZLES !== 'false' && import.meta.env.DEV))
     ? lazy(() => import('./PuzzleMode')) : null
 const Replay = lazy(() => import('./Replay'))
+const HowItWorks = lazy(() => import('./HowItWorks'))
 const ModelLoader = lazy(() => import('./ModelLoader').then(module => ({default: module.ModelLoader})))
 
 type Difficulty = 'easy' | 'medium' | 'hard' | 'nightmare' | 'mcts' | 'alphahole' | 'heuristic'
@@ -107,6 +108,7 @@ export default function App() {
     const sharedBoard = useMemo(() => reviewPayload ? decodeBoard(reviewPayload) : page !== 'review' && payload && segments.length === 2 ? decodeBoard(payload) : null, [page, payload, segments.length, reviewPayload])
     const reviewPlayers = useMemo<(1 | 2)[]>(() => payload === '1' ? [1] : payload === '2' ? [2] : [1, 2], [payload])
     const isGame = page === 'play'
+    const howBot = page === 'how' && segments.length === 2 && (payload === 'nightmare' || payload === 'alphavoid') ? payload : undefined
     const resumable = board.filled > 0 && !board.isGameOver()
     const {needRefresh: [needRefresh], updateServiceWorker} = useRegisterSW()
     useGameSound(board, sound && isGame)
@@ -129,11 +131,12 @@ export default function App() {
     }, [board, settings, assists])
     useEffect(() => {
         const title = page === 'play' ? 'Play' : page === 'learn' ? 'Learn to play' : page === 'puzzles' || page === 'puzzle' ? 'Puzzles'
-            : page === 'replay' || page === 'review' ? 'Game review' : page === 'explore' ? 'Explore' : page === 'rules' ? 'How to play' : ''
+            : page === 'replay' || page === 'review' ? 'Game review' : page === 'explore' ? 'Explore' : page === 'rules' ? 'How to play'
+            : howBot === 'nightmare' ? 'How Nightmare works' : howBot === 'alphavoid' ? 'How AlphaVoid works' : ''
         document.title = title ? `${title} · Black Hole` : 'Black Hole · Twenty pieces. One empty space.'
         document.getElementById('main')?.focus({preventScroll: true})
         window.scrollTo({top: 0})
-    }, [page])
+    }, [page, howBot])
 
     function startGame(config: Settings = {rows: 6, difficulty: 'alphahole', players: [2]}) {
         setSettings(config)
@@ -201,6 +204,7 @@ export default function App() {
                             <h2 id="alphahole-feature-title">Meet <em>AlphaVoid.</em></h2>
                             <p>It started out knowing only the rules. It never saw the opening book or the endgame solver. It taught itself by playing against itself, and it searches with its own network all the way to the last move.</p>
                             <button className="primary" onClick={() => startGame({rows: 6, difficulty: 'alphahole', players: [2]})}>Play AlphaVoid <span aria-hidden="true">↗</span></button>
+                            <a className="how-link" href="#/how/alphavoid">How it taught itself →</a>
                         </div>
                         <dl className="alphahole-stats">
                             <div><dt>0</dt><dd>solved positions seen in training</dd></div>
@@ -259,8 +263,8 @@ export default function App() {
                     : page === 'explore' ? <section className="explore-screen">
                         <div className="section-intro"><p className="eyebrow">Go a little deeper</p><h1>You’re supposed<br/>to win by <em>one.</em></h1><p>With perfect play, the first player wins the standard game by one point. Finding those moves is the challenge.</p></div>
                         <div className="challenge-grid">
-                            <article className="challenge-card alphahole featured"><span className="challenge-mark" aria-hidden="true">∅</span><p className="eyebrow">Learned from scratch</p><h2>AlphaVoid</h2><p>Never shown an opening book or endgame solver: it taught itself by playing millions of moves against itself, and searches with neural MCTS all the way to the end.</p><p className="challenge-stat">Won 62 of 100 test games against {features.SINGULARITY ? 'Singularity’s network' : 'a network trained on the opening book'}, with no solver on either side.</p><button className="primary" onClick={() => startGame({rows: 6, difficulty: 'alphahole', players: [2]})}>Meet AlphaVoid</button></article>
-                            <article className="challenge-card nightmare"><span className="challenge-mark" aria-hidden="true">+1</span><p className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'From the video' : 'Test your strategy'}</p><h2>Nightmare</h2><p>An opening book and exact endgame search. Take the first move and see how long you can keep the advantage.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'nightmare', players: [2]})}>Challenge Nightmare</button></article>
+                            <article className="challenge-card alphahole featured"><span className="challenge-mark" aria-hidden="true">∅</span><p className="eyebrow">Learned from scratch</p><h2>AlphaVoid</h2><p>Never shown an opening book or endgame solver: it taught itself by playing millions of moves against itself, and searches with neural MCTS all the way to the end.</p><p className="challenge-stat">Won 62 of 100 test games against {features.SINGULARITY ? 'Singularity’s network' : 'a network trained on the opening book'}, with no solver on either side.</p><button className="primary" onClick={() => startGame({rows: 6, difficulty: 'alphahole', players: [2]})}>Meet AlphaVoid</button><a className="how-link" href="#/how/alphavoid">How it works →</a></article>
+                            <article className="challenge-card nightmare"><span className="challenge-mark" aria-hidden="true">+1</span><p className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'From the video' : 'Test your strategy'}</p><h2>Nightmare</h2><p>An opening book and exact endgame search. Take the first move and see how long you can keep the advantage.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'nightmare', players: [2]})}>Challenge Nightmare</button><a className="how-link" href="#/how/nightmare">How it works →</a></article>
                             {features.SINGULARITY && <article className="challenge-card singularity"><span className="challenge-mark" aria-hidden="true">◎</span><p className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'From the video' : 'Test your strategy'}</p><h2>Singularity</h2><p>A neural opponent that searches ahead. Expect a few seconds of thinking on tougher moves.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'mcts', players: [2]})}>Meet Singularity</button></article>}
                         </div>
                         {resumable && <p className="muted">Starting a challenge replaces your current game. <a href="#/play">Continue it instead.</a></p>}
@@ -270,11 +274,12 @@ export default function App() {
                             <button className="secondary" onClick={() => startGame({rows: 6, difficulty: watch.orange, blue: watch.blue, players: [1, 2]})}>Watch a game</button></div></div></details>
                         <a className="back-link" href="#/setup">← Set up a regular game</a>
                     </section>
-                    : page === 'rules' ? <section className="rules-screen panel"><p className="eyebrow">Your only decision: where.</p><h1>A little space<br/>for strategy.</h1><ol className="rules-list"><li><strong>Take turns placing numbers.</strong><p>Blue goes first. Each player places 1 through 10, in order, in any empty space.</p></li><li><strong>Leave one space empty.</strong><p>Twenty pieces fill a board with twenty-one spaces. The one left over becomes the black hole.</p></li><li><strong>Keep your points out of the hole.</strong><p>Every piece directly next to the black hole is lost. Whoever has the most points left wins.</p></li></ol><p className="rule-note">A piece is safe once all its neighboring spaces are filled. “Safe points” counts those pieces during the game.</p><div className="hero-actions"><a className="button primary" href="#/learn">Try it for yourself</a><button className="secondary" onClick={() => resumable ? navigate('play') : startGame()}>{resumable ? 'Continue game' : 'Play now'}</button></div><p className="credits">Black Hole is a game by Walter Joris, popularized by Ben Orlin in <cite>Math Games with Bad Drawings</cite>.</p></section>
+                    : howBot ? <HowItWorks key={howBot} bot={howBot} onPlay={() => startGame({rows: 6, difficulty: howBot === 'nightmare' ? 'nightmare' : 'alphahole', players: [2]})}/>
+                    : page === 'rules' ? <section className="rules-screen panel"><p className="eyebrow">Your only decision: where.</p><h1>A little space<br/>for strategy.</h1><ol className="rules-list"><li><strong>Take turns placing numbers.</strong><p>Blue goes first. Each player places 1 through 10, in order, in any empty space.</p></li><li><strong>Leave one space empty.</strong><p>Twenty pieces fill a board with twenty-one spaces. The one left over becomes the black hole.</p></li><li><strong>Keep your points out of the hole.</strong><p>Every piece directly next to the black hole is lost. Whoever has the most points left wins.</p></li></ol><p className="rule-note">A piece is safe once all its neighboring spaces are filled. “Safe points” counts those pieces during the game.</p><div className="hero-actions"><a className="button primary" href="#/learn">Try it for yourself</a><button className="secondary" onClick={() => resumable ? navigate('play') : startGame()}>{resumable ? 'Continue game' : 'Play now'}</button></div><p className="credits">Black Hole is a game by Walter Joris, popularized by Ben Orlin in <cite>Math Games with Bad Drawings</cite>. This site, its solver and its AI opponents were built by Brigham Brown.</p></section>
                     : <section className="panel not-found"><h1>Lost in space?</h1><p>That page isn’t here. Your next game is.</p><a className="button primary" href="#/">Back to home</a></section>}
             </Suspense>
         </main>
-        <footer className="site-footer"><span>BLACK HOLE <span className="footer-dot">·</span> A game of what’s left.</span><a href="#/rules">Rules & credits</a>{import.meta.env.VITE_VIDEO_URL && <a href={import.meta.env.VITE_VIDEO_URL} target="_blank" rel="noreferrer">Watch the story ↗</a>}</footer>
+        <footer className="site-footer"><span>BLACK HOLE <span className="footer-dot">·</span> A game of what’s left.</span><span className="footer-credit">Site, solver & AI by Brigham Brown</span><a href="#/rules">Rules & credits</a>{import.meta.env.VITE_VIDEO_URL && <a href={import.meta.env.VITE_VIDEO_URL} target="_blank" rel="noreferrer">Watch the story ↗</a>}</footer>
     </div>
 }
 function InvalidLink() {

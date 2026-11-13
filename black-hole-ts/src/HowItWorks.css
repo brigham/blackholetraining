@@ -1,0 +1,53 @@
+.how-screen { --how: var(--accent); --how-bg: var(--accent-bg); max-width: 760px; margin: 48px auto 0; display: flex; flex-direction: column; gap: 34px; }
+.how-alphavoid { --how: #6fd6c0; --how-bg: #6fd6c014; }
+.how-screen .eyebrow, .how-screen h1 em { color: var(--how); }
+.how-screen h1 { margin: 16px 0 22px; font-size: clamp(2.3rem, 5vw, 3.8rem); }
+.how-screen .section-intro > p:last-child { font-size: 1rem; line-height: 1.8; max-width: 560px; }
+
+.how-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 0; }
+.how-stats div { padding: 18px 20px; border: 1px solid var(--border); border-radius: 14px; background: #0b102399; }
+.how-stats dt { font-family: var(--heading); font-size: 1.9rem; line-height: 1.1; color: var(--text-h); }
+.how-stats dd { margin: 6px 0 0; font-size: .78rem; line-height: 1.5; }
+
+.how-section { border-top: 1px solid var(--border); padding-top: 30px; }
+.how-section h2 { font-size: clamp(1.5rem, 3vw, 1.9rem); margin: 0 0 14px; }
+.how-section p { font-size: .93rem; line-height: 1.85; margin: 0 0 14px; }
+.how-section strong { color: var(--text-h); }
+.how-section em { color: var(--how); }
+.how-section .rule-note { background: var(--how-bg); border-left-color: var(--how); }
+.how-step { font-family: var(--heading); font-weight: 700; font-size: .8rem; letter-spacing: .16em; color: var(--how); margin: 0 0 6px !important; }
+.how-step::before { content: 'STEP '; }
+.how-fine { font-size: .75rem !important; color: #838ca9; margin-top: -4px !important; }
+
+.move-strip { display: grid; grid-template-columns: repeat(20, 1fr); gap: 4px; margin: 20px 0 12px; }
+.move-strip span { aspect-ratio: 1; display: grid; place-items: center; border-radius: 6px; font-size: .68rem; font-weight: 600; }
+.move-strip .book { background: var(--accent); color: #17120a; }
+.move-strip .live { border: 1px solid var(--accent-border); color: var(--accent); }
+.move-strip-legend { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: .78rem; }
+.move-strip-legend span { display: inline-flex; align-items: center; gap: 8px; }
+.move-strip-legend i { width: 12px; height: 12px; border-radius: 3px; }
+.move-strip-legend i.book { background: var(--accent); }
+.move-strip-legend i.live { border: 1px solid var(--accent-border); }
+
+.how-parts, .how-loop { margin: 4px 0 18px; padding: 0; list-style: none; display: grid; gap: 12px; }
+.how-parts li, .how-loop li { padding: 16px 20px; border: 1px solid var(--border); border-radius: 12px; background: #0b102399; font-size: .9rem; line-height: 1.7; }
+.how-loop { counter-reset: loop; }
+.how-loop li { counter-increment: loop; display: flex; gap: 14px; }
+.how-loop li::before { content: counter(loop); font-family: var(--heading); font-weight: 700; color: var(--how); }
+
+.progress-chart { display: grid; gap: 10px; margin: 20px 0 12px; }
+.progress-row { display: grid; grid-template-columns: 62px 1fr 42px; align-items: center; gap: 12px; font-size: .78rem; }
+.progress-track { height: 12px; border-radius: 6px; background: #ffffff0d; overflow: hidden; }
+.progress-bar { display: block; height: 100%; border-radius: 6px; background: var(--how); }
+.progress-value { text-align: right; color: var(--text-h); font-weight: 600; }
+
+.how-actions { display: flex; flex-wrap: wrap; gap: 12px; border-top: 1px solid var(--border); padding-top: 30px; }
+
+@media (max-width: 760px) {
+  .how-screen { margin-top: 30px; gap: 28px; }
+  .how-stats { grid-template-columns: 1fr; }
+  .how-stats div { display: flex; align-items: baseline; gap: 16px; }
+  .how-stats dt { font-size: 1.6rem; min-width: 104px; }
+  .how-stats dd { margin: 0; }
+  .move-strip { grid-template-columns: repeat(10, 1fr); }
+}

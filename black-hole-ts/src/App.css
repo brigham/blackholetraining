@@ -62,6 +62,10 @@ main { flex: 1; }
 .alphahole { background: radial-gradient(ellipse at 100% 0%, #2f9e8a2a, transparent 80%), #10152abb; }
 .alphahole .challenge-mark { color: #6fd6c0; }
 .challenge-card.featured { border-color: #6fd6c055; }
+.how-link { display: inline-block; font-size: .82rem; text-decoration: none; }
+.challenge-card .how-link { margin: 24px 0 0 18px; }
+.alphahole .how-link, .alphahole-feature .how-link { color: #6fd6c0; }
+.alphahole-feature .how-link { margin-left: 18px; }
 .challenge-card > p.challenge-stat { min-height: 0; margin-top: 12px; font-size: .78rem; color: #6fd6c0; }
 .alphahole-feature { position: relative; overflow: hidden; display: grid; grid-template-columns: 1.15fr 1fr; gap: 40px; align-items: center; margin: 4px 0 20px; padding: 40px 44px; border: 1px solid #6fd6c055; border-radius: 20px; background: radial-gradient(ellipse at 100% 0%, #2f9e8a33, transparent 70%), linear-gradient(125deg, #151c32cc, #0b1023dd); }
 .alphahole-feature-mark { position: absolute; right: -10px; bottom: -70px; font-family: var(--heading); font-size: 16rem; line-height: 1; color: #6fd6c00f; pointer-events: none; }
