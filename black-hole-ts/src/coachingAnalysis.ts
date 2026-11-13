@@ -290,10 +290,12 @@ export function diagnoseMistake(
         return diag;
     }
 
-    // Default Fallback: Suboptimal placement
+    // Default Fallback: the solver proves the loss, but none of the one-move
+    // patterns above explains it. Say so rather than inventing a reason.
+    const points = `${loss} ${loss === 1 ? 'point' : 'points'}`;
     diag.theme = 'Suboptimal Placement';
-    diag.headline = `Gave up ${loss} ${loss === 1 ? 'point' : 'points'} of final margin`;
-    diag.weaknessSummary = `Placing in row ${played.row + 1}, space ${played.col + 1} weakens your endgame flexibility.`;
-    diag.alternativeSummary = `Row ${best.row + 1}, space ${best.col + 1} maintains a stronger board position.`;
+    diag.headline = `Gave up ${points} of final margin`;
+    diag.weaknessSummary = `With perfect play, row ${played.row + 1}, space ${played.col + 1} costs ${points}. The cause is deeper than the one-move patterns the coach can name.`;
+    diag.alternativeSummary = `Row ${best.row + 1}, space ${best.col + 1} keeps those ${points}. Step through an example ending from each move to see where they go.`;
     return diag;
 }
