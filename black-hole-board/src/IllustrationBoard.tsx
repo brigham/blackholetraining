@@ -3,8 +3,42 @@ import { Board } from "./black_hole_game";
 import { resolveLayout, type LayoutOptions, type ResolvedLayout } from "./geometry";
 import { cellGroupClass, computeCells, type CellState } from "./cells";
 import { BoardBackdrop } from "./boardChrome";
+import { scribblePath, spiralPath, strikePath } from "./marks";
 
 export type BoardTheme = "classic" | "handwriting";
+
+/** How the final empty cell (the black hole) is drawn. */
+export type BlackHoleStyle = "filled" | "spiral" | "scribble";
+
+/** How pieces swallowed by the black hole are shown. */
+export type SwallowedStyle = "fade" | "strike";
+
+/** Treatment overrides shared by every board component. */
+export interface BoardStyleProps {
+    /** Black-hole treatment. Default: "filled" (classic), "spiral" (handwriting). */
+    blackHoleStyle?: BlackHoleStyle;
+    /** Swallowed-piece treatment. Default: "fade" (classic), "strike" (handwriting). */
+    swallowedStyle?: SwallowedStyle;
+}
+
+const THEME_DEFAULTS: Record<BoardTheme, Required<BoardStyleProps>> = {
+    classic: { blackHoleStyle: "filled", swallowedStyle: "fade" },
+    handwriting: { blackHoleStyle: "spiral", swallowedStyle: "strike" },
+};
+
+/** Root class list for a board <svg>: base, theme skin, and resolved treatments. */
+export function boardRootClass(theme: BoardTheme, styles: BoardStyleProps, className?: string): string {
+    const defaults = THEME_DEFAULTS[theme];
+    return [
+        "bhb-board",
+        `bhb-theme-${theme}`,
+        `bhb-hole-${styles.blackHoleStyle ?? defaults.blackHoleStyle}`,
+        `bhb-swallowed-${styles.swallowedStyle ?? defaults.swallowedStyle}`,
+        className,
+    ]
+        .filter(Boolean)
+        .join(" ");
+}
 
 /** Per-cell transform overrides used by animations (e.g. counter-rotating labels). */
 export interface CellRenderOptions {
@@ -20,14 +54,16 @@ export interface CellRenderOptions {
 /**
  * Renders the cell layer (circles + labels) as SVG elements for a resolved
  * layout. Shared by the static board and the animated transposition board so
- * there is a single source of truth for how a cell looks.
+ * there is a single source of truth for how a cell looks. Every treatment's
+ * marks are emitted; the root's bhb-hole-* / bhb-swallowed-* classes pick which
+ * ones show (themes.css).
  */
 export function renderCells(
     cells: CellState[],
     layout: ResolvedLayout,
     opts: CellRenderOptions = {},
 ): React.ReactNode[] {
-    return cells.map((cell) => {
+    const nodes = cells.map((cell) => {
         const { x, y } = layout.cell(cell.row, cell.col);
         const clickable = Boolean(opts.onCellClick) && cell.kind === "empty";
         const labelTransform = opts.labelTransform?.(cell);
@@ -47,12 +83,28 @@ export function renderCells(
                         {cell.label}
                     </text>
                 )}
+                {showLabel && cell.suckedIn && (
+                    <path className="bhb-cell-strike" d={strikePath(layout.radius)} transform={labelTransform} />
+                )}
             </g>
         );
     });
+    // Black-hole marks go on top of every cell: the spiral reaches out across
+    // the neighboring (swallowed) cells, so later cells must not cover it.
+    const hole = cells.find((cell) => cell.kind === "black-hole");
+    if (hole) {
+        const { x, y } = layout.cell(hole.row, hole.col);
+        nodes.push(
+            <g key="black-hole-marks" className="bhb-hole-marks" transform={`translate(${x} ${y})`}>
+                <path className="bhb-hole-mark bhb-hole-mark-spiral" d={spiralPath(layout.radius, layout.pitch)} />
+                <path className="bhb-hole-mark bhb-hole-mark-scribble" d={scribblePath(layout.radius)} />
+            </g>,
+        );
+    }
+    return nodes;
 }
 
-export interface IllustrationBoardProps extends LayoutOptions {
+export interface IllustrationBoardProps extends LayoutOptions, BoardStyleProps {
     /** Position to render. */
     board: Board;
     /** Visual skin. Geometry is identical across themes. Default "classic". */
@@ -75,6 +127,8 @@ export interface IllustrationBoardProps extends LayoutOptions {
 export const IllustrationBoard: React.FC<IllustrationBoardProps> = ({
     board,
     theme = "classic",
+    blackHoleStyle,
+    swallowedStyle,
     showSafe = false,
     onCellClick,
     ariaLabel,
@@ -86,7 +140,7 @@ export const IllustrationBoard: React.FC<IllustrationBoardProps> = ({
 }) => {
     const layout = resolveLayout(board.rows, { pitch, radius, padding });
     const cells = computeCells(board, showSafe);
-    const rootClass = ["bhb-board", `bhb-theme-${theme}`, className].filter(Boolean).join(" ");
+    const rootClass = boardRootClass(theme, { blackHoleStyle, swallowedStyle }, className);
 
     return (
         <svg

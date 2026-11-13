@@ -34,6 +34,7 @@
     --bhb-piece-text: #071020;
     --bhb-black-hole: #000000;
     --bhb-black-hole-stroke: #ffd166;
+    --bhb-hole-ink: #ffd166;
     --bhb-safe-ring: #ffd166;
     --bhb-cell-stroke-width: 1;
     --bhb-cell-font-weight: 800;
@@ -58,6 +59,7 @@
     --bhb-player2: #c8571a; /* orange ink — same hue as the app's P2 */
     --bhb-piece-text: currentColor;
     --bhb-black-hole: #1a1a1a;
+    --bhb-hole-ink: #1a1a1a; /* pen */
     --bhb-safe-ring: #b7950b;
     --bhb-cell-stroke-width: 2.2;
     --bhb-cell-font-family: var(--bhb-hand-font);
@@ -73,6 +75,7 @@
         --bhb-player1: #8ec5ff;
         --bhb-player2: #ffb27a;
         --bhb-black-hole: #000000;
+        --bhb-hole-ink: #eef2ea; /* chalk: a black spiral would vanish on the board */
         --bhb-safe-ring: #ffe08a;
     }
 }
@@ -112,8 +115,48 @@
     stroke-width: 2;
 }
 
-.bhb-cell-sucked-in {
+/* ---------- Swallowed pieces: bhb-swallowed-{fade,strike} on the root ------ */
+.bhb-swallowed-fade .bhb-cell-sucked-in {
     opacity: 0.25;
+}
+
+/* A pen stroke through the digit, in the digit's own ink. */
+.bhb-cell-strike {
+    display: none;
+    fill: none;
+    stroke: var(--bhb-piece-text);
+    stroke-width: 3;
+    stroke-linecap: round;
+    pointer-events: none;
+}
+
+.bhb-swallowed-strike .bhb-cell-strike {
+    display: inline;
+}
+
+/* ---------- Black hole: bhb-hole-{filled,spiral,scribble} on the root ------- */
+.bhb-hole-mark {
+    display: none;
+    fill: none;
+    stroke: var(--bhb-hole-ink);
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+}
+
+.bhb-hole-spiral .bhb-hole-mark-spiral,
+.bhb-hole-scribble .bhb-hole-mark-scribble {
+    display: inline;
+}
+
+/* Drawn treatments are inked over the cell as it was left: the empty outline
+ * stays (on paper it would only go away if erased). */
+.bhb-hole-spiral .bhb-cell-black-hole .bhb-cell-circle,
+.bhb-hole-scribble .bhb-cell-black-hole .bhb-cell-circle {
+    fill: var(--bhb-empty);
+    stroke: var(--bhb-empty-stroke);
+    stroke-width: var(--bhb-cell-stroke-width);
 }
 
 .bhb-cell-safe .bhb-cell-circle {
@@ -138,8 +181,19 @@
 
 /* Handwriting skin: a subtle turbulence wobble makes the pen outlines look
  * hand-drawn. Applied to circles only, so the digits stay crisp/readable. */
-.bhb-theme-handwriting .bhb-cell-circle {
+.bhb-theme-handwriting .bhb-cell-circle,
+.bhb-theme-handwriting .bhb-hole-mark,
+.bhb-theme-handwriting .bhb-cell-strike {
     filter: url(#bhb-rough);
+}
+
+/* Cross-outs use the same pen as the digit. */
+.bhb-theme-handwriting .bhb-cell-player1 .bhb-cell-strike {
+    stroke: var(--bhb-player1);
+}
+
+.bhb-theme-handwriting .bhb-cell-player2 .bhb-cell-strike {
+    stroke: var(--bhb-player2);
 }
 
 /* Handwriting skin: pieces are pen-OUTLINED circles (not solid discs) with the

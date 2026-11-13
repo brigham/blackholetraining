@@ -8,7 +8,14 @@ export * from "./geometry";
 
 // React illustration components.
 export { IllustrationBoard } from "./IllustrationBoard";
-export type { IllustrationBoardProps, BoardTheme } from "./IllustrationBoard";
+export { boardRootClass } from "./IllustrationBoard";
+export type {
+    IllustrationBoardProps,
+    BoardTheme,
+    BoardStyleProps,
+    BlackHoleStyle,
+    SwallowedStyle,
+} from "./IllustrationBoard";
 export { TranspositionBoard } from "./TranspositionBoard";
 export type {
     TranspositionBoardProps,

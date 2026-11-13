@@ -5,7 +5,9 @@ import {
     IllustrationBoard,
     ScoringBoard,
     TranspositionBoard,
+    type BlackHoleStyle,
     type BoardTheme,
+    type SwallowedStyle,
     type ScoringBoardHandle,
     type TranspositionBoardHandle,
 } from "../src/index";
@@ -53,11 +55,29 @@ function makeIntermediateBoard(): Board {
     return b;
 }
 
+/** A finished 6-row game (fill every cell but one) to show the black hole and
+ *  swallowed-piece treatments. */
+function makeFinishedBoard(): Board {
+    let b = new Board(6);
+    const order = [0, 5, 12, 3, 18, 7, 1, 14, 9, 20, 2, 11, 16, 4, 19, 6, 13, 8, 17, 15];
+    for (const index of order) {
+        const row = Math.floor((Math.sqrt(8 * index + 1) - 1) / 2);
+        b = b.play(row, index - (row * (row + 1)) / 2);
+    }
+    return b; // cell 10 (row 4, col 0) is the black hole
+}
+
+const HOLE_STYLES: BlackHoleStyle[] = ["filled", "spiral", "scribble"];
+const SWALLOWED_STYLES: SwallowedStyle[] = ["fade", "strike"];
+
 function App() {
     const [theme, setTheme] = useState<BoardTheme>("classic");
     const [showSafe, setShowSafe] = useState(true);
     const [rotateLabelMode, setRotateLabelMode] = useState<"synced" | "delayed">("synced");
+    const [holeStyle, setHoleStyle] = useState<BlackHoleStyle | undefined>(undefined);
+    const [swallowedStyle, setSwallowedStyle] = useState<SwallowedStyle | undefined>(undefined);
     const board = useMemo(makeBoard, []);
+    const finishedBoard = useMemo(makeFinishedBoard, []);
     const fullBoard = useMemo(makeIntermediateBoard, []);
     const ref = useRef<TranspositionBoardHandle>(null);
     const scoreRef = useRef<ScoringBoardHandle>(null);
@@ -101,6 +121,35 @@ function App() {
             <div>
                 <h3>IllustrationBoard (static)</h3>
                 <IllustrationBoard board={board} theme={theme} showSafe={showSafe} />
+            </div>
+            <div>
+                <h3>Finished game (black hole + swallowed pieces)</h3>
+                <IllustrationBoard
+                    board={finishedBoard}
+                    theme={theme}
+                    blackHoleStyle={holeStyle}
+                    swallowedStyle={swallowedStyle}
+                />
+                <div style={{ marginTop: 12 }}>
+                    <button
+                        style={btn}
+                        onClick={() =>
+                            setHoleStyle((s) => (s === undefined ? HOLE_STYLES[0] : HOLE_STYLES[HOLE_STYLES.indexOf(s) + 1]))
+                        }
+                    >
+                        hole: {holeStyle ?? "theme default"}
+                    </button>
+                    <button
+                        style={btn}
+                        onClick={() =>
+                            setSwallowedStyle((s) =>
+                                s === undefined ? SWALLOWED_STYLES[0] : SWALLOWED_STYLES[SWALLOWED_STYLES.indexOf(s) + 1],
+                            )
+                        }
+                    >
+                        swallowed: {swallowedStyle ?? "theme default"}
+                    </button>
+                </div>
             </div>
             <div>
                 <h3>ScoringBoard (play a move &rarr; locked pieces bank)</h3>

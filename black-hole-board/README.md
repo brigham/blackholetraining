@@ -44,6 +44,18 @@ across themes. The handwriting skin draws ruled notebook paper (light) / plain
 chalkboard (dark) and gives outlines a hand-drawn wobble using a dependency-free
 SVG turbulence filter.
 
+Finished games have two treatment props (on every board component) whose
+defaults follow the theme:
+
+| Prop | Options | classic | handwriting |
+|------|---------|---------|-------------|
+| `blackHoleStyle` | `"filled"`, `"spiral"`, `"scribble"` | `filled` | `spiral` |
+| `swallowedStyle` | `"fade"`, `"strike"` (pen stroke through the digit) | `fade` | `strike` |
+
+```tsx
+<IllustrationBoard board={board} theme="handwriting" blackHoleStyle="scribble" />
+```
+
 The handwriting digits use whatever font you point `--bhb-hand-font` at (with a
 cursive fallback). To get a real handwriting face, load one in your site and set
 the token, e.g.:

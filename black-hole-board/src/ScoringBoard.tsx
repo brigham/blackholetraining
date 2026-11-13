@@ -9,7 +9,7 @@ import React, {
 import { Board } from "./black_hole_game";
 import { resolveLayout, type LayoutOptions } from "./geometry";
 import { computeCells } from "./cells";
-import { renderCells, type BoardTheme } from "./IllustrationBoard";
+import { boardRootClass, renderCells, type BoardStyleProps, type BoardTheme } from "./IllustrationBoard";
 import { BoardBackdrop } from "./boardChrome";
 import { easeInOutCubic, useAnimationProgress } from "./useAnimationProgress";
 
@@ -25,7 +25,7 @@ export interface ScoringBoardHandle {
     reset: () => void;
 }
 
-export interface ScoringBoardProps extends LayoutOptions {
+export interface ScoringBoardProps extends LayoutOptions, BoardStyleProps {
     /** Starting position. Pieces already locked-in here start pre-banked. */
     board: Board;
     theme?: BoardTheme;
@@ -74,6 +74,8 @@ export const ScoringBoard = forwardRef<ScoringBoardHandle, ScoringBoardProps>(
         {
             board,
             theme = "classic",
+            blackHoleStyle,
+            swallowedStyle,
             interactive = true,
             flightDurationMs = 650,
             staggerMs = 120,
@@ -202,7 +204,7 @@ export const ScoringBoard = forwardRef<ScoringBoardHandle, ScoringBoardProps>(
         }, [banked]);
 
         const cells = useMemo(() => computeCells(display, false), [display]);
-        const rootClass = ["bhb-board", `bhb-theme-${theme}`, className].filter(Boolean).join(" ");
+        const rootClass = boardRootClass(theme, { blackHoleStyle, swallowedStyle }, className);
         const width = layout.width;
         const height = layout.height + scoreAreaHeight;
 

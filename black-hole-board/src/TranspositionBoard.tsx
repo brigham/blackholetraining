@@ -14,7 +14,7 @@ import {
     type SymmetryName,
 } from "./geometry";
 import { computeCells } from "./cells";
-import { renderCells, type BoardTheme } from "./IllustrationBoard";
+import { boardRootClass, renderCells, type BoardStyleProps, type BoardTheme } from "./IllustrationBoard";
 import { BoardBackdrop, BoardDefs } from "./boardChrome";
 import { easeInOutCubic, useAnimationProgress } from "./useAnimationProgress";
 
@@ -31,7 +31,7 @@ export interface TranspositionBoardHandle {
     reset: () => void;
 }
 
-export interface TranspositionBoardProps extends LayoutOptions {
+export interface TranspositionBoardProps extends LayoutOptions, BoardStyleProps {
     board: Board;
     theme?: BoardTheme;
     showSafe?: boolean;
@@ -84,6 +84,8 @@ export const TranspositionBoard = forwardRef<TranspositionBoardHandle, Transposi
         {
             board,
             theme = "classic",
+            blackHoleStyle,
+            swallowedStyle,
             showSafe = false,
             ariaLabel,
             className,
@@ -148,7 +150,7 @@ export const TranspositionBoard = forwardRef<TranspositionBoardHandle, Transposi
             [play, rotateDurationMs, flipDurationMs, board],
         );
 
-        const rootClass = ["bhb-board", `bhb-theme-${theme}`, className].filter(Boolean).join(" ");
+        const rootClass = boardRootClass(theme, { blackHoleStyle, swallowedStyle }, className);
         const cells = useMemo(() => computeCells(display, showSafe), [display, showSafe]);
         const { x: cx, y: cy } = layout.centroid;
         const eased = easeInOutCubic(progress);
