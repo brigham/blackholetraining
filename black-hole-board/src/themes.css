@@ -23,20 +23,26 @@
 }
 
 /* ---------- Classic skin (default): filled circles, game palette ---------- */
+/* Palette mirrors the black-hole-ts web app (src/index.css, BlackHole.css):
+ * blue P1, orange P2, gold accents, dark navy empty cells. */
 .bhb-theme-classic {
     --bhb-bg: transparent;
-    --bhb-empty: #ecf0f1;
-    --bhb-empty-stroke: transparent;
-    --bhb-player1: #e74c3c;
-    --bhb-player2: #3498db;
-    --bhb-piece-text: #ffffff;
+    --bhb-empty: #e6e9f2;
+    --bhb-empty-stroke: #a7aec8;
+    --bhb-player1: #4da3ff;
+    --bhb-player2: #ff8a3d;
+    --bhb-piece-text: #071020;
     --bhb-black-hole: #000000;
-    --bhb-safe-ring: #f1c40f;
+    --bhb-black-hole-stroke: #ffd166;
+    --bhb-safe-ring: #ffd166;
+    --bhb-cell-stroke-width: 1;
+    --bhb-cell-font-weight: 800;
 }
 
 @media (prefers-color-scheme: dark) {
     .bhb-theme-classic {
-        --bhb-empty: #2a2d34;
+        --bhb-empty: #080d1d;
+        --bhb-empty-stroke: #52617e;
     }
 }
 
@@ -48,8 +54,8 @@
     --bhb-bg-overlay: url(#bhb-paper-lines); /* ruled lines */
     --bhb-empty: transparent;
     --bhb-empty-stroke: #b8c4d0;
-    --bhb-player1: #c0392b;
-    --bhb-player2: #2563c9;
+    --bhb-player1: #1f6fd1; /* blue ink — same hue as the app's P1 */
+    --bhb-player2: #c8571a; /* orange ink — same hue as the app's P2 */
     --bhb-piece-text: currentColor;
     --bhb-black-hole: #1a1a1a;
     --bhb-safe-ring: #b7950b;
@@ -64,8 +70,8 @@
         --bhb-bg: #14321f; /* chalkboard — no ruled lines */
         --bhb-bg-overlay: transparent;
         --bhb-empty-stroke: #6f8a78;
-        --bhb-player1: #ff8a7a;
-        --bhb-player2: #8ec5ff;
+        --bhb-player1: #8ec5ff;
+        --bhb-player2: #ffb27a;
         --bhb-black-hole: #000000;
         --bhb-safe-ring: #ffe08a;
     }
@@ -102,6 +108,8 @@
 
 .bhb-cell-black-hole .bhb-cell-circle {
     fill: var(--bhb-black-hole);
+    stroke: var(--bhb-black-hole-stroke, none);
+    stroke-width: 2;
 }
 
 .bhb-cell-sucked-in {
