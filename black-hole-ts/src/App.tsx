@@ -102,7 +102,7 @@ export default function App() {
         window.scrollTo({top: 0})
     }, [page])
 
-    function startGame(config: Settings = {rows: 6, difficulty: 'easy', players: [2]}) {
+    function startGame(config: Settings = {rows: 6, difficulty: 'alphahole', players: [2]}) {
         setSettings(config)
         setBoard(new Board(config.rows))
         setHintRequest(null)
