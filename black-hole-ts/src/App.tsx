@@ -25,6 +25,7 @@ const LEVELS: {id: Difficulty; label: string; description: string}[] = [
     {id: 'easy', label: 'Easy', description: 'Room to experiment and learn the board.'},
     {id: 'medium', label: 'Medium', description: 'A thoughtful opponent for your next game.'},
     {id: 'hard', label: 'Hard', description: 'A tougher test of every placement.'},
+    {id: 'alphahole', label: 'AlphaVoid', description: 'Self-taught neural search. Expect a real fight.'},
 ]
 function readFlag(key: string) {
     try { return localStorage.getItem(key) === 'true' } catch { return false }
@@ -79,7 +80,7 @@ export default function App() {
             case 'hard': return {kind: 'book-hard', name: 'Hard'}
             case 'nightmare': return {kind: 'book-nightmare', name: 'Nightmare'}
             case 'mcts': return {kind: 'mcts', name: 'Singularity', sims: 2000, k: 12, maxMillis: 5000}
-            case 'alphahole': return {kind: 'mcts', name: 'AlphaHole', sims: 2000, k: 1, maxMillis: 5000, model: 'alphahole'}
+            case 'alphahole': return {kind: 'mcts', name: 'AlphaVoid', sims: 2000, k: 1, maxMillis: 5000, model: 'alphahole'}
             case 'heuristic': return {kind: 'phase', name: 'Classic'}
         }
     }, [settings.rows, settings.difficulty])
@@ -159,9 +160,23 @@ export default function App() {
                             <div className="board-caption"><span className="tiny-dot blue"/> YOU <span className="caption-rule"/> THE UNEXPECTED <span className="tiny-dot orange"/></div>
                         </div>
                     </section>
+                    <section className="alphahole-feature" aria-labelledby="alphahole-feature-title">
+                        <span className="alphahole-feature-mark" aria-hidden="true">∅</span>
+                        <div className="alphahole-feature-copy">
+                            <p className="eyebrow">Learned from nothing</p>
+                            <h2 id="alphahole-feature-title">Meet <em>AlphaVoid.</em></h2>
+                            <p>It started out knowing only the rules. It never saw the opening book or the endgame solver. It taught itself by playing against itself, and it searches with its own network all the way to the last move.</p>
+                            <button className="primary" onClick={() => startGame({rows: 6, difficulty: 'alphahole', players: [2]})}>Play AlphaVoid <span aria-hidden="true">↗</span></button>
+                        </div>
+                        <dl className="alphahole-stats">
+                            <div><dt>0</dt><dd>solved positions seen in training</dd></div>
+                            <div><dt>83%</dt><dd>of midgame moves match perfect play</dd></div>
+                            <div><dt>62–33</dt><dd>head to head against Singularity’s book-trained network</dd></div>
+                        </dl>
+                    </section>
                     <section className="home-paths" aria-label="More ways to play">
                         <a className="path-card" href="#/puzzles"><span className="card-symbol" aria-hidden="true">✦</span><div><span className="eyebrow">A few moves from victory</span><h2>Find the finish.</h2><p>Ten endgame puzzles. How many stars can you earn?</p></div><span aria-hidden="true">↗</span></a>
-                        <a className="path-card video-card" href="#/explore"><span className="card-symbol" aria-hidden="true">+1</span><div><span className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'The challenge from the video' : 'The one-point challenge'}</span><h2>Go first. Win by one.</h2><p>Meet Nightmare and Singularity. Put the idea to the test.</p></div><span aria-hidden="true">↗</span></a>
+                        <a className="path-card video-card" href="#/explore"><span className="card-symbol" aria-hidden="true">+1</span><div><span className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'The challenge from the video' : 'The one-point challenge'}</span><h2>Go first. Win by one.</h2><p>Meet Nightmare, Singularity and AlphaVoid. Put the idea to the test.</p></div><span aria-hidden="true">↗</span></a>
                     </section>
                 </> : page === 'learn' ? <Tutorial onFinish={finishLesson}/>
                     : page === 'puzzles' ? <PuzzleMode onExit={() => navigate('')}/>
@@ -195,16 +210,16 @@ export default function App() {
                     : page === 'setup' ? <section className="setup-screen panel">
                         <p className="eyebrow">Make yourself at home</p><h1>Your next game.</h1><p>Pick an opponent, or share the board with a friend.</p>
                         {resumable && <a className="resume-link" href="#/play">Continue your current game →</a>}
-                        <fieldset><legend>Difficulty</legend><div className="difficulty-options">{LEVELS.map(level => <button key={level.id} aria-pressed={draft.difficulty === level.id} className={draft.difficulty === level.id ? 'choice selected' : 'choice'} onClick={() => setDraft({...draft, difficulty: level.id})}><strong>{level.label}</strong><span>{level.description}</span></button>)}</div></fieldset>
+                        <fieldset><legend>Opponent</legend><div className="difficulty-options">{LEVELS.map(level => <button key={level.id} aria-pressed={draft.difficulty === level.id} className={draft.difficulty === level.id ? 'choice selected' : 'choice'} onClick={() => setDraft({...draft, difficulty: level.id})}><strong>{level.label}</strong><span>{level.description}</span></button>)}</div></fieldset>
                         <fieldset><legend>Who’s playing?</legend><div className="segmented"><button aria-pressed={draft.players.length === 1 && draft.players[0] === 2} onClick={() => setDraft({...draft, players: [2]})}>You go first</button><button aria-pressed={draft.players.length === 1 && draft.players[0] === 1} onClick={() => setDraft({...draft, players: [1]})}>Opponent goes first</button><button aria-pressed={draft.players.length === 0} onClick={() => setDraft({...draft, players: []})}>Two players · one device</button></div></fieldset>
                         <button className="primary" onClick={() => startGame(draft)}>{resumable ? 'Replace current game & play' : 'Start game'} <span aria-hidden="true">↗</span></button><p className="muted">Undo and hints are available while you practice.</p><a className="back-link" href="#/explore">Looking for a bigger challenge? Explore →</a>
                     </section>
                     : page === 'explore' ? <section className="explore-screen">
                         <div className="section-intro"><p className="eyebrow">Go a little deeper</p><h1>You’re supposed<br/>to win by <em>one.</em></h1><p>With perfect play, the first player wins the standard game by one point. Finding those moves is the challenge.</p></div>
                         <div className="challenge-grid">
-                            <article className="challenge-card nightmare"><span className="challenge-mark" aria-hidden="true">+1</span><p className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'From the video' : 'Test your strategy'}</p><h2>Nightmare</h2><p>An opening book and exact endgame search. Take the first move and see how long you can keep the advantage.</p><button className="primary" onClick={() => startGame({rows: 6, difficulty: 'nightmare', players: [2]})}>Challenge Nightmare</button></article>
+                            <article className="challenge-card alphahole featured"><span className="challenge-mark" aria-hidden="true">∅</span><p className="eyebrow">Learned from scratch</p><h2>AlphaVoid</h2><p>Never shown an opening book or endgame solver: it taught itself by playing millions of moves against itself, and searches with neural MCTS all the way to the end.</p><p className="challenge-stat">Won 62 of 100 test games against Singularity’s network, with no solver on either side.</p><button className="primary" onClick={() => startGame({rows: 6, difficulty: 'alphahole', players: [2]})}>Meet AlphaVoid</button></article>
+                            <article className="challenge-card nightmare"><span className="challenge-mark" aria-hidden="true">+1</span><p className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'From the video' : 'Test your strategy'}</p><h2>Nightmare</h2><p>An opening book and exact endgame search. Take the first move and see how long you can keep the advantage.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'nightmare', players: [2]})}>Challenge Nightmare</button></article>
                             <article className="challenge-card singularity"><span className="challenge-mark" aria-hidden="true">◎</span><p className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'From the video' : 'Test your strategy'}</p><h2>Singularity</h2><p>A neural opponent that searches ahead. Expect a few seconds of thinking on tougher moves.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'mcts', players: [2]})}>Meet Singularity</button></article>
-                            <article className="challenge-card alphahole"><span className="challenge-mark" aria-hidden="true">∅</span><p className="eyebrow">Learned from scratch</p><h2>AlphaHole</h2><p>Never shown an opening book or endgame solver: it taught itself by playing millions of moves against itself, and searches with neural MCTS all the way to the end.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'alphahole', players: [2]})}>Meet AlphaHole</button></article>
                         </div>
                         {resumable && <p className="muted">Starting a challenge replaces your current game. <a href="#/play">Continue it instead.</a></p>}
                         <details className="explore-tools panel"><summary>More ways to explore</summary><div className="explore-tool-grid"><div><h3>A smaller universe</h3><p>Five rows, seven pieces each, and a perfect opponent.</p><button className="secondary" onClick={() => startGame({rows: 5, difficulty: 'hard', players: [2]})}>Play the small board</button></div><div><h3>Simple rules, smart moves</h3><p>Play against an opponent guided by a few strategic rules.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'heuristic', players: [2]})}>Play Classic</button></div><div><h3>Watch it unfold</h3><p>Let two opponents play, then step through the moves.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'medium', players: [1, 2]})}>Watch a game</button></div></div></details>

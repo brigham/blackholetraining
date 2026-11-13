@@ -37,7 +37,7 @@ main { flex: 1; }
 .panel { background: linear-gradient(130deg, #11182be0, #0b1020e0); border: 1px solid var(--border); border-radius: 20px; padding: 36px; }
 .setup-screen, .rules-screen { max-width: 760px; margin: 48px auto 0; display: flex; flex-direction: column; gap: 26px; }
 .setup-screen h1, .rules-screen h1 { font-size: clamp(2.3rem, 5vw, 3.8rem); }
-.difficulty-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.difficulty-options { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .choice { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 18px; gap: 7px; }
 .choice span { font-size: .75rem; font-weight: 400; color: var(--text); }
 .choice.selected, .segmented button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-bg); }
@@ -60,6 +60,20 @@ main { flex: 1; }
 .singularity .challenge-mark { color: #aa8bff; }
 .alphahole { background: radial-gradient(ellipse at 100% 0%, #2f9e8a2a, transparent 80%), #10152abb; }
 .alphahole .challenge-mark { color: #6fd6c0; }
+.challenge-card.featured { border-color: #6fd6c055; }
+.challenge-card > p.challenge-stat { min-height: 0; margin-top: 12px; font-size: .78rem; color: #6fd6c0; }
+.alphahole-feature { position: relative; overflow: hidden; display: grid; grid-template-columns: 1.15fr 1fr; gap: 40px; align-items: center; margin: 4px 0 20px; padding: 40px 44px; border: 1px solid #6fd6c055; border-radius: 20px; background: radial-gradient(ellipse at 100% 0%, #2f9e8a33, transparent 70%), linear-gradient(125deg, #151c32cc, #0b1023dd); }
+.alphahole-feature-mark { position: absolute; right: -10px; bottom: -70px; font-family: var(--heading); font-size: 16rem; line-height: 1; color: #6fd6c00f; pointer-events: none; }
+.alphahole-feature-copy { position: relative; }
+.alphahole-feature .eyebrow { color: #6fd6c0; }
+.alphahole-feature h2 { margin: 12px 0 16px; font-size: clamp(1.9rem, 3.6vw, 2.6rem); }
+.alphahole-feature h2 em { color: #6fd6c0; }
+.alphahole-feature-copy > p:not(.eyebrow) { font-size: .9rem; line-height: 1.8; max-width: 460px; }
+.alphahole-feature button { margin-top: 24px; }
+.alphahole-stats { position: relative; display: grid; gap: 14px; margin: 0; }
+.alphahole-stats div { display: flex; align-items: baseline; gap: 16px; padding: 14px 18px; border: 1px solid var(--border); border-radius: 12px; background: #0b102399; }
+.alphahole-stats dt { font-family: var(--heading); font-size: 1.7rem; color: #e8fff9; min-width: 88px; }
+.alphahole-stats dd { margin: 0; font-size: .78rem; line-height: 1.5; color: var(--text); }
 .explore-tools { margin: 24px 0; padding: 16px 28px; }
 .explore-tool-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; padding: 22px 0; }
 .explore-tool-grid p { font-size: .8rem; margin: 12px 0 20px; }
@@ -103,6 +117,7 @@ main { flex: 1; }
   .path-card { padding: 22px; gap: 16px; }
   .card-symbol { font-size: 2rem; }
   .path-card h2 { font-size: 1.3rem; }
+  .difficulty-options { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 720px) {
   .app-shell { padding-inline: 20px; }
@@ -124,6 +139,8 @@ main { flex: 1; }
   .choice strong { min-width: 60px; }
   .choice span { font-size: .8rem; }
   .challenge-grid { grid-template-columns: 1fr; }
+  .alphahole-feature { grid-template-columns: 1fr; gap: 26px; padding: 28px 24px; }
+  .alphahole-stats dt { font-size: 1.4rem; min-width: 72px; }
   .challenge-card > p:not(.eyebrow) { min-height: 0; }
   .explore-tool-grid { grid-template-columns: 1fr; }
 }
