@@ -196,16 +196,13 @@
     stroke: var(--bhb-player2);
 }
 
-/* Handwriting skin: pieces are pen-OUTLINED circles (not solid discs) with the
- * digit colored by player, so the number stays legible inside the outline. */
-.bhb-theme-handwriting .bhb-cell-player1 .bhb-cell-circle {
-    fill: transparent;
-    stroke: var(--bhb-player1);
-}
-
+/* Handwriting skin: the board's circles are drawn once, before play, so every
+ * cell keeps the same gray outline; a move only writes a digit in the player's
+ * ink. */
+.bhb-theme-handwriting .bhb-cell-player1 .bhb-cell-circle,
 .bhb-theme-handwriting .bhb-cell-player2 .bhb-cell-circle {
     fill: transparent;
-    stroke: var(--bhb-player2);
+    stroke: var(--bhb-empty-stroke);
 }
 
 .bhb-theme-handwriting .bhb-cell-player1 .bhb-cell-label {
