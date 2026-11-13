@@ -3,6 +3,7 @@ import { Board } from './black_hole_game';
 import BoardView from './BoardView';
 import { describeOutcome } from './coaching';
 import type { CoachingPlayer } from './coaching';
+import { COACH } from './features';
 import { mistakeKind, mistakeLabel, reviewTimeline } from './reviewAnalysis';
 import { useReviewAnalysis } from './useReviewAnalysis';
 import ReviewDecision from './ReviewDecision';
@@ -102,14 +103,14 @@ export default function Replay({ board: finalBoard, players = BOTH_PLAYERS, onBa
                         {moment ? <>
                             <div className="coaching-badge-row">
                                 <h2>Move {step}: {mistakeLabel(moment)}</h2>
-                                {moment.diagnosis && moment.loss > 0 && (
+                                {COACH && moment.diagnosis && moment.loss > 0 && (
                                     <>
                                         <span className="badge-experimental">EXPERIMENTAL COACH</span>
                                         <span className="badge-theme">{moment.diagnosis.theme}</span>
                                     </>
                                 )}
                             </div>
-                            {moment.diagnosis && moment.loss > 0 && (
+                            {COACH && moment.diagnosis && moment.loss > 0 && (
                                 <p className="coaching-why-summary"><strong>Why:</strong> {moment.diagnosis.weaknessSummary}</p>
                             )}
                             <p>{moment.player === 1 ? 'Blue' : 'Orange'}: {describeOutcome(moment.played.score, moment.player)} after the recorded move, with perfect play from here.</p>

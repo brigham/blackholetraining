@@ -32,7 +32,6 @@ export interface HintState {
 //
 // We try the book first when it covers the position, and fall back to the live
 // solver inside its empty-cell gate otherwise.
-export const HINT_MAX_EMPTY = 3;
 
 // During a live search we resolve cells one at a time, but pushing every cell to
 // React would be a lot of renders when solving is fast. Instead we throttle: the
@@ -103,7 +102,10 @@ export function useSolverHints(board: Board, enabled: boolean): HintState {
 
     // Start live hints at ply 5 (16 empties) on the standard board, so book
     // misses at its frontier and every later position can still be evaluated.
-    const maxEmpty = board.rows === 6 ? 16 : HINT_MAX_EMPTY;
+    // The 5-row game is small enough to evaluate from the first move: the
+    // worker's eagerly loaded book answers child positions through ply 4 and
+    // the live solver handles the rest (as it does for the Perfect opponent).
+    const maxEmpty = board.rows === 6 ? 16 : board.cellCount;
     const liveOk = board.cellCount - board.filled <= maxEmpty;
     // Each book entry holds the per-move scores for its own position, so the
     // book covers this position's hints when its ply is within the book's range.

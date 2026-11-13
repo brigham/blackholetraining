@@ -8,6 +8,7 @@ import type { Hint } from './useSolverHints';
 import './PuzzleMode.css';
 import { shareBoard } from './shareLinks';
 import HintPanel from './HintPanel';
+import {FIRST_HINT_STAGE} from './progressiveHints';
 import { verifiedBestCell } from './progressiveHints';
 import type { HintStage } from './progressiveHints';
 
@@ -239,7 +240,7 @@ function PuzzleSession({ puzzle, onSolved, onNext, nextLabel }: {
             <button className="puzzle-secondary" onClick={() => {
                 setHistory([puzzle.board]); setHintRequest(null); setAssisted(false); setAnalysis(null); setRetry(value => value + 1);
             }}>Retry puzzle</button>
-            {!over && <button className="puzzle-secondary" disabled={!humanTurn} aria-pressed={hintStage > 0} onClick={() => setHintStage(hintStage ? 0 : 1)}>{hintStage ? 'Hide hint' : 'Hint'}</button>}
+            {!over && <button className="puzzle-secondary" disabled={!humanTurn} aria-pressed={hintStage > 0} onClick={() => setHintStage(hintStage ? 0 : FIRST_HINT_STAGE)}>{hintStage ? 'Hide hint' : 'Hint'}</button>}
             {current?.error && <button onClick={() => { setAnalysis(null); setRetry(retry + 1); }}>Retry analysis</button>}
         </div>
     </>;

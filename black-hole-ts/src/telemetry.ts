@@ -1,7 +1,7 @@
 import {Board} from "./black_hole_game";
 
 /** Bump when the GameRecord shape changes so the server can branch on it. */
-export const TELEMETRY_SCHEMA_VERSION = 2;
+export const TELEMETRY_SCHEMA_VERSION = 3;
 
 /** Injected at build time via Vite `define` (see vite.config.ts). */
 declare const __APP_VERSION__: string;
@@ -24,6 +24,8 @@ export interface GameRecord {
     /** Moves in play order as [row, col]. */
     moves: [number, number][];
     scores: { player1: number; player2: number };
+    /** Aids the human used (hint, answer-key, math-helper, ...); empty means unassisted. Added in schema 3. */
+    assists: string[];
     appVersion: string;
     clientTs: string;
 }
@@ -63,7 +65,8 @@ export function buildGameRecord(
     board: Board,
     modelId: string,
     modelName: string,
-    modelPlayer: 1 | 2
+    modelPlayer: 1 | 2,
+    assists: readonly string[] = []
 ): GameRecord {
     return {
         schemaVersion: TELEMETRY_SCHEMA_VERSION,
@@ -74,6 +77,7 @@ export function buildGameRecord(
         modelPlayer,
         moves: movesFromBoard(board),
         scores: board.scores(),
+        assists: [...assists],
         appVersion: APP_VERSION,
         clientTs: new Date().toISOString(),
     };

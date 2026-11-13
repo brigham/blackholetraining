@@ -1,6 +1,7 @@
 import {Board} from '@brigh-am/black-hole-board/game';
 import {diagnoseMistake} from './coachingAnalysis.ts';
 import type {CoachDiagnosis} from './coachingAnalysis.ts';
+import * as features from './features.ts';
 
 export type CoachingPlayer = 1 | 2;
 /** Exact final margin, always from Blue / player one's perspective. */
@@ -75,7 +76,7 @@ export function coachingMoment(board: Board, row: number, col: number, supplied:
     const player: CoachingPlayer = board.nextMove() > 0 ? 1 : 2;
     const best = moves.reduce((best, move) => perspective(move.score, player) > perspective(best.score, player) ? move : best, played);
     const loss = Math.max(0, perspective(best.score - played.score, player));
-    const diagnosis = diagnoseMistake(board, played, best, loss);
+    const diagnosis = features.COACH ? diagnoseMistake(board, played, best, loss) : undefined;
     const base = { board, moveNumber: board.filled + 1, player, played, best, moves, loss, diagnosis };
     return { ...base, explanation: explanation(base) };
 }

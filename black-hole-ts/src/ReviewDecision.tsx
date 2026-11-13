@@ -5,6 +5,7 @@ import {describeOutcome, verifiedCoachingMoves} from './coaching';
 import type {CoachingMoment, CoachingMove, CoachingReview} from './coaching';
 import {computeTerminalEnding} from './coachingAnalysis';
 import {createReviewSolver} from './solverService';
+import {COACH} from './features';
 import './Coaching.css';
 
 const color = (player: 1 | 2) => player === 1 ? 'Blue' : 'Orange';
@@ -67,7 +68,7 @@ export default function ReviewDecision({review, multiplePlayers, onExit, onExamp
         {revealed && <div className="coaching-panel" aria-live="polite">
             <div className="coaching-badge-row">
                 <h2>{view === 'before' ? 'Compare the choices' : view === 'played' ? moveLabel : review.kind === 'best-play' ? 'An optimal choice' : 'The alternative'}</h2>
-                {review.kind === 'improvement' && moment.diagnosis && (
+                {COACH && review.kind === 'improvement' && moment.diagnosis && (
                     <>
                         <span className="badge-experimental">EXPERIMENTAL COACH</span>
                         <span className="badge-theme">{moment.diagnosis.theme}</span>
@@ -76,7 +77,7 @@ export default function ReviewDecision({review, multiplePlayers, onExit, onExamp
             </div>
             {view !== 'before' && <p><strong>{playerColor}: {describeOutcome(selected.score, moment.player)}</strong>, with best play from here.</p>}
             <p>{moment.explanation}</p>
-            {review.kind === 'improvement' && moment.diagnosis && (
+            {COACH && review.kind === 'improvement' && moment.diagnosis && (
                 <div className="coaching-breakdown">
                     <div className="breakdown-item">
                         <span className="breakdown-label">Weakness Exposed</span>

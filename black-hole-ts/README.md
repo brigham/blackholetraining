@@ -23,11 +23,36 @@ Build the production site into `dist/`:
 npm run build
 ```
 
-To point telemetry submissions at the Cloud Run telemetry service, set
+**Telemetry is inactive for now.** Nothing in the app calls `src/telemetry.ts`
+(the only caller went away in the site redesign, ba9216f), so the module isn't
+in the build and `VITE_TELEMETRY_URL` has no effect. The record shape, including
+the `assists` field, is kept for when it's wired back up. When it was active,
+you pointed submissions at the Cloud Run telemetry service by setting
 `VITE_TELEMETRY_URL` while building:
 
 ```sh
 VITE_TELEMETRY_URL=https://black-hole-telemetry-...run.app/losses npm run build
+```
+
+### Feature flags
+
+Features that aren't ready for the public site stay in the code but are left
+out of production builds. They are on under `npm run dev` and off under
+`npm run build`; set `VITE_FEATURE_<NAME>=true` or `false` to override either.
+See `src/features.ts`.
+
+| Flag | Feature |
+|------|---------|
+| `PUZZLES` | Endgame puzzles (`#/puzzles`, shared puzzle links, nav and home card) |
+| `COACH` | Experimental coach diagnosis in game review |
+| `STEP_COST_OVERLAY` | "Step cost" board numbers mode |
+| `CLASSIC` | Classic (phaseBot) opponent card in Explore |
+| `SINGULARITY` | Singularity challenge card and watch-picker option |
+| `RULE_TIP` | Generic rule tip as the first hint step |
+| `LEGACY_MODELS` | Original PPO/ONNX model opponents and onnxruntime-web (gated in `ModelLoader.tsx`) |
+
+```sh
+VITE_FEATURE_PUZZLES=true npm run build
 ```
 
 ## Solver Artifacts

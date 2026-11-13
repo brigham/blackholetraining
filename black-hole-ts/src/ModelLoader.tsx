@@ -1,6 +1,16 @@
 import {Board} from "./black_hole_game";
 import {type Dispatch, type SetStateAction, useEffect, useRef, useState} from "react";
-import {getModelSession, runInference, type Opponent} from "./modelService";
+import type {Opponent} from "./modelService";
+
+// The original PPO model opponents (ONNX). No current opponent uses them; when
+// this is off they and onnxruntime-web are left out of the build. Same test as
+// the flags in features.ts, inlined so the bundler can drop the dynamic import.
+const LEGACY_MODELS = import.meta.env.VITE_FEATURE_LEGACY_MODELS === 'true' ||
+    (import.meta.env.VITE_FEATURE_LEGACY_MODELS !== 'false' && import.meta.env.DEV);
+function legacyModels() {
+    if (!LEGACY_MODELS) return Promise.reject(new Error("Model opponents are not included in this build."));
+    return import("./modelService");
+}
 import {getBookMoveScores, getMctsMoveResult, getSolver6BookDepth, getSolverMoveResult, getSolverReady} from "./solverService";
 import {getBookBackedMoveResult} from "./bookBackedOpening"; // TEMP: early-ply book bridge, remove with its call site
 import {phaseBotMove} from "./phaseBot";
@@ -12,6 +22,8 @@ interface ModelLoaderProps {
     players: (1 | 2)[];
     /** The AI opponent to load and run (ONNX model or WASM solver). */
     opponent: Opponent;
+    /** Slow down instant moves so a game between AIs can be followed. Defaults to true when this loader plays both sides. */
+    paced?: boolean;
     solverLimits?: {
         winSeconds?: number;
         drawSeconds?: number;
@@ -109,6 +121,7 @@ async function chooseAIMove(
     limits?: { winSeconds?: number; drawSeconds?: number; limitSeconds?: number }
 ): Promise<AIMoveDecision | null> {
     if (opponent.kind === "model") {
+        const {runInference} = await legacyModels();
         const move = await runInference(board, opponent.model);
         return move ? { move, source: "model" } : null;
     }
@@ -317,7 +330,7 @@ function ThinkingStatus() {
  * This component manages the AI's turn by observing the board state.
  * It also displays the status of the underlying AI (ONNX model or solver).
  */
-export function ModelLoader({board, setBoard, players, opponent, solverLimits}: ModelLoaderProps) {
+export function ModelLoader({board, setBoard, players, opponent, solverLimits, paced = players.includes(1) && players.includes(2)}: ModelLoaderProps) {
     // Status can be: 'loading', 'ready', 'thinking', 'error'
     const [status, setStatus] = useState<string>("loading");
     const [error, setError] = useState<Error | null>(null);
@@ -338,7 +351,7 @@ export function ModelLoader({board, setBoard, players, opponent, solverLimits}: 
         setError(null);
 
         const load = opponent.kind === "model"
-            ? getModelSession(opponent.model.path).then(() => undefined)
+            ? legacyModels().then(({getModelSession}) => getModelSession(opponent.model.path)).then(() => undefined)
             : opponent.kind === "phase"
                 ? Promise.resolve() // pure rules: no solver or book to fetch
                 : getSolverReady(board);
@@ -382,7 +395,7 @@ export function ModelLoader({board, setBoard, players, opponent, solverLimits}: 
                 const duration = performance.now() - startTime;
                 if (decision) {
                     logAIMove(board, opponent, decision);
-                    if (players.includes(1) && players.includes(2) && duration < 200) {
+                    if (paced && duration < 200) {
                         // Add a delay, so it looks like the AI is thinking.
                         const jittered = 200 + Math.random() * 400;
                         await new Promise(resolve => setTimeout(resolve, jittered));
@@ -400,7 +413,7 @@ export function ModelLoader({board, setBoard, players, opponent, solverLimits}: 
         };
 
         makeAIMove();
-    }, [board, setBoard, status, players, opponent, solverLimits]);
+    }, [board, setBoard, status, players, opponent, solverLimits, paced]);
 
     if (error) {
         return <div role="alert">The opponent couldn’t finish loading or finding a move. Your game is saved.

@@ -11,15 +11,30 @@ import {decodeBoard, encodeBoard, shareBoard} from './shareLinks'
 import {useGameSound} from './useGameSound'
 import HintPanel from './HintPanel'
 import {verifiedBestCell} from './progressiveHints'
+import {FIRST_HINT_STAGE} from './progressiveHints'
 import type {HintStage} from './progressiveHints'
+import * as features from './features'
 
 const Tutorial = lazy(() => import('./Tutorial'))
-const PuzzleMode = lazy(() => import('./PuzzleMode'))
+// Same test as features.PUZZLES, inlined: the bundler only drops the lazy
+// chunk (and its service-worker precache entry) when the condition folds here.
+const PuzzleMode = (import.meta.env.VITE_FEATURE_PUZZLES === 'true' || (import.meta.env.VITE_FEATURE_PUZZLES !== 'false' && import.meta.env.DEV))
+    ? lazy(() => import('./PuzzleMode')) : null
 const Replay = lazy(() => import('./Replay'))
 const ModelLoader = lazy(() => import('./ModelLoader').then(module => ({default: module.ModelLoader})))
 
 type Difficulty = 'easy' | 'medium' | 'hard' | 'nightmare' | 'mcts' | 'alphahole' | 'heuristic'
-type Settings = {rows: number; difficulty: Difficulty; players: (1 | 2)[]}
+/** `blue` picks a different AI for Blue (player 1) when two AIs play each other; otherwise both use `difficulty`. */
+type Settings = {rows: number; difficulty: Difficulty; players: (1 | 2)[]; blue?: Difficulty}
+type NumberMode = 'off' | 'margins' | 'cellpoints' | 'stepcost'
+/** Aids used during a game, recorded so assisted games can be told apart (e.g. in telemetry). */
+export type Assist = 'hint' | 'answer-key' | 'math-helper' | 'step-cost'
+const NUMBER_MODES: {id: NumberMode; label: string; caption: string; assist?: Assist}[] = [
+    {id: 'off', label: 'Off', caption: 'Math helper does the counting around each space. Answer key shows how every move ends with perfect play.'},
+    {id: 'cellpoints', label: 'Math helper', assist: 'math-helper', caption: 'Each empty space shows how many more points one side would lose if it became the black hole. The color shows who. On touch screens, tap once to preview and again to place.'},
+    {id: 'margins', label: 'Answer key', assist: 'answer-key', caption: 'W, D or L and your final margin with perfect play, for every move. It stays on until you turn it off.'},
+    ...(features.STEP_COST_OVERLAY ? [{id: 'stepcost' as const, label: 'Step cost', assist: 'step-cost' as const, caption: 'Tactical step cost scores each move (lower is better; gold is lowest cost). Tap once to preview and again to place.'}] : []),
+]
 const SOLVER_LIMITS = {winSeconds: 10, drawSeconds: 20, limitSeconds: 30}
 const LEVELS: {id: Difficulty; label: string; description: string}[] = [
     {id: 'easy', label: 'Easy', description: 'Room to experiment and learn the board.'},
@@ -27,6 +42,27 @@ const LEVELS: {id: Difficulty; label: string; description: string}[] = [
     {id: 'hard', label: 'Hard', description: 'A tougher test of every placement.'},
     {id: 'alphahole', label: 'AlphaVoid', description: 'Self-taught neural search. Expect a real fight.'},
 ]
+const WATCHABLE: {id: Difficulty; label: string}[] = [
+    {id: 'easy', label: 'Easy'},
+    {id: 'medium', label: 'Medium'},
+    {id: 'hard', label: 'Hard'},
+    {id: 'nightmare', label: 'Nightmare'},
+    {id: 'alphahole', label: 'AlphaVoid'},
+    ...(features.SINGULARITY ? [{id: 'mcts' as const, label: 'Singularity'}] : []),
+    ...(features.CLASSIC ? [{id: 'heuristic' as const, label: 'Classic'}] : []),
+]
+function makeOpponent(rows: number, difficulty: Difficulty): Opponent {
+    if (rows === 5) return {kind: 'solver', name: 'Perfect'}
+    switch (difficulty) {
+        case 'easy': return {kind: 'book-easy', name: 'Easy'}
+        case 'medium': return {kind: 'book-medium', name: 'Medium'}
+        case 'hard': return {kind: 'book-hard', name: 'Hard'}
+        case 'nightmare': return {kind: 'book-nightmare', name: 'Nightmare'}
+        case 'mcts': return {kind: 'mcts', name: 'Singularity', sims: 2000, k: 12, maxMillis: 5000}
+        case 'alphahole': return {kind: 'mcts', name: 'AlphaVoid', sims: 2000, k: 1, maxMillis: 5000, model: 'alphahole'}
+        case 'heuristic': return {kind: 'phase', name: 'Classic'}
+    }
+}
 function readFlag(key: string) {
     try { return localStorage.getItem(key) === 'true' } catch { return false }
 }
@@ -49,12 +85,17 @@ export default function App() {
     const [restored] = useState(loadInProgressGame)
     const [board, setBoard] = useState(() => restored?.board ?? new Board())
     const [settings, setSettings] = useState<Settings>(() => ({rows: restored?.board.rows ?? 6,
-        difficulty: initialDifficulty(restored?.selectedModelId), players: restored?.aiPlayers ?? [2]}))
+        difficulty: initialDifficulty(restored?.selectedModelId), players: restored?.aiPlayers ?? [2],
+        blue: restored?.blueModelId ? initialDifficulty(restored.blueModelId) : undefined}))
+    const [assists, setAssists] = useState<Assist[]>(() => (restored?.assists ?? []) as Assist[])
+    const noteAssist = (assist: Assist) => setAssists(list => list.includes(assist) ? list : [...list, assist])
+    const [watch, setWatch] = useState<{blue: Difficulty; orange: Difficulty}>({blue: 'alphahole', orange: 'nightmare'})
     const [draft, setDraft] = useState<Settings>({rows: 6, difficulty: 'easy', players: [2]})
     const [hintRequest, setHintRequest] = useState<{board: Board; stage: HintStage} | null>(null)
     const hintStage = hintRequest?.board === board ? hintRequest.stage : 0
-    const setHintStage = (stage: HintStage) => setHintRequest({board, stage})
-    const [numericOverlay, setNumericOverlay] = useState<'off' | 'margins' | 'cellpoints' | 'stepcost'>('off')
+    const setHintStage = (stage: HintStage) => { setHintRequest({board, stage}); if (stage >= 2) noteAssist('hint') }
+    const [numericOverlay, setNumericOverlay] = useState<NumberMode>('off')
+    const numberMode = NUMBER_MODES.find(mode => mode.id === numericOverlay) ?? NUMBER_MODES[0]
     const showAllHints = hintStage === 3 || numericOverlay === 'margins'
     const [learned, setLearned] = useState(() => readFlag('black-hole:learned'))
     const [sound, setSound] = useState(() => readFlag('black-hole:sound'))
@@ -72,28 +113,20 @@ export default function App() {
     const humanTurn = isGame && !settings.players.includes(board.nextMove() > 0 ? 1 : 2)
     const {hints, pending: hintsPending} = useSolverHints(board, (hintStage >= 2 || numericOverlay === 'margins') && humanTurn)
     const bestCell = verifiedBestCell(board, hints, hintsPending)
-    const opponent = useMemo<Opponent>(() => {
-        if (settings.rows === 5) return {kind: 'solver', name: 'Perfect'}
-        switch (settings.difficulty) {
-            case 'easy': return {kind: 'book-easy', name: 'Easy'}
-            case 'medium': return {kind: 'book-medium', name: 'Medium'}
-            case 'hard': return {kind: 'book-hard', name: 'Hard'}
-            case 'nightmare': return {kind: 'book-nightmare', name: 'Nightmare'}
-            case 'mcts': return {kind: 'mcts', name: 'Singularity', sims: 2000, k: 12, maxMillis: 5000}
-            case 'alphahole': return {kind: 'mcts', name: 'AlphaVoid', sims: 2000, k: 1, maxMillis: 5000, model: 'alphahole'}
-            case 'heuristic': return {kind: 'phase', name: 'Classic'}
-        }
-    }, [settings.rows, settings.difficulty])
+    const opponent = useMemo(() => makeOpponent(settings.rows, settings.difficulty), [settings.rows, settings.difficulty])
+    const blueOpponent = useMemo(() => settings.players.length === 2 && settings.blue && settings.blue !== settings.difficulty
+        ? makeOpponent(settings.rows, settings.blue) : null, [settings.rows, settings.players.length, settings.blue, settings.difficulty])
     const opponentName = opponent.kind === 'model' ? opponent.model.name : opponent.name
     const playerNames: [string, string] = settings.players.length === 0 ? ['Player 1', 'Player 2']
-        : settings.players.length === 2 ? [`${opponentName} 1`, `${opponentName} 2`]
+        : settings.players.length === 2 ? blueOpponent ? [blueOpponent.kind === 'model' ? blueOpponent.model.name : blueOpponent.name, opponentName] : [`${opponentName} 1`, `${opponentName} 2`]
         : settings.players.includes(1) ? [opponentName, 'You'] : ['You', opponentName]
 
     useEffect(() => {
         if (board.filled === 0 || board.isGameOver()) { clearInProgressGame(); return }
         saveInProgressGame(board, {aiPlayers: settings.players, playerName: 'You', selectedModelId: settings.difficulty,
-            useBookOpponent: true, allowUndo: true, showHints: false, showHintValues: false, showCellPoints: false})
-    }, [board, settings])
+            useBookOpponent: true, allowUndo: true, showHints: false, showHintValues: false, showCellPoints: false,
+            ...(settings.blue ? {blueModelId: settings.blue} : {}), ...(assists.length ? {assists} : {})})
+    }, [board, settings, assists])
     useEffect(() => {
         const title = page === 'play' ? 'Play' : page === 'learn' ? 'Learn to play' : page === 'puzzles' || page === 'puzzle' ? 'Puzzles'
             : page === 'replay' || page === 'review' ? 'Game review' : page === 'explore' ? 'Explore' : page === 'rules' ? 'How to play' : ''
@@ -107,6 +140,7 @@ export default function App() {
         setBoard(new Board(config.rows))
         setHintRequest(null)
         setNumericOverlay('off')
+        setAssists([])
         setShareStatus('')
         navigate('play')
     }
@@ -130,7 +164,7 @@ export default function App() {
         <header className="site-header">
             <a className="wordmark" href="#/" aria-label="Black Hole home"><span className="brand-hole" aria-hidden="true"/>BLACK HOLE</a>
             <nav aria-label="Main navigation">
-                <a href="#/puzzles" aria-current={page === 'puzzles' || page === 'puzzle' ? 'page' : undefined}>Puzzles</a>
+                {features.PUZZLES && <a href="#/puzzles" aria-current={page === 'puzzles' || page === 'puzzle' ? 'page' : undefined}>Puzzles</a>}
                 <a href="#/explore" aria-current={page === 'explore' ? 'page' : undefined}>Explore</a>
                 <a href="#/rules" aria-current={page === 'rules' ? 'page' : undefined}>How to play</a>
             </nav>
@@ -171,16 +205,16 @@ export default function App() {
                         <dl className="alphahole-stats">
                             <div><dt>0</dt><dd>solved positions seen in training</dd></div>
                             <div><dt>83%</dt><dd>of midgame moves match perfect play</dd></div>
-                            <div><dt>62–33</dt><dd>head to head against Singularity’s book-trained network</dd></div>
+                            <div><dt>62–33</dt><dd>head to head against {features.SINGULARITY ? 'Singularity’s book-trained network' : 'a network trained on the opening book'}</dd></div>
                         </dl>
                     </section>
-                    <section className="home-paths" aria-label="More ways to play">
-                        <a className="path-card" href="#/puzzles"><span className="card-symbol" aria-hidden="true">✦</span><div><span className="eyebrow">A few moves from victory</span><h2>Find the finish.</h2><p>Ten endgame puzzles. How many stars can you earn?</p></div><span aria-hidden="true">↗</span></a>
-                        <a className="path-card video-card" href="#/explore"><span className="card-symbol" aria-hidden="true">+1</span><div><span className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'The challenge from the video' : 'The one-point challenge'}</span><h2>Go first. Win by one.</h2><p>Meet Nightmare, Singularity and AlphaVoid. Put the idea to the test.</p></div><span aria-hidden="true">↗</span></a>
+                    <section className={`home-paths${features.PUZZLES ? '' : ' single'}`} aria-label="More ways to play">
+                        {features.PUZZLES && <a className="path-card" href="#/puzzles"><span className="card-symbol" aria-hidden="true">✦</span><div><span className="eyebrow">A few moves from victory</span><h2>Find the finish.</h2><p>Ten endgame puzzles. How many stars can you earn?</p></div><span aria-hidden="true">↗</span></a>}
+                        <a className="path-card video-card" href="#/explore"><span className="card-symbol" aria-hidden="true">+1</span><div><span className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'The challenge from the video' : 'The one-point challenge'}</span><h2>Go first. Win by one.</h2><p>{features.SINGULARITY ? 'Meet Nightmare, Singularity and AlphaVoid.' : 'Meet Nightmare and AlphaVoid.'} Put the idea to the test.</p></div><span aria-hidden="true">↗</span></a>
                     </section>
                 </> : page === 'learn' ? <Tutorial onFinish={finishLesson}/>
-                    : page === 'puzzles' ? <PuzzleMode onExit={() => navigate('')}/>
-                    : page === 'puzzle' ? (sharedBoard ? <PuzzleMode key={payload} sharedBoard={sharedBoard} onExit={() => navigate('')}/> : <InvalidLink/>)
+                    : PuzzleMode && page === 'puzzles' ? <PuzzleMode onExit={() => navigate('')}/>
+                    : PuzzleMode && page === 'puzzle' ? (sharedBoard ? <PuzzleMode key={payload} sharedBoard={sharedBoard} onExit={() => navigate('')}/> : <InvalidLink/>)
                     : page === 'replay' || page === 'review' ? (sharedBoard ? <Replay key={route} board={sharedBoard} players={page === 'review' ? reviewPlayers : undefined}
                         onBack={() => navigate(board.filled > 0 && encodeBoard(board) === encodeBoard(sharedBoard) ? 'play' : '')}
                         onPlay={() => resumable ? navigate('play') : startGame(settings)}/> : <InvalidLink/>)
@@ -191,7 +225,10 @@ export default function App() {
                             showUndoButton={false}
                             humanPlayer={settings.players.length === 1 ? settings.players[0] === 1 ? 2 : 1 : undefined}
                             hints={showAllHints ? hints : undefined} hintsPending={showAllHints && hintsPending} suggestedCell={hintStage === 2 ? bestCell : undefined} numericOverlay={hintStage === 3 ? 'margins' : numericOverlay} canPlay={humanTurn && !board.isGameOver()}/>
-                        {settings.players.length > 0 && !board.isGameOver() && <div className="opponent-status"><ModelLoader key={`${settings.rows}-${settings.difficulty}`} board={board} setBoard={setBoard} players={settings.players} opponent={opponent} solverLimits={SOLVER_LIMITS}/></div>}
+                        {settings.players.length > 0 && !board.isGameOver() && <div className="opponent-status">{blueOpponent ? <>
+                            <ModelLoader key={`blue-${settings.rows}-${settings.blue}`} board={board} setBoard={setBoard} players={[1]} opponent={blueOpponent} solverLimits={SOLVER_LIMITS} paced/>
+                            <ModelLoader key={`orange-${settings.rows}-${settings.difficulty}`} board={board} setBoard={setBoard} players={[2]} opponent={opponent} solverLimits={SOLVER_LIMITS} paced/>
+                        </> : <ModelLoader key={`${settings.rows}-${settings.difficulty}`} board={board} setBoard={setBoard} players={settings.players} opponent={opponent} solverLimits={SOLVER_LIMITS}/>}</div>}
                         <div className="game-toolbar">
                             {settings.players.length < 2 && <button className="secondary" disabled={(!humanTurn && !board.isGameOver()) || board.filled === 0} onClick={() => {
                                 let previous = board.undoMove()
@@ -199,13 +236,18 @@ export default function App() {
                                 setBoard(previous)
                                 setShareStatus('')
                             }}>Undo move</button>}
-                            {!board.isGameOver() && settings.players.length < 2 && <button className="secondary" aria-pressed={hintStage > 0} onClick={() => setHintStage(hintStage ? 0 : 1)}>{hintStage ? 'Hide hint' : 'Hint'}</button>}
+                            {!board.isGameOver() && settings.players.length < 2 && <button className="secondary" aria-pressed={hintStage > 0} onClick={() => setHintStage(hintStage ? 0 : FIRST_HINT_STAGE)}>{hintStage ? 'Hide hint' : 'Hint'}</button>}
                             {board.filled > 0 && <><button className="secondary" onClick={() => navigate(`review/${settings.players.length === 1 ? settings.players[0] === 1 ? '2' : '1' : 'both'}/${encodeBoard(board)}`)}>Review game</button><button className="secondary" onClick={() => void shareGame()}>Share game</button></>}
                             <a className="button text-button" href="#/setup">New game options</a>
                         </div>
                         <p className="share-status" role="status">{shareStatus}</p>
                         <HintPanel board={board} stage={hintStage} onStage={setHintStage} pending={hintsPending} bestCell={bestCell} available={humanTurn}/>
-                        <details className="analysis-options"><summary>Board overlays</summary><label htmlFor="overlay">Show on empty spaces</label><select id="overlay" value={numericOverlay} onChange={event => setNumericOverlay(event.target.value as typeof numericOverlay)}><option value="off">No numbers</option><option value="margins">Final margin with perfect play</option><option value="cellpoints">Points at risk around each space</option><option value="stepcost">Tactical step cost (RuleBot)</option></select><p>{numericOverlay === 'stepcost' ? 'Tactical step cost scores each move (lower is better; gold is lowest cost). Tap once to preview and again to place.' : 'Points at risk compares the adjacent totals. On touch screens, tap once to preview and again to place.'}</p></details>
+                        {settings.players.length < 2 && <section className="board-numbers" aria-labelledby="board-numbers-label">
+                            <p id="board-numbers-label" className="eyebrow">Board numbers</p>
+                            <div className="segmented" role="group" aria-labelledby="board-numbers-label">{NUMBER_MODES.map(mode => <button key={mode.id} aria-pressed={numericOverlay === mode.id}
+                                onClick={() => { setNumericOverlay(mode.id); if (mode.assist) noteAssist(mode.assist) }}>{mode.label}</button>)}</div>
+                            <p className="muted">{numberMode.caption}</p>
+                        </section>}
                     </section>
                     : page === 'setup' ? <section className="setup-screen panel">
                         <p className="eyebrow">Make yourself at home</p><h1>Your next game.</h1><p>Pick an opponent, or share the board with a friend.</p>
@@ -217,12 +259,15 @@ export default function App() {
                     : page === 'explore' ? <section className="explore-screen">
                         <div className="section-intro"><p className="eyebrow">Go a little deeper</p><h1>You’re supposed<br/>to win by <em>one.</em></h1><p>With perfect play, the first player wins the standard game by one point. Finding those moves is the challenge.</p></div>
                         <div className="challenge-grid">
-                            <article className="challenge-card alphahole featured"><span className="challenge-mark" aria-hidden="true">∅</span><p className="eyebrow">Learned from scratch</p><h2>AlphaVoid</h2><p>Never shown an opening book or endgame solver: it taught itself by playing millions of moves against itself, and searches with neural MCTS all the way to the end.</p><p className="challenge-stat">Won 62 of 100 test games against Singularity’s network, with no solver on either side.</p><button className="primary" onClick={() => startGame({rows: 6, difficulty: 'alphahole', players: [2]})}>Meet AlphaVoid</button></article>
+                            <article className="challenge-card alphahole featured"><span className="challenge-mark" aria-hidden="true">∅</span><p className="eyebrow">Learned from scratch</p><h2>AlphaVoid</h2><p>Never shown an opening book or endgame solver: it taught itself by playing millions of moves against itself, and searches with neural MCTS all the way to the end.</p><p className="challenge-stat">Won 62 of 100 test games against {features.SINGULARITY ? 'Singularity’s network' : 'a network trained on the opening book'}, with no solver on either side.</p><button className="primary" onClick={() => startGame({rows: 6, difficulty: 'alphahole', players: [2]})}>Meet AlphaVoid</button></article>
                             <article className="challenge-card nightmare"><span className="challenge-mark" aria-hidden="true">+1</span><p className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'From the video' : 'Test your strategy'}</p><h2>Nightmare</h2><p>An opening book and exact endgame search. Take the first move and see how long you can keep the advantage.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'nightmare', players: [2]})}>Challenge Nightmare</button></article>
-                            <article className="challenge-card singularity"><span className="challenge-mark" aria-hidden="true">◎</span><p className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'From the video' : 'Test your strategy'}</p><h2>Singularity</h2><p>A neural opponent that searches ahead. Expect a few seconds of thinking on tougher moves.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'mcts', players: [2]})}>Meet Singularity</button></article>
+                            {features.SINGULARITY && <article className="challenge-card singularity"><span className="challenge-mark" aria-hidden="true">◎</span><p className="eyebrow">{import.meta.env.VITE_VIDEO_URL ? 'From the video' : 'Test your strategy'}</p><h2>Singularity</h2><p>A neural opponent that searches ahead. Expect a few seconds of thinking on tougher moves.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'mcts', players: [2]})}>Meet Singularity</button></article>}
                         </div>
                         {resumable && <p className="muted">Starting a challenge replaces your current game. <a href="#/play">Continue it instead.</a></p>}
-                        <details className="explore-tools panel"><summary>More ways to explore</summary><div className="explore-tool-grid"><div><h3>A smaller universe</h3><p>Five rows, seven pieces each, and a perfect opponent.</p><button className="secondary" onClick={() => startGame({rows: 5, difficulty: 'hard', players: [2]})}>Play the small board</button></div><div><h3>Simple rules, smart moves</h3><p>Play against an opponent guided by a few strategic rules.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'heuristic', players: [2]})}>Play Classic</button></div><div><h3>Watch it unfold</h3><p>Let two opponents play, then step through the moves.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'medium', players: [1, 2]})}>Watch a game</button></div></div></details>
+                        <details className="explore-tools panel"><summary>More ways to explore</summary><div className="explore-tool-grid"><div><h3>A smaller universe</h3><p>Five rows, seven pieces each, and a perfect opponent.</p><button className="secondary" onClick={() => startGame({rows: 5, difficulty: 'hard', players: [2]})}>Play the small board</button></div>{features.CLASSIC && <div><h3>Simple rules, smart moves</h3><p>Play against an opponent guided by a few strategic rules.</p><button className="secondary" onClick={() => startGame({rows: 6, difficulty: 'heuristic', players: [2]})}>Play Classic</button></div>}<div><h3>Watch it unfold</h3><p>Pick two opponents, let them play, then step through the moves.</p>
+                            <div className="watch-picker">{(['blue', 'orange'] as const).map(side => <label key={side} className={`watch-side ${side}`}>{side === 'blue' ? 'Blue' : 'Orange'}
+                                <select value={watch[side]} onChange={event => setWatch({...watch, [side]: event.target.value as Difficulty})}>{WATCHABLE.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>)}</div>
+                            <button className="secondary" onClick={() => startGame({rows: 6, difficulty: watch.orange, blue: watch.blue, players: [1, 2]})}>Watch a game</button></div></div></details>
                         <a className="back-link" href="#/setup">← Set up a regular game</a>
                     </section>
                     : page === 'rules' ? <section className="rules-screen panel"><p className="eyebrow">Your only decision: where.</p><h1>A little space<br/>for strategy.</h1><ol className="rules-list"><li><strong>Take turns placing numbers.</strong><p>Blue goes first. Each player places 1 through 10, in order, in any empty space.</p></li><li><strong>Leave one space empty.</strong><p>Twenty pieces fill a board with twenty-one spaces. The one left over becomes the black hole.</p></li><li><strong>Keep your points out of the hole.</strong><p>Every piece directly next to the black hole is lost. Whoever has the most points left wins.</p></li></ol><p className="rule-note">A piece is safe once all its neighboring spaces are filled. “Safe points” counts those pieces during the game.</p><div className="hero-actions"><a className="button primary" href="#/learn">Try it for yourself</a><button className="secondary" onClick={() => resumable ? navigate('play') : startGame()}>{resumable ? 'Continue game' : 'Play now'}</button></div><p className="credits">Black Hole is a game by Walter Joris, popularized by Ben Orlin in <cite>Math Games with Bad Drawings</cite>.</p></section>

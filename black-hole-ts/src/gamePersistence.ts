@@ -15,6 +15,10 @@ interface StoredGameV1 {
     showHints: boolean;
     showHintValues: boolean;
     showCellPoints?: boolean;
+    /** Blue's AI when two different AIs play each other. */
+    blueModelId?: string;
+    /** Aids the player used this game (hint, answer-key, ...). */
+    assists?: string[];
 }
 
 export interface SavedGameSettings {
@@ -26,6 +30,8 @@ export interface SavedGameSettings {
     showHints: boolean;
     showHintValues: boolean;
     showCellPoints: boolean;
+    blueModelId?: string;
+    assists?: string[];
 }
 
 export interface RestoredGame extends SavedGameSettings {
@@ -74,7 +80,10 @@ function isSettings(value: unknown): value is StoredGameV1 {
         typeof game.allowUndo === "boolean" &&
         typeof game.showHints === "boolean" &&
         typeof game.showHintValues === "boolean" &&
-        (typeof game.showCellPoints === "undefined" || typeof game.showCellPoints === "boolean");
+        (typeof game.showCellPoints === "undefined" || typeof game.showCellPoints === "boolean") &&
+        (typeof game.blueModelId === "undefined" || typeof game.blueModelId === "string") &&
+        (typeof game.assists === "undefined" ||
+            (Array.isArray(game.assists) && game.assists.every(assist => typeof assist === "string")));
 }
 
 export function loadInProgressGame(): RestoredGame | null {
@@ -109,6 +118,8 @@ export function loadInProgressGame(): RestoredGame | null {
             showHints: game.showHints,
             showHintValues: game.showHintValues,
             showCellPoints: game.showCellPoints ?? false,
+            ...(game.blueModelId ? { blueModelId: game.blueModelId } : {}),
+            ...(game.assists?.length ? { assists: game.assists } : {}),
         };
     } catch {
         try {
@@ -137,6 +148,8 @@ export function saveInProgressGame(board: Board, settings: SavedGameSettings): v
             showHints: settings.showHints,
             showHintValues: settings.showHintValues,
             showCellPoints: settings.showCellPoints,
+            ...(settings.blueModelId ? { blueModelId: settings.blueModelId } : {}),
+            ...(settings.assists?.length ? { assists: settings.assists } : {}),
         };
         target.setItem(STORAGE_KEY, JSON.stringify(game));
     } catch {

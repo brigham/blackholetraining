@@ -1,7 +1,11 @@
 import type { Board } from '@brigh-am/black-hole-board/game';
 import type { Hint } from './useSolverHints';
+import {RULE_TIP} from './features.ts';
 
 export type HintStage = 0 | 1 | 2 | 3;
+
+/** Stage the Hint button opens on: the rule tip, or straight to one verified move. */
+export const FIRST_HINT_STAGE: HintStage = RULE_TIP ? 1 : 2;
 
 /** Scores are from the mover's perspective. Partial results cannot identify a best move. */
 export function verifiedBestCell(board: Board, hints: ReadonlyMap<string, Hint>, pending: boolean): string | undefined {

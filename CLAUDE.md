@@ -93,7 +93,10 @@ npm run lint       # eslint (may report known pre-existing issues in server/ and
 npm run deploy     # build dist/ then upload over WebDAV (~/.netrc auth)
 npm run deploy:cf  # build dist/ then `wrangler deploy` to playblackhole.com (Cloudflare; run on host)
 ```
-Build with `VITE_TELEMETRY_URL=...` to point telemetry at the Cloud Run service.
+Telemetry is inactive for now: nothing calls `src/telemetry.ts`, so
+`VITE_TELEMETRY_URL=...` has no effect (it used to point submissions at the
+Cloud Run service). Features hidden from production are build-time flags in
+`src/features.ts`; see the README's "Feature flags" table.
 
 ### black-hole-ts/server (telemetry)
 ```sh

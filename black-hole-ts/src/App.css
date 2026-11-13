@@ -27,6 +27,7 @@ main { flex: 1; }
 .tiny-dot.orange { background: var(--p2); box-shadow: 0 0 8px var(--p2); }
 .caption-rule { width: 32px; height: 1px; background: var(--border); margin-inline: 6px; }
 .home-paths { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.home-paths.single { grid-template-columns: 1fr; }
 .path-card { text-decoration: none; display: flex; align-items: center; gap: 22px; padding: 28px; background: linear-gradient(125deg, #151c32aa, #0b1023bb); border: 1px solid var(--border); border-radius: 16px; color: var(--text); transition: border-color .2s, transform .2s; }
 .path-card:hover { border-color: #b5985a; transform: translateY(-3px); color: var(--text); }
 .path-card h2 { margin: 8px 0; font-size: 1.5rem; }
@@ -75,7 +76,7 @@ main { flex: 1; }
 .alphahole-stats dt { font-family: var(--heading); font-size: 1.7rem; color: #e8fff9; min-width: 88px; }
 .alphahole-stats dd { margin: 0; font-size: .78rem; line-height: 1.5; color: var(--text); }
 .explore-tools { margin: 24px 0; padding: 16px 28px; }
-.explore-tool-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; padding: 22px 0; }
+.explore-tool-grid { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 28px; padding: 22px 0; }
 .explore-tool-grid p { font-size: .8rem; margin: 12px 0 20px; }
 .explore-tool-grid button { font-size: .8rem; }
 .play-screen { max-width: 700px; margin: 26px auto 0; }
@@ -91,11 +92,14 @@ main { flex: 1; }
 .share-status { font-size: .8rem; text-align: center; color: var(--accent); }
 .share-status:not(:empty) { padding: 10px 0; }
 .hint-explanation { max-width: 500px; margin: 12px auto; font-size: .8rem; text-align: center; }
-.analysis-options { max-width: 500px; margin: 18px auto 0; font-size: .8rem; border-top: 1px solid var(--border); }
-.analysis-options summary { color: var(--text); text-align: center; }
-.analysis-options label { display: block; margin: 10px 0; }
-.analysis-options select { width: 100%; }
-.analysis-options p { margin-top: 10px; }
+.board-numbers { max-width: 500px; margin: 18px auto 0; padding-top: 14px; border-top: 1px solid var(--border); text-align: center; }
+.board-numbers .eyebrow { margin-bottom: 10px; }
+.board-numbers p.muted { margin-top: 10px; font-size: .78rem; line-height: 1.6; min-height: 3.2em; }
+.watch-picker { display: flex; gap: 10px; margin: -8px 0 16px; }
+.watch-side { flex: 1; display: flex; flex-direction: column; gap: 6px; font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; }
+.watch-side.blue { color: var(--p1); }
+.watch-side.orange { color: var(--p2); }
+.watch-side select { width: 100%; text-transform: none; letter-spacing: normal; font-size: .8rem; }
 .rules-list { padding-left: 24px; margin: 0; display: grid; gap: 24px; }
 .rules-list li::marker { color: var(--accent); font-family: var(--heading); font-size: 1.3rem; }
 .rules-list li { padding-left: 10px; }
@@ -142,7 +146,7 @@ main { flex: 1; }
   .alphahole-feature { grid-template-columns: 1fr; gap: 26px; padding: 28px 24px; }
   .alphahole-stats dt { font-size: 1.4rem; min-width: 72px; }
   .challenge-card > p:not(.eyebrow) { min-height: 0; }
-  .explore-tool-grid { grid-template-columns: 1fr; }
+  .explore-tool-grid { grid-auto-flow: row; grid-template-columns: 1fr; }
 }
 @media (max-width: 440px) {
   .site-header { justify-content: center; gap: 8px; padding-block: 16px 9px; }
