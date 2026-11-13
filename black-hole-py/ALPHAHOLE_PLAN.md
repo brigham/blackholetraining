@@ -495,6 +495,21 @@ App conditions (K=12, 2000 sims, `ms=2500`), 100 games from ply-2 openings:
 | Gen 45 AlphaHole vs perfect (50 games) | **−0.060 pts/game, result drop 0.0%** (zero result drops) |
 | Singularity vs perfect (50 games) | −0.060 pts/game, result drop 0.0% |
 
+**Caveat: the table above is not how the site plays.** The same commit
+switched the web opponent to **pure K=1** (`black-hole-ts/src/App.tsx`:
+`sims: 2000, k: 1, maxMillis: 5000, model: 'alphahole'`; renamed AlphaVoid
+in the UI). At K=1 the exact solver only resolves the last empty cell, so
+the net plays the whole game, endgame included; the K=12 numbers mostly
+measure the exact solver from 12 empties. The closest K=1 measurement is the
+200-sim eval below (vs perfect: **14% result drop**, endgame regret 0.227
+pts/move at plies 16–18). Nothing has been measured at the site's actual
+settings (K=1, 2000 sims, 5 s browser budget).
+
+What the net optimizes on the site: value targets are `tanh(z/2)` of the
+final margin, and exact results go through the same map. It strictly
+prefers a win to a draw (+1 → 0.46, 0 → 0, −1 → −0.46) and cares little
+about margin once the result is settled (+6 → 0.995, +12 → 0.9999).
+
 ## Risks / open questions
 
 - **Throughput** is unmeasured — Phase 0 may change budgets by an order of magnitude.
@@ -561,7 +576,7 @@ App conditions (K=12, 2000 sims, `ms=2500`), 100 games from ply-2 openings:
   - **Endgame precision ($K=1$, plies 16–18)**: Reached **100.0% optimal play and 0.000 regret** across all 300 test positions (vs 74.3% opt / 1.19 regret for single-scale), proving it completely fixes margin insensitivity in settled positions.
   - **Midgame & Win Rate**: Midgame optimal rate was essentially identical (80.7% vs 81.3%), and head-to-head match at $K=1$ was a dead tie (40–18–42, 49.0% score, −0.04 margin).
   - **Vs Perfect Play ($K=12$)**: Result drop rate was 2.0% (1/50) vs 0.0% (0/50) for single-scale.
-  - *Conclusion*: Single-scale $\tanh(m/2)$ remains optimal for the app (where $K=12$ already solves endgames exactly and 100% win-rate focus is desired), while two-scale is a specialized tool for pure $K=1$ margin maximization.
+  - *Conclusion (as recorded)*: kept single-scale $\tanh(m/2)$ on the grounds that "the app" uses $K=12$, which already solves endgames exactly. **That premise is wrong for the site:** AlphaVoid ships at pure $K=1$ (see Phase 6 caveat), where the endgame margin slack two-scale fixes is live. The 1/50 vs 0/50 result-drop comparison is also too small to separate them. Re-test both at the site's settings (K=1, 2000 sims, 5 s) before treating single-scale as settled.
 - **Fallback (P1 shallow solver): align self-play and eval search frontier
   (`K=6`) with the closed-form leaf solver**: only after testing `EncodeObsV2` +
   `selectPUCT` fixes at pure `K=1` (since raising `K` stops training the net on

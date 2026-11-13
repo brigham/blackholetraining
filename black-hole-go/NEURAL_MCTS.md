@@ -84,7 +84,8 @@ Tips:
   when you want the browser app to pick up new weights (they're embedded).
 - **Cost knob:** self-play spends almost all its time in frontier solves. A lower `-k`
   during generation is far cheaper (10 empties ≈ 6 ms vs 12 ≈ 85 ms) and keeps the
-  value tail exact, just a couple plies later. Production play uses `K=12`.
+  value tail exact, just a couple plies later. On the site, Singularity uses
+  `K=12`; AlphaVoid (the AlphaHole net) uses pure `K=1`.
 - Self-play parallelizes across games (`-workers`); the solver's transposition table
   is lockless/atomic, so concurrent solves are safe and the shared TT warms up.
 
