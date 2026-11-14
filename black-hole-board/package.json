@@ -1,6 +1,6 @@
 {
   "name": "@brigh-am/black-hole-board",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Reusable Black Hole board: pure game model + SVG illustration components (static stills, rotation/flip transposition animations, scoring visualization, themeable skins).",
   "type": "module",
   "author": "Brigham Brown <me@brighambrown.com>",
