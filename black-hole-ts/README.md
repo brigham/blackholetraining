@@ -303,7 +303,9 @@ bounded legal move histories. `#/from/1.6.<moves>` (not generated in the app; us
 external pages such as the blog) shows the position and offers to start a game from
 it: the visitor plays the side to move against Nightmare (the perfect opponent on the
 small board). A finished position opens the replay instead, and starting replaces any
-game in progress, which the page says before it happens. Shared puzzles support the standard board with
+game in progress, which the page says before it happens. Replays and reviews have the
+same action as **Play from move N** for the move the slider is on: it starts at once,
+or goes through `#/from/` first when it would replace a game in progress. Shared puzzles support the standard board with
 one to six placements left. No account or backend is needed.
 
 `public/share-preview.png` supplies the generic social preview; hash fragments

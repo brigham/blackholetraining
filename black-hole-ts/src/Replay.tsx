@@ -16,9 +16,11 @@ interface ReplayProps {
     players?: readonly CoachingPlayer[];
     onBack: () => void;
     onPlay?: () => void;
+    /** Start a game from the position on screen (the slider's move). */
+    onPlayFrom?: (position: Board) => void;
 }
 
-export default function Replay({ board: finalBoard, players = BOTH_PLAYERS, onBack, onPlay }: ReplayProps) {
+export default function Replay({ board: finalBoard, players = BOTH_PLAYERS, onBack, onPlay, onPlayFrom }: ReplayProps) {
     const positions = useMemo(() => reviewTimeline(finalBoard), [finalBoard]);
     const [step, setStep] = useState(finalBoard.filled);
     const [practice, setPractice] = useState<'try' | 'show' | null>(null);
@@ -121,7 +123,7 @@ export default function Replay({ board: finalBoard, players = BOTH_PLAYERS, onBa
                             : <><h2>{selected?.state === 'running' ? 'Analyzing this move…' : 'Analysis pending'}</h2><p>Practice and comparison will appear when every legal move has been checked.</p></>}
                     </div>}
                 </>}
-            <div className="replay-actions"><button onClick={handleShare}>Share game</button>{onPlay && <button onClick={onPlay}>{finalBoard.isGameOver() ? 'Play again' : 'Continue playing'}</button>}</div>
+            <div className="replay-actions">{onPlayFrom && !board.isGameOver() && <button className="primary" onClick={() => onPlayFrom(board)}>Play from move {step + 1}</button>}<button onClick={handleShare}>Share game</button>{onPlay && <button onClick={onPlay}>{finalBoard.isGameOver() ? 'Play again' : 'Continue playing'}</button>}</div>
             <p role="status" className="replay-share-status">{shareMessage}</p>
         </section>
     );
