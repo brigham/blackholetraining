@@ -1,9 +1,9 @@
 GO ?= go
 BIN_DIR := bin
 
-NATIVE_CMDS := arena blackhole bookviz eval_solved evaluate_position gap_label labeled_eval mcts mcts_eval perf play selfplay solve solve_v2 solve_v3 solve_v4 test_neighbors
+NATIVE_CMDS := arena blackhole bookviz eval_solved evaluate_position gap_label labeled_eval mcts mcts_eval perf play proof_tree selfplay solve solve_v2 solve_v3 solve_v4 test_neighbors
 
-.PHONY: all build help clean test wasm linux linux_v4 deploy-v4 describe-v4 status-v4 $(NATIVE_CMDS)
+.PHONY: all build help clean test proof-tree wasm linux linux_v4 deploy-v4 describe-v4 status-v4 $(NATIVE_CMDS)
 
 all: build
 
@@ -39,6 +39,10 @@ status-v4:
 test:
 	$(GO) test ./...
 
+# Blog animation data: every opening and player-2 reply, played out perfectly.
+proof-tree: proof_tree
+	$(BIN_DIR)/proof_tree
+
 clean:
 	rm -rf $(BIN_DIR)
 
@@ -47,6 +51,7 @@ help:
 	@printf '  all, build          Build all native command binaries into $(BIN_DIR)/\n'
 	@printf '  $(NATIVE_CMDS)\n'
 	@printf '                      Build one native command into $(BIN_DIR)/\n'
+	@printf '  proof-tree          Write ../docs/proof-tree.json (blog proof-tree animation data)\n'
 	@printf '  wasm                Build cmd/wasm into $(BIN_DIR)/solver.wasm\n'
 	@printf '  linux               Build cmd/solve_v3 for linux/amd64 into $(BIN_DIR)/solve_linux\n'
 	@printf '  deploy-v4           Build and deploy solve_v4 using scripts/solve_v4.env\n'
