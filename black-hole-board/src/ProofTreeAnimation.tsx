@@ -27,6 +27,8 @@ export interface ProofTreeAnimationProps extends BoardStyleProps {
     /** Grid columns for the final layout. Default: the fewest that fit the window height. */
     columns?: number;
     ariaLabel?: string;
+    /** Text on the button that starts the animation. */
+    startLabel?: string;
     className?: string;
     style?: React.CSSProperties;
 }
@@ -213,6 +215,7 @@ export function ProofTreeAnimation({
     linkBase = "https://playblackhole.com/#/from/",
     columns,
     ariaLabel,
+    startLabel = "▶ Watch every game",
     className,
     style,
 }: ProofTreeAnimationProps): React.ReactElement {
@@ -431,7 +434,7 @@ export function ProofTreeAnimation({
                 {!started && (
                     <div className="bhb-pt-start">
                         <button type="button" onClick={() => playFrom(0)}>
-                            ▶ Watch every game
+                            {startLabel}
                         </button>
                     </div>
                 )}
