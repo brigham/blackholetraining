@@ -4,6 +4,7 @@ import React, {
     useEffect,
     useImperativeHandle,
     useMemo,
+    useRef,
     useState,
 } from "react";
 import { Board } from "./black_hole_game";
@@ -55,6 +56,17 @@ export interface TranspositionBoardProps extends LayoutOptions, BoardStyleProps 
     perspective?: number;
     /** Fired after any transposition settles, with the new position. */
     onSettle?: (board: Board) => void;
+    /**
+     * Automatically cycle through every distinct position equivalent to `board`
+     * under the board's symmetries (e.g. a lone corner piece has 3, a piece just
+     * off a corner has 6), animating one flip/rotation per step and looping.
+     * Default false.
+     */
+    cycleEquivalents?: boolean;
+    /** Pause between cycle steps in ms (after each animation settles). Default 1200. */
+    cycleIntervalMs?: number;
+    /** Show an "X/Y" counter in the top-left while cycling. Default true. */
+    showCycleCounter?: boolean;
 }
 
 const ROTATE: Record<RotateDirection, { name: SymmetryName; deg: number }> = {
@@ -72,6 +84,59 @@ const FLIP: Record<FlipAxis, { name: SymmetryName; axisDeg: number }> = {
 type Anim =
     | { kind: "rotate"; name: SymmetryName; deg: number }
     | { kind: "flip"; name: SymmetryName; axisDeg: number };
+
+/** Candidate single steps when cycling, in preference order (flips first). */
+const CYCLE_MOVES: Anim[] = [
+    { kind: "flip", ...FLIP.i },
+    { kind: "flip", ...FLIP.j },
+    { kind: "flip", ...FLIP.k },
+    { kind: "rotate", ...ROTATE.cw },
+    { kind: "rotate", ...ROTATE.ccw },
+];
+
+function boardKey(board: Board): string {
+    const parts: number[] = [];
+    for (let r = 0; r < board.rows; r++) {
+        for (let c = 0; c <= r; c++) parts.push(board.at(r, c));
+    }
+    return parts.join(",");
+}
+
+/**
+ * Plans a closed tour of the distinct positions equivalent to `board`:
+ * `positions[0]` is `board`, and `moves[n]` takes `positions[n]` to
+ * `positions[(n + 1) % length]`. Every non-identity symmetry is a single move,
+ * so any orbit member is always one step from any other and the greedy walk
+ * reaches all of them, then closes back to the start.
+ */
+export function planEquivalentCycle(board: Board): { positions: Board[]; moves: Anim[] } {
+    const positions: Board[] = [board];
+    const seen = new Set([boardKey(board)]);
+    const moves: Anim[] = [];
+    const startKey = boardKey(board);
+    let current = board;
+    for (;;) {
+        let advanced = false;
+        for (const move of CYCLE_MOVES) {
+            const next = transformBoard(current, move.name);
+            const key = boardKey(next);
+            if (!seen.has(key)) {
+                seen.add(key);
+                positions.push(next);
+                moves.push(move);
+                current = next;
+                advanced = true;
+                break;
+            }
+        }
+        if (!advanced) break;
+    }
+    if (positions.length > 1) {
+        const back = CYCLE_MOVES.find((m) => boardKey(transformBoard(current, m.name)) === startKey);
+        if (back) moves.push(back);
+    }
+    return { positions, moves };
+}
 
 /**
  * A board that animates transpositions. Rotation spins the whole board while
@@ -95,6 +160,9 @@ export const TranspositionBoard = forwardRef<TranspositionBoardHandle, Transposi
             flipDurationMs = 800,
             perspective = 1200,
             onSettle,
+            cycleEquivalents = false,
+            cycleIntervalMs = 1200,
+            showCycleCounter = true,
             pitch,
             radius,
             padding,
@@ -109,9 +177,13 @@ export const TranspositionBoard = forwardRef<TranspositionBoardHandle, Transposi
         const [display, setDisplay] = useState(board);
         const [anim, setAnim] = useState<Anim | null>(null);
         const { progress, run } = useAnimationProgress();
+        // Bumped whenever the source position changes, so an animation started
+        // against the old position doesn't settle onto the new one.
+        const generation = useRef(0);
 
         // Re-sync when the source position changes.
         useEffect(() => {
+            generation.current++;
             setDisplay(board);
             setAnim(null);
         }, [board]);
@@ -120,10 +192,15 @@ export const TranspositionBoard = forwardRef<TranspositionBoardHandle, Transposi
             (next: Anim, durationMs: number): Promise<void> => {
                 return new Promise((resolve) => {
                     const target = transformBoard(display, next.name);
+                    const gen = generation.current;
                     setAnim(next);
                     run({
                         durationMs,
                         onComplete: () => {
+                            if (gen !== generation.current) {
+                                resolve();
+                                return;
+                            }
                             setDisplay(target);
                             setAnim(null);
                             onSettle?.(target);
@@ -134,6 +211,41 @@ export const TranspositionBoard = forwardRef<TranspositionBoardHandle, Transposi
             },
             [display, run, onSettle],
         );
+
+        // Latest play/durations for the cycling loop, which outlives renders.
+        const playMoveRef = useRef<(move: Anim) => Promise<void>>(() => Promise.resolve());
+        playMoveRef.current = (move: Anim) =>
+            play(move, move.kind === "flip" ? flipDurationMs : rotateDurationMs);
+
+        const cyclePlan = useMemo(
+            () => (cycleEquivalents ? planEquivalentCycle(board) : null),
+            [cycleEquivalents, board],
+        );
+        const [cycleIndex, setCycleIndex] = useState(0);
+
+        useEffect(() => {
+            setCycleIndex(0);
+            if (!cyclePlan || cyclePlan.moves.length === 0) return;
+            const { moves } = cyclePlan;
+            let cancelled = false;
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            let step = 0;
+            const schedule = () => {
+                timer = setTimeout(async () => {
+                    if (cancelled) return;
+                    await playMoveRef.current(moves[step % moves.length]);
+                    if (cancelled) return;
+                    step = (step + 1) % moves.length;
+                    setCycleIndex(step);
+                    schedule();
+                }, cycleIntervalMs);
+            };
+            schedule();
+            return () => {
+                cancelled = true;
+                clearTimeout(timer);
+            };
+        }, [cyclePlan, cycleIntervalMs]);
 
         useImperativeHandle(
             ref,
@@ -161,6 +273,19 @@ export const TranspositionBoard = forwardRef<TranspositionBoardHandle, Transposi
             height: layout.height,
         };
 
+        // "X/Y" in the (always empty) top-left corner; outside any flip/rotor.
+        const counter =
+            cyclePlan && showCycleCounter ? (
+                <text
+                    className="bhb-cycle-counter"
+                    x={layout.padding}
+                    y={layout.padding + layout.radius * 0.6}
+                    aria-live="polite"
+                >
+                    {cycleIndex + 1}/{cyclePlan.positions.length}
+                </text>
+            ) : null;
+
         // ---- Flip: 3D card with original (front) and transposed (back) faces ----
         if (anim?.kind === "flip") {
             const transposed = transformBoard(display, anim.name);
@@ -179,6 +304,7 @@ export const TranspositionBoard = forwardRef<TranspositionBoardHandle, Transposi
                     {/* Background stays fixed — only the symbols flip. */}
                     <svg className="bhb-flip-bg" {...svgBox} aria-hidden="true">
                         <BoardBackdrop width={layout.width} height={layout.height} />
+                        {counter}
                     </svg>
                     <div
                         className="bhb-flip-card"
@@ -238,6 +364,7 @@ export const TranspositionBoard = forwardRef<TranspositionBoardHandle, Transposi
                 style={style}
             >
                 <BoardBackdrop width={layout.width} height={layout.height} />
+                {counter}
                 <g transform={boardDeg ? `rotate(${boardDeg} ${cx} ${cy})` : undefined}>
                     {renderCells(cells, layout, {
                         // Counter-rotate about each label's own center (local origin).

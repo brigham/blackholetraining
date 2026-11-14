@@ -67,6 +67,13 @@ function makeFinishedBoard(): Board {
     return b; // cell 10 (row 4, col 0) is the black hole
 }
 
+/** Single-piece positions: orbits of 3 (corner), 6 (off-corner edge), 3 (interior on a median). */
+const CYCLE_DEMOS: { label: string; board: Board }[] = [
+    { label: "corner", board: new Board(6).play(0, 0) },
+    { label: "edge, off corner", board: new Board(6).play(1, 0) },
+    { label: "interior", board: new Board(6).play(2, 1) },
+];
+
 const HOLE_STYLES: BlackHoleStyle[] = ["filled", "spiral", "scribble"];
 const SWALLOWED_STYLES: SwallowedStyle[] = ["fade", "strike"];
 
@@ -116,6 +123,24 @@ function App() {
                     >
                         numbers: {rotateLabelMode}
                     </button>
+                </div>
+            </div>
+            <div>
+                <h3>TranspositionBoard (cycleEquivalents)</h3>
+                <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+                    {CYCLE_DEMOS.map(({ label, board: demoBoard }) => (
+                        <div key={label}>
+                            <div>{label}</div>
+                            <TranspositionBoard
+                                board={demoBoard}
+                                theme={theme}
+                                pitch={40}
+                                radius={17}
+                                rotateLabelMode={rotateLabelMode}
+                                cycleEquivalents
+                            />
+                        </div>
+                    ))}
                 </div>
             </div>
             <div>

@@ -255,6 +255,15 @@
     text-anchor: end;
 }
 
+/* "X/Y" counter while TranspositionBoard cycles equivalent positions. */
+.bhb-cycle-counter {
+    fill: var(--bhb-empty-stroke);
+    font-family: var(--bhb-cell-font-family);
+    font-size: 1.1rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
 /* ---------- 3D card flip (TranspositionBoard) ---------- */
 /* Block (like the idle <svg.bhb-board>) so swapping in this wrapper during a flip
  * doesn't add an inline-block baseline strut, which read as a vertical jump. */
