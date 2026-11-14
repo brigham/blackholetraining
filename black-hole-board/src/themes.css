@@ -204,6 +204,7 @@
     fill: transparent;
     stroke: var(--bhb-empty-stroke);
 }
+/* Safe pieces (showSafe) keep this gray; their thicker stroke marks them. */
 
 .bhb-theme-handwriting .bhb-cell-player1 .bhb-cell-label {
     fill: var(--bhb-player1);
@@ -301,8 +302,9 @@
 
 /* ---------- Proof tree (ProofTreeAnimation) ---------- */
 /* The whole figure is one panel in the theme's colors (the boards sit on it
- * directly), so it reads as a single illustration. */
-.bhb-pt {
+ * directly), so it reads as a single illustration. Shared by EncodingFigure. */
+.bhb-pt,
+.bhb-enc {
     --bhb-pt-bg: #f4f6fb;
     --bhb-pt-ink: #1b2340;
     box-sizing: border-box;
@@ -312,18 +314,21 @@
     background: var(--bhb-pt-bg);
     color: var(--bhb-pt-ink);
 }
-.bhb-pt.bhb-theme-handwriting {
+.bhb-pt.bhb-theme-handwriting,
+.bhb-enc.bhb-theme-handwriting {
     --bhb-pt-bg: #fbfbf2;
     --bhb-pt-ink: #2b3440;
     /* Ruled notebook paper. */
     background-image: repeating-linear-gradient(to bottom, transparent 0 27px, #dbe7f2 27px 28px);
 }
 @media (prefers-color-scheme: dark) {
-    .bhb-pt {
+    .bhb-pt,
+    .bhb-enc {
         --bhb-pt-bg: #0b1224;
         --bhb-pt-ink: #dfe6f5;
     }
-    .bhb-pt.bhb-theme-handwriting {
+    .bhb-pt.bhb-theme-handwriting,
+    .bhb-enc.bhb-theme-handwriting {
         --bhb-pt-bg: #14321f; /* chalkboard */
         --bhb-pt-ink: #eef2ea;
         background-image: none;
@@ -470,4 +475,144 @@
     .bhb-pt-board {
         transition: none;
     }
+}
+
+/* ---------- Network input encodings (EncodingFigure) ---------- */
+.bhb-enc {
+    font-size: 15px;
+}
+.bhb-enc-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.bhb-enc-tabs button {
+    padding: 6px 12px;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+.bhb-enc-tabs button[aria-selected="true"] {
+    background: var(--bhb-player1);
+    border-color: var(--bhb-player1);
+    color: #fff;
+}
+.bhb-enc-summary {
+    margin: 12px 0;
+    min-height: 3em;
+}
+.bhb-enc-body {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+    align-items: flex-start;
+}
+.bhb-enc-position {
+    flex: 0 1 240px;
+    min-width: 200px;
+}
+/* The board sits on the panel's paper; its own background would double the ruled lines. */
+.bhb-enc-position .bhb-bg,
+.bhb-enc-position .bhb-bg-overlay {
+    fill: transparent;
+}
+.bhb-enc-slider {
+    display: grid;
+    gap: 4px;
+    margin-top: 8px;
+    font-size: 13px;
+}
+.bhb-enc-slider input {
+    width: 100%;
+    accent-color: var(--bhb-player1);
+}
+.bhb-enc-planes {
+    flex: 1 1 300px;
+    min-width: 0;
+}
+.bhb-enc-group h4 {
+    margin: 0 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+}
+.bhb-enc-group + .bhb-enc-group {
+    margin-top: 14px;
+}
+.bhb-enc-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+}
+.bhb-enc-plane {
+    width: 56px;
+    margin: 0;
+}
+.bhb-enc-plane svg {
+    display: block;
+    width: 56px;
+    height: 56px;
+}
+.bhb-enc-plane figcaption {
+    margin-top: 3px;
+    font-size: 10.5px;
+    line-height: 1.2;
+}
+.bhb-enc-idx {
+    opacity: 0.6;
+    font-variant-numeric: tabular-nums;
+}
+.bhb-enc-const {
+    font-variant-numeric: tabular-nums;
+}
+.bhb-enc-sq {
+    fill: transparent;
+    stroke: var(--bhb-empty-stroke);
+    stroke-width: 0.6;
+}
+.bhb-enc-off {
+    fill: var(--bhb-empty-stroke);
+    fill-opacity: 0.18;
+    stroke-opacity: 0.4;
+}
+.bhb-enc-sq.bhb-enc-pos {
+    fill: var(--bhb-pt-ink);
+}
+.bhb-enc-sq.bhb-enc-neg {
+    fill: var(--bhb-player2);
+}
+.bhb-enc-cells {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+    gap: 4px;
+}
+.bhb-enc-cells span {
+    display: grid;
+    place-items: center;
+    padding: 4px 0;
+    border: 1px solid var(--bhb-empty-stroke);
+    border-radius: 4px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.bhb-enc-cells small {
+    font-size: 9px;
+    font-weight: 400;
+    opacity: 0.6;
+}
+.bhb-enc-p1 {
+    color: var(--bhb-player1);
+}
+.bhb-enc-p2 {
+    color: var(--bhb-player2);
+}
+.bhb-enc-zero {
+    opacity: 0.45;
+}
+.bhb-enc-vector figcaption {
+    margin-top: 6px;
+    font-size: 13px;
+    opacity: 0.8;
 }

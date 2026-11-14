@@ -16,6 +16,10 @@ illustrate game concepts — with **no AI, solver, or WASM** pulled in.
   those play out perfectly at once. Click a board to zoom in and open it in
   playblackhole.com (`#/from/…`) at the move shown. Takes the games from
   `black-hole-go`'s `make proof-tree` (`docs/proof-tree.json`).
+- **`<EncodingFigure>`** — how each of the project's networks sees a position (the
+  first try's 21 numbers, the 23- and 26-plane CNN inputs, AlphaVoid's 28
+  mover-relative planes), for any move of a game. `src/encodings.ts` ports each
+  encoding exactly; it was checked against the Python envs and Go's `EncodeObsV2`.
 - **Geometry + triangle symmetry helpers** — `transformBoard`, `transformCell`,
   `symmetryMatrix`, `resolveLayout` (the D3 group on `(i,j,k)` coords).
 - **Themeable skins** — `classic` (default) and `handwriting` (notebook/chalkboard).
