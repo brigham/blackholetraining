@@ -298,3 +298,176 @@
     position: absolute;
     inset: 0;
 }
+
+/* ---------- Proof tree (ProofTreeAnimation) ---------- */
+/* The whole figure is one panel in the theme's colors (the boards sit on it
+ * directly), so it reads as a single illustration. */
+.bhb-pt {
+    --bhb-pt-bg: #f4f6fb;
+    --bhb-pt-ink: #1b2340;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 16px;
+    border-radius: 14px;
+    background: var(--bhb-pt-bg);
+    color: var(--bhb-pt-ink);
+}
+.bhb-pt.bhb-theme-handwriting {
+    --bhb-pt-bg: #fbfbf2;
+    --bhb-pt-ink: #2b3440;
+    /* Ruled notebook paper. */
+    background-image: repeating-linear-gradient(to bottom, transparent 0 27px, #dbe7f2 27px 28px);
+}
+@media (prefers-color-scheme: dark) {
+    .bhb-pt {
+        --bhb-pt-bg: #0b1224;
+        --bhb-pt-ink: #dfe6f5;
+    }
+    .bhb-pt.bhb-theme-handwriting {
+        --bhb-pt-bg: #14321f; /* chalkboard */
+        --bhb-pt-ink: #eef2ea;
+        background-image: none;
+    }
+}
+.bhb-pt-stage {
+    position: relative;
+}
+.bhb-board.bhb-proof-tree {
+    width: 100%;
+    overflow: visible;
+}
+.bhb-pt-board {
+    transform-box: view-box;
+    transform-origin: 0 0;
+    transition: transform 0.9s ease-in-out, opacity 0.4s ease;
+}
+.bhb-pt-board[role="button"] {
+    cursor: zoom-in;
+}
+.bhb-pt-focused .bhb-pt-board:not(.bhb-pt-faded) {
+    cursor: zoom-out;
+}
+.bhb-pt-hidden {
+    visibility: hidden;
+}
+.bhb-pt-faded {
+    opacity: 0;
+    pointer-events: none;
+}
+.bhb-pt-hit {
+    fill: transparent;
+    stroke: none;
+}
+.bhb-pt-board:hover .bhb-pt-hit,
+.bhb-pt-board:focus-visible .bhb-pt-hit {
+    stroke: var(--bhb-empty-stroke);
+    stroke-width: 2;
+    vector-effect: non-scaling-stroke;
+}
+.bhb-pt-board:focus {
+    outline: none;
+}
+/* No handwriting wobble: the filter is per cell, and ~1,500 filtered circles
+ * stall slow devices on every repaint (see ProofTreeAnimation). */
+.bhb-proof-tree .bhb-cell-circle,
+.bhb-proof-tree .bhb-hole-mark,
+.bhb-proof-tree .bhb-cell-strike {
+    filter: none;
+}
+/* Final margin, in the winner's color. */
+.bhb-pt-result {
+    display: none;
+    font-family: var(--bhb-cell-font-family);
+    font-size: 5rem;
+    font-weight: 800;
+    dominant-baseline: hanging;
+    pointer-events: none;
+}
+.bhb-pt-p1 {
+    fill: var(--bhb-player1);
+}
+.bhb-pt-p2 {
+    fill: var(--bhb-player2);
+}
+.bhb-pt-draw {
+    fill: var(--bhb-empty-stroke);
+}
+.bhb-pt-show-result .bhb-pt-result {
+    display: inline;
+}
+/* The opening that's up next, in the overview between chapters. */
+.bhb-pt-next .bhb-pt-hit {
+    stroke: var(--bhb-player1);
+    stroke-width: 3;
+    vector-effect: non-scaling-stroke;
+}
+.bhb-pt-start {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+}
+.bhb-pt-start button {
+    padding: 12px 22px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--bhb-player1);
+    color: #fff;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgb(0 0 0 / 0.18);
+}
+.bhb-pt-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    align-items: center;
+    margin-top: 12px;
+}
+/* Doubled class: beats host prose styles (e.g. "a" in a blog post) without !important. */
+.bhb-pt-controls button,
+.bhb-pt .bhb-pt-link {
+    padding: 6px 12px;
+    border: 1px solid currentColor;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: inherit;
+    text-decoration: none;
+    font-weight: inherit;
+    cursor: pointer;
+}
+.bhb-pt-controls > button {
+    min-width: 5.5em;
+}
+.bhb-pt-chapters {
+    display: inline-flex;
+    gap: 4px;
+}
+.bhb-pt-chapters button {
+    min-width: 2.2em;
+    padding: 6px 0;
+    font-variant-numeric: tabular-nums;
+}
+.bhb-pt-chapters button[aria-pressed="true"] {
+    background: var(--bhb-player1);
+    border-color: var(--bhb-player1);
+    color: #fff;
+}
+.bhb-pt-controls input {
+    flex: 1 1 160px;
+    accent-color: var(--bhb-player1);
+}
+.bhb-pt-status {
+    margin: 8px 0 0;
+    min-height: 2.8em;
+    font-size: 14px;
+    opacity: 0.85;
+}
+@media (prefers-reduced-motion: reduce) {
+    .bhb-pt-board {
+        transition: none;
+    }
+}

@@ -11,6 +11,11 @@ illustrate game concepts — with **no AI, solver, or WASM** pulled in.
 - **`<IllustrationBoard>`** — coordinate-based SVG renderer. Cells sit on a true
   equilateral lattice, which keeps transposition (rotation/flip) animations
   geometrically exact.
+- **`<ProofTreeAnimation>`** — one empty board copies itself into every distinct
+  opening; then, one opening at a time, into every distinct player-2 reply, and
+  those play out perfectly at once. Click a board to zoom in and open it in
+  playblackhole.com (`#/from/…`) at the move shown. Takes the games from
+  `black-hole-go`'s `make proof-tree` (`docs/proof-tree.json`).
 - **Geometry + triangle symmetry helpers** — `transformBoard`, `transformCell`,
   `symmetryMatrix`, `resolveLayout` (the D3 group on `(i,j,k)` coords).
 - **Themeable skins** — `classic` (default) and `handwriting` (notebook/chalkboard).

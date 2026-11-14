@@ -25,6 +25,8 @@ export type {
 } from "./TranspositionBoard";
 export { ScoringBoard } from "./ScoringBoard";
 export type { ScoringBoardProps, ScoringBoardHandle } from "./ScoringBoard";
+export { ProofTreeAnimation } from "./ProofTreeAnimation";
+export type { ProofTreeAnimationProps, ProofTreeGame } from "./ProofTreeAnimation";
 
 // Animation utilities (for custom illustration components).
 export { easeInOutCubic, prefersReducedMotion } from "./useAnimationProgress";
