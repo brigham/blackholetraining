@@ -131,16 +131,16 @@ export default function App() {
     }, [board, settings, assists])
     useEffect(() => {
         const title = page === 'play' ? 'Play' : page === 'learn' ? 'Learn to play' : page === 'puzzles' || page === 'puzzle' ? 'Puzzles'
-            : page === 'replay' || page === 'review' ? 'Game review' : page === 'explore' ? 'Explore' : page === 'rules' ? 'How to play'
+            : page === 'replay' || page === 'review' ? 'Game review' : page === 'from' ? sharedBoard?.isGameOver() ? 'Game review' : 'Play from here' : page === 'explore' ? 'Explore' : page === 'rules' ? 'How to play'
             : howBot === 'nightmare' ? 'How Nightmare works' : howBot === 'alphavoid' ? 'How AlphaVoid works' : ''
         document.title = title ? `${title} · Black Hole` : 'Black Hole · Twenty pieces. One empty space.'
         document.getElementById('main')?.focus({preventScroll: true})
         window.scrollTo({top: 0})
-    }, [page, howBot])
+    }, [page, howBot, sharedBoard])
 
-    function startGame(config: Settings = {rows: 6, difficulty: 'alphahole', players: [2]}) {
+    function startGame(config: Settings = {rows: 6, difficulty: 'alphahole', players: [2]}, start?: Board) {
         setSettings(config)
-        setBoard(new Board(config.rows))
+        setBoard(start ?? new Board(config.rows))
         setHintRequest(null)
         setNumericOverlay('off')
         setAssists([])
@@ -222,6 +222,10 @@ export default function App() {
                     : page === 'replay' || page === 'review' ? (sharedBoard ? <Replay key={route} board={sharedBoard} players={page === 'review' ? reviewPlayers : undefined}
                         onBack={() => navigate(board.filled > 0 && encodeBoard(board) === encodeBoard(sharedBoard) ? 'play' : '')}
                         onPlay={() => resumable ? navigate('play') : startGame(settings)}/> : <InvalidLink/>)
+                    : page === 'from' ? (!sharedBoard ? <InvalidLink/>
+                        : sharedBoard.isGameOver() ? <Replay key={route} board={sharedBoard} onBack={() => navigate('')} onPlay={() => resumable ? navigate('play') : startGame(settings)}/>
+                        : <PlayFrom board={sharedBoard} resumable={resumable} replayHref={`#/replay/${payload}`}
+                            onPlay={() => startGame({rows: sharedBoard.rows, difficulty: 'nightmare', players: [sharedBoard.nextMove() > 0 ? 2 : 1]}, sharedBoard)}/>)
                     : page === 'play' ? <section className="play-screen" aria-label="Play Black Hole">
                         <div className="play-heading"><a className="back-link" href="#/">← Home</a><p className="eyebrow">{settings.players.length === 0 ? 'Pass & play' : settings.players.length === 2 ? 'Watch a game' : `${opponentName} · Practice`}</p><button className="icon-button" aria-pressed={sound} onClick={toggleSound}>{sound ? 'Sound on' : 'Sound off'}</button></div>
                         {!learned && board.filled < 3 && <div className="first-game-tip">The last empty space swallows its neighbors. <a href="#/learn">Quick lesson</a><button className="text-button" aria-label="Dismiss introduction" onClick={() => {setLearned(true); writeFlag('black-hole:learned', true)}}>Got it</button></div>}
@@ -281,6 +285,20 @@ export default function App() {
         </main>
         <footer className="site-footer"><span>BLACK HOLE <span className="footer-dot">·</span> A game of what’s left.</span><span className="footer-credit">Site, solver & AI by Brigham Brown</span><a href="#/rules">Rules & credits</a>{import.meta.env.VITE_VIDEO_URL && <a href={import.meta.env.VITE_VIDEO_URL} target="_blank" rel="noreferrer">Watch the story ↗</a>}</footer>
     </div>
+}
+/** Landing page for `#/from/<payload>`: shows a shared position and starts a game from it, with the visitor playing the side to move. */
+function PlayFrom({board, resumable, replayHref, onPlay}: {board: Board; resumable: boolean; replayHref: string; onPlay: () => void}) {
+    const side = board.nextMove() > 0 ? 'Blue' : 'Orange'
+    const opponent = board.rows === 5 ? 'a perfect opponent' : 'Nightmare, which plays perfectly'
+    return <section className="setup-screen panel play-from">
+        <p className="eyebrow">Shared position · Move {board.filled + 1} of {board.cellCount - 1}</p>
+        <h1>Take it<br/>from <em>here.</em></h1>
+        <p>You play {side}, the side to move, against {opponent}.</p>
+        <div className="play-from-board"><BoardView board={board} onCellClick={() => {}} canPlay={false}/></div>
+        <button className="primary" onClick={onPlay}>Play from here <span aria-hidden="true">↗</span></button>
+        {resumable && <p className="muted">This replaces your current game. <a href="#/play">Continue it instead.</a></p>}
+        {board.filled > 0 && <a className="back-link" href={replayHref}>Watch the game so far →</a>}
+    </section>
 }
 function InvalidLink() {
     return <section className="panel not-found"><h1>This link lost its orbit.</h1><p>The shared position couldn’t be read. Ask for a new link, or start a game of your own.</p><a className="button primary" href="#/">Back to home</a></section>

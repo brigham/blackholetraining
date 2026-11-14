@@ -299,7 +299,11 @@ player names, or solver data. Shared puzzle results do not modify numbered-level
 progress. Native sharing is used when available, with a clipboard fallback.
 
 Links have the form `#/puzzle/1.6.<moves>` or `#/replay/1.6.<moves>`. Both validate
-bounded legal move histories. Shared puzzles support the standard board with
+bounded legal move histories. `#/from/1.6.<moves>` (not generated in the app; used by
+external pages such as the blog) shows the position and offers to start a game from
+it: the visitor plays the side to move against Nightmare (the perfect opponent on the
+small board). A finished position opens the replay instead, and starting replaces any
+game in progress, which the page says before it happens. Shared puzzles support the standard board with
 one to six placements left. No account or backend is needed.
 
 `public/share-preview.png` supplies the generic social preview; hash fragments
