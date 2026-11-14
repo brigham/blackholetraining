@@ -335,3 +335,52 @@ func parsePhaseBot(name string) (Strategy, bool) {
 	}
 	return p, true
 }
+
+// NightmareStrat mimics the web app's Nightmare opponent (chooseAIMove in
+// black-hole-ts/src/ModelLoader.tsx): an optimal move, and among optimal moves
+// the one that leaves the other side the worst best reply and then the fewest
+// replies achieving it, i.e. the fewest ways to keep the value. The app does
+// this wherever its book has the grandchildren; here it is done through ply 4
+// (grandchildren at ply 6 from the book), and later moves are PerfectStrat's.
+type NightmareStrat struct{ Seed int64 }
+
+func (NightmareStrat) Name() string                { return "nightmare" }
+func (n NightmareStrat) WithSeed(s int64) Strategy { return NightmareStrat{s} }
+func (n NightmareStrat) Choose(b *Board) int8 {
+	if b.Ply > 4 {
+		return PerfectStrat{n.Seed}.Choose(b)
+	}
+	vals, ok := BookChildValues(b)
+	if !ok {
+		return PerfectStrat{n.Seed}.Choose(b)
+	}
+	opp := -int(b.Mover())
+	bestU, bestN := 1<<30, 1<<30
+	var out []int8
+	for _, c := range optimalMoves(b, vals) {
+		b.Play(c)
+		cv, ok := BookChildValues(b)
+		if !ok {
+			cv = exactChildValues(b)
+		}
+		b.Undo()
+		u, cnt := -1<<30, 0
+		for _, v := range cv {
+			if v == Inf {
+				continue
+			}
+			if w := opp * int(v); w > u {
+				u, cnt = w, 1
+			} else if w == u {
+				cnt++
+			}
+		}
+		if u < bestU || (u == bestU && cnt < bestN) {
+			bestU, bestN, out = u, cnt, out[:0]
+		}
+		if u == bestU && cnt == bestN {
+			out = append(out, c)
+		}
+	}
+	return pickTie(b, n.Seed|1, out)
+}

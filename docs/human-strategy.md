@@ -86,7 +86,9 @@ which is the move the old guide's first rule would pick.
   `strategy-compression-report.md` F–G, the best hand-sized bot the repo had).
 - **Opponents.** `perfect` (an optimal move every time, chosen at random among
   optimal moves) and `noisy:20` (the web app's Easy opponent: a perfect move,
-  except 20% of moves are a random other move).
+  except 20% of moves are a random other move). The 2026-11-14 section also
+  uses `nightmare` (the app's Nightmare: among optimal moves, the one leaving
+  the fewest value-keeping replies, through ply 4).
 - **Metrics.** Against `perfect`: points lost per game against the game value
   (+1 for the first player, −1 for the second). Against `noisy:20`: mean final
   margin and win rate; the margin has a long tail because Easy's random moves
@@ -305,6 +307,124 @@ promising, in play. None beat the one rule by more than noise.
   rule's best two moves exactly and playing the better one: second player 3.22
   against 3.32 against perfect play; +4.1 against +4.2 against Easy; nothing for
   the first player.
+- **"Play far from the pieces" in the opening, a cue read off AlphaVoid's
+  policy.** Right on 7 more points of ply-4 book positions, no better in play.
+  See the next section.
+
+## Cues from AlphaVoid's policy (2026-11-14)
+
+Question: AlphaVoid (`weights/alphahole.bhn`, trained by self-play only, never
+on the book) plays well from its raw policy alone. Does it know something a
+hand rule could use?
+
+### The raw policy against the one rule, on the book
+
+The net's top move with no search, averaged over the six board symmetries,
+against the one rule's choice (ties split evenly), on every book position at
+plies 0–4 and 320 positions at ply 5. "Keeps" means the move keeps the
+position's exact value.
+
+| ply | positions | net keeps | one rule keeps | random move keeps |
+|---|---|---|---|---|
+| 2 | 73 | 84% | 85% | 62% |
+| 3 | 1,333 | 82% | 66% | 47% |
+| 4 | 23,940 | 79% | 66% | 41% |
+| 5 | 320 | 69% | 58% | 36% |
+
+At ply 4 the net does well exactly where the rule's cues can't tell the moves
+apart:
+
+- In 1,442 positions the rule's favourite cells (quietest, then worst hole)
+  include both a winning and a losing cell. The net picks a winner among them
+  75% of the time; chance is 50%.
+- Across 85,076 pairs of cells with the same quietness and hole value but
+  different values, the net ranks the better cell higher 80% of the time.
+- In 7,503 positions (31%) every one of the rule's favourite cells loses value.
+  The net still keeps the value in 56% of them.
+
+It still fails the two known hard positions. In the trap from the field test
+(first player in the top corner, second player at row 5 col 3, first player in
+the bottom-left corner, second player at row 5 col 2; every quietest cell
+draws), the net's five favourite moves all draw and the four winning moves rank
+6th and later. In `strategy-compression-report.md`'s exhibit (line
+[4, 0, 5, 1]) it prefers row 2 col 2 and corner 20, both draws, to the winning
+corner 15.
+
+### What the net is using
+
+**Occlusion.** In the 1,204 positions where the rule's favourite cells mix
+winners and losers and the net picks a winner, each piece was moved to every
+other empty cell to see whether the net's preference for the winner over its
+favourite loser flipped. It flipped for some move of some piece in 1,179 of
+them (98%). No kind of piece dominates: moving one of the mover's or the
+opponent's 1 or 2 flips the preference 9–21% of the time, and pieces nearer the
+loser shift it most. The net weighs the whole position, not one landmark.
+
+**A distance cue.** On the 3,592 winner/loser pairs the rule can't separate:
+
+| cue | separates the pair | picks the winner |
+|---|---|---|
+| farthest from all pieces (sum of distances) | 94% | 70% |
+| farthest from the opponent's pieces | 90% | 66% |
+| farthest from the mover's own pieces | 88% | 67% |
+| lower board degree | 47% | 69% |
+| the net | 100% | 76% |
+
+As a third key after quietness and hole value it changes book accuracy by
+−0.9 to +1.4 points (plies 3–5): ties of this kind are only about 6% of
+positions.
+
+**Where quiet cells all lose.** At ply 4 (first player to move), in the 26% of
+positions where no quietest cell keeps the value, 17% of the other cells do.
+The ones that do are mostly corners (46% keep), cells 3 or more steps from every
+piece (55%), and cells touching no opposing piece (22%); interior cells almost
+never (4%). For the second player (plies 3 and 5) no feature reached more than
+about 2× the base rate.
+
+Used as the first key for the first player, "farthest from the pieces (capped at
+3 steps), then the one rule" keeps the value in 89% of ply-2 and 73% of ply-4
+book positions, against 85% and 66% for the one rule. For the second player the
+same rule drops ply 5 from 57% to 37%.
+
+### In play
+
+Key `near` in `strat_curve` (distance to the nearest piece, capped at 3), first
+player only, through a given ply, then back to the one rule
+(`hand:p1=-near+open+hole,p1late=open+hole,late=L`, with L = 17, 15, 13 for
+"through ply 2, 4, 6"). `nightmare` is the web app's Nightmare opponent
+(optimal moves; among them the one that leaves the fewest replies keeping the
+value), with that tie-break applied through ply 4 and `perfect` after it.
+First player, 400 games against `perfect` and `nightmare`, 600 against Easy,
+2,000 against `hand` as second player from a random first two moves:
+
+| first player | vs perfect: points lost, W / D / L | vs Nightmare: W / D / L | vs Easy: mean margin | vs `hand`: W / D / L, mean |
+|---|---|---|---|---|
+| one rule | **1.80**, 0 / 239 / 161 | 0 / 386 / 14 | +7.8 ± 0.5 | 193 / 1750 / 57, +0.30 |
+| far through ply 2 | 1.86, 0 / 232 / 168 | 0 / 400 / 0 | +7.9 ± 0.5 | 174 / 1786 / 40, +0.44 |
+| far through ply 4 | 2.60, 13 / 245 / 142 | 0 / 400 / 0 | +8.0 ± 0.5 | 179 / 1629 / 192, −0.19 |
+| far through ply 6 | 2.38, 24 / 258 / 118 | 0 / 306 / 94 | +6.5 ± 0.4 | 464 / 1293 / 243, +0.26 |
+
+- **The book gain does not carry into games.** Through ply 4 or 6 the rule
+  loses fewer games against perfect play but loses them by more (the worst
+  tenth of games: −7 and −6 against −3), so it gives up more points. This is
+  the fragility the phase bot showed with the opening book
+  (`strategy-compression-report.md` F): better opening moves lead into
+  positions the later rule plays worse.
+- **Through ply 2 it is level** with the one rule, slightly ahead head to head
+  (about two standard errors). That is the report's "keep your 2 away from the
+  second player's piece", which the one rule mostly does already.
+- **Nobody keeps the win against Nightmare.** The Nightmare column is thin
+  evidence: both sides are nearly deterministic early, and the 400 games have 88
+  distinct six-ply openings for the one rule and 12 for the "far" rules.
+
+Verdict: the net knows more than the rule's two cues, about 25 points above
+chance where they tie, but what it knows is spread over the whole board. The
+one cue that reads off cleanly helps on the book and not in play. The one rule
+stays the recommendation.
+
+The policy probes (net against rule on the book, occlusion, cue and rule-key
+tables) were Go programs over the book and are not committed; the matches are
+reproduced below.
 
 ## What a person can't do
 
@@ -339,6 +459,12 @@ go build -o /tmp/sc ./cmd/strat_curve
 /tmp/sc match -a hand  -b field    -n 2000 -seed 23 -open 2      # head to head
 /tmp/sc blame -a hand  -b perfect  -n 150  -seed 31 > blame.jsonl
 /tmp/sc labelblame -in blame.jsonl -out labeled.jsonl            # every move of every position solved
+
+# Cues from AlphaVoid's policy: "far from the pieces" through ply 4 (late=17 / 13 for ply 2 / 6)
+/tmp/sc match -a hand:p1=-near+open+hole,p1late=open+hole,late=15 -b perfect   -n 400  -seed 23 -seats 1
+/tmp/sc match -a hand:p1=-near+open+hole,p1late=open+hole,late=15 -b nightmare -n 400  -seed 23 -seats 1
+/tmp/sc match -a hand:p1=-near+open+hole,p1late=open+hole,late=15 -b noisy:20  -n 600  -seed 23 -seats 1
+/tmp/sc match -a hand:p1=-near+open+hole,p1late=open+hole,late=15 -b hand      -n 2000 -seed 23 -seats 1 -open 2
 ```
 
 Variants are options of `hand` (see `handbot.go`): `tail=4` (exact last 4

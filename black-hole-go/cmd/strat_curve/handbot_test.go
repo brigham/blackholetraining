@@ -144,3 +144,17 @@ func TestFieldGuideBotPlaysLegalMoves(t *testing.T) {
 		t.Fatalf("opening move %d is not a corner", c)
 	}
 }
+
+// near is the distance to the closest piece, capped at 3.
+func TestHandKeyNear(t *testing.T) {
+	b := NewBoard()
+	if v := handKeyValue(&b, 7, "near"); v != 3 {
+		t.Fatalf("empty board: near = %d, want 3", v)
+	}
+	b.Play(0)
+	for c, want := range map[int8]int{1: 1, 2: 1, 3: 2, 4: 2, 6: 3, 20: 3} {
+		if v := handKeyValue(&b, c, "near"); v != want {
+			t.Fatalf("cell %d: near = %d, want %d", c, v, want)
+		}
+	}
+}

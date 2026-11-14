@@ -58,6 +58,8 @@ func moreStrategies(name string) Strategy {
 		return RandomStrat{}
 	case "perfect":
 		return PerfectStrat{}
+	case "nightmare":
+		return NightmareStrat{}
 	}
 	return nil
 }
@@ -74,7 +76,7 @@ func evalByName(n string) Eval {
 }
 func moreKnown() []string {
 	return []string{"phase[:switch=N,switch1=N,switch2=N,expose=N,tail=N,book=0|1]", "rule[:options]", "field[:fire=N,tail=N]", "hand[:p1=KEYS,p2=KEYS,corner=N,tail=N,read=N,beam=N]",
-		"random", "perfect", "noisy:PCT"}
+		"random", "perfect", "nightmare", "noisy:PCT"}
 }
 
 func parseInts(s string) []int {

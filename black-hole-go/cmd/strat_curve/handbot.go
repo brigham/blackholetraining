@@ -27,6 +27,9 @@ import (
 //	opp      opponent's pieces touching X (count)
 //	nbhole   sum of the mover's hole margins over X's empty neighbours
 //	maxnb    best (for the mover) hole margin among X's empty neighbours
+//	near     graph distance from X to the nearest piece of either side, capped
+//	         at 3 (3 on an empty board); "-near" plays as far from the pieces
+//	         as possible
 //
 // A leading '-' maximises a key. Corner > 0 first takes any empty corner while
 // ply <= Corner-1. With at most Late empty cells a seat switches to its late
@@ -73,6 +76,14 @@ func handKeyValue(b *Board, c int8, name string) int {
 		return 1
 	case "deg":
 		return int(deg[c])
+	case "near":
+		d := int8(3)
+		for i := int8(0); i < Cells; i++ {
+			if b.Cell[i] != 0 && dist[c][i] < d {
+				d = dist[c][i]
+			}
+		}
+		return int(d)
 	case "own", "opp":
 		n := 0
 		for _, x := range nbr[c] {
