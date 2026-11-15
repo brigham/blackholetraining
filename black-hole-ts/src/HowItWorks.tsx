@@ -127,7 +127,7 @@ function AlphaVoid({onPlay}: {onPlay: () => void}) {
                 </div>)}
             </div>
             <p className="how-fine">Midgame positions (moves 7–15), 200 simulations per move.</p>
-            <p>In a 100-game match against a network trained directly on the opening book, with no solver on either side, AlphaVoid won 62, lost 33 and drew 5.</p>
+            <p>In a 100-game match against a network trained directly on the opening book, with no solver on either side, AlphaVoid won 62, drew 33 and lost 5.</p>
         </section>
 
         <section className="how-section" aria-labelledby="av-limits">

@@ -47,7 +47,7 @@ export interface MctsOptions {
     model?: MctsModel;
 }
 
-export type MctsModel = "aznet" | "alphahole";
+export type MctsModel = "aznet" | "alphahole" | "alphahole2";
 interface ReadyMessage {
     type: "ready";
     error?: string;

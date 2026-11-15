@@ -24,7 +24,7 @@ type BookManifest = {
     layers: BookLayer[];
 };
 
-type MctsOptions = { sims?: number; maxMillis?: number; k?: number; exploration?: number; scale?: number; winloss?: boolean; seed?: number; model?: "aznet" | "alphahole" };
+type MctsOptions = { sims?: number; maxMillis?: number; k?: number; exploration?: number; scale?: number; winloss?: boolean; seed?: number; model?: "aznet" | "alphahole" | "alphahole2" };
 
 interface InitMessage { type: "init"; baseUrl: string; rows: number; review?: boolean }
 interface SolveMessage { type: "solve"; id: number; cells: number[]; limits?: { winSeconds?: number; drawSeconds?: number; limitSeconds?: number } }

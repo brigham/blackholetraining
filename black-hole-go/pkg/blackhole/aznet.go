@@ -30,6 +30,13 @@ var embeddedNetBytes []byte
 //go:embed weights/alphahole.bhn
 var embeddedAlphaHoleBytes []byte
 
+// AlphaHole v2 (shown as "AlphaVoid II"): run r4 gen 30, a res4x48-v8-o2
+// residual tower trained the same way as AlphaHole (ALPHAHOLE_PLAN.md, "v2
+// r4"). Same value map as AlphaHole: NetValueTanh, AlphaHoleValueScale.
+//
+//go:embed weights/alphahole2.bhn
+var embeddedAlphaHole2Bytes []byte
+
 // AlphaHoleValueScale is the margin scale the embedded AlphaHole net was
 // trained with (run x3, --vscale 2: nearly a win/draw/loss value).
 const AlphaHoleValueScale = 2.0
@@ -163,6 +170,27 @@ func AlphaHoleNet() *AZNet {
 		}
 	})
 	return alphaHoleNet
+}
+
+var (
+	alphaHole2NetOnce sync.Once
+	alphaHole2Net     *AZNet
+)
+
+// AlphaHole2Net returns the embedded AlphaHole v2 net (see
+// embeddedAlphaHole2Bytes), or nil if it cannot be used. Search with it like
+// AlphaHoleNet.
+func AlphaHole2Net() *AZNet {
+	alphaHole2NetOnce.Do(func() {
+		if BoardRows != 6 {
+			return
+		}
+		n, err := ParseNet(embeddedAlphaHole2Bytes)
+		if err == nil {
+			alphaHole2Net = n
+		}
+	})
+	return alphaHole2Net
 }
 
 // LoadNetFile parses a '.bhn' file from disk. Tools use this (via a -weights

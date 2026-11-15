@@ -24,7 +24,7 @@ const Replay = lazy(() => import('./Replay'))
 const HowItWorks = lazy(() => import('./HowItWorks'))
 const ModelLoader = lazy(() => import('./ModelLoader').then(module => ({default: module.ModelLoader})))
 
-type Difficulty = 'easy' | 'medium' | 'hard' | 'nightmare' | 'mcts' | 'alphahole' | 'heuristic'
+type Difficulty = 'easy' | 'medium' | 'hard' | 'nightmare' | 'mcts' | 'alphahole' | 'alphahole2' | 'heuristic'
 /** `blue` picks a different AI for Blue (player 1) when two AIs play each other; otherwise both use `difficulty`. */
 type Settings = {rows: number; difficulty: Difficulty; players: (1 | 2)[]; blue?: Difficulty}
 type NumberMode = 'off' | 'margins' | 'cellpoints' | 'stepcost'
@@ -42,6 +42,7 @@ const LEVELS: {id: Difficulty; label: string; description: string}[] = [
     {id: 'medium', label: 'Medium', description: 'A thoughtful opponent for your next game.'},
     {id: 'hard', label: 'Hard', description: 'A tougher test of every placement.'},
     {id: 'alphahole', label: 'AlphaVoid', description: 'Self-taught neural search. Expect a real fight.'},
+    {id: 'alphahole2', label: 'AlphaVoid II', description: 'AlphaVoid with a bigger network. Experimental.'},
 ]
 const WATCHABLE: {id: Difficulty; label: string}[] = [
     {id: 'easy', label: 'Easy'},
@@ -49,6 +50,7 @@ const WATCHABLE: {id: Difficulty; label: string}[] = [
     {id: 'hard', label: 'Hard'},
     {id: 'nightmare', label: 'Nightmare'},
     {id: 'alphahole', label: 'AlphaVoid'},
+    {id: 'alphahole2', label: 'AlphaVoid II'},
     ...(features.SINGULARITY ? [{id: 'mcts' as const, label: 'Singularity'}] : []),
     ...(features.CLASSIC ? [{id: 'heuristic' as const, label: 'Classic'}] : []),
 ]
@@ -61,6 +63,7 @@ function makeOpponent(rows: number, difficulty: Difficulty): Opponent {
         case 'nightmare': return {kind: 'book-nightmare', name: 'Nightmare'}
         case 'mcts': return {kind: 'mcts', name: 'Singularity', sims: 2000, k: 12, maxMillis: 5000}
         case 'alphahole': return {kind: 'mcts', name: 'AlphaVoid', sims: 2000, k: 1, maxMillis: 5000, model: 'alphahole'}
+        case 'alphahole2': return {kind: 'mcts', name: 'AlphaVoid II', sims: 2000, k: 1, maxMillis: 5000, model: 'alphahole2'}
         case 'heuristic': return {kind: 'phase', name: 'Classic'}
     }
 }
@@ -76,7 +79,7 @@ function subscribeRoute(callback: () => void) {
 }
 function navigate(path: string) { window.location.hash = `/${path}` }
 function initialDifficulty(id?: string): Difficulty {
-    if (['easy', 'medium', 'hard', 'nightmare', 'mcts', 'alphahole', 'heuristic'].includes(id ?? '')) return id as Difficulty
+    if (['easy', 'medium', 'hard', 'nightmare', 'mcts', 'alphahole', 'alphahole2', 'heuristic'].includes(id ?? '')) return id as Difficulty
     return 'easy'
 }
 const HERO_BOARD = [[5, 0], [5, 5], [0, 0], [4, 2], [3, 0], [2, 2], [5, 2], [3, 3], [2, 0], [4, 3], [4, 0], [5, 4]]

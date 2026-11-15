@@ -54,6 +54,8 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--run", required=True, help="run name (directory under runs/alphahole/)")
     ap.add_argument("--gens", type=int, required=True, help="train until this generation exists")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--init", type=Path,
+                    help="warm start: gen 0 is this .bhn (e.g. another run's generation) instead of a random net")
     ap.add_argument("--arch", default="plain",
                     help="net architecture: 'plain' (shipped AZNet shape) or 'res<blocks>x<ch>', e.g. res6x64; "
                          "add '-v<N>' for an N-channel value head, '-wdl' for a win/draw/loss head and "
@@ -72,6 +74,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--exact-empties", type=int, default=0,
                     help="value target = exact solved value for positions with <= this many empties "
                          "(rules-only solver; 0 = game result everywhere)")
+    ap.add_argument("--horizon-z", action="store_true",
+                    help="with --exact-empties E: earlier positions get the exact value of the game's first "
+                         "position at <= E empties instead of its final margin (no late-game play noise)")
     ap.add_argument("--prandom", type=float, default=0.0,
                     help="probability a self-play game plays one uniformly random move (endgame diversity)")
     ap.add_argument("--randmaxply", type=int, default=16, help="latest ply for the --prandom move")
@@ -85,6 +90,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--min-steps", type=int, default=100)
     ap.add_argument("--batch", type=int, default=512)
     ap.add_argument("--lr", type=float, default=2e-3)
+    ap.add_argument("--lr-schedule", default="",
+                    help="per-generation lr overriding --lr, e.g. '0:2e-3,25:5e-4,35:1e-4' "
+                         "(training gen g uses the entry with the largest start <= g)")
     ap.add_argument("--wd", type=float, default=1e-4)
     ap.add_argument("--q-weight", type=float, default=0.0,
                     help="value target = (1-w)*tanh(z/vscale) + w*q")
@@ -143,6 +151,8 @@ def selfplay(args, run: Path, gen: int, selfplay_bin: Path) -> Path:
            "-workers", str(args.workers), "-seed", str(args.seed * 1_000_000 + gen * 10_000),
            "-exactempties", str(args.exact_empties), "-prandom", str(args.prandom),
            "-randmaxply", str(args.randmaxply), "-wdl", str(args.wdl), "-out", str(jsonl)]
+    if args.horizon_z:
+        cmd.append("-horizonz")
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout + proc.stderr)
@@ -213,18 +223,30 @@ def load_window(run: Path, upto_gen: int, window: int) -> tuple[dict, int]:
 
 # ---------------------------------------------------------------- training
 
+def lr_for(args, gen: int) -> float:
+    """The learning rate for training gen -> gen+1 (--lr-schedule, else --lr)."""
+    lr = args.lr
+    if args.lr_schedule:
+        for start, val in sorted((int(a), float(b)) for a, b in
+                                 (item.split(":") for item in args.lr_schedule.split(","))):
+            if start <= gen:
+                lr = val
+    return lr
+
+
 def train_gen(args, run: Path, gen: int, device: str) -> dict:
     """Train gen -> gen+1 on the replay window; returns training stats."""
     net = net_from_bhn(bhn(run, gen)).to(device)
     planes = net_planes(net)
-    opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=args.wd)
+    lr = lr_for(args, gen)
+    opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=args.wd)
     ckpt = run / f"gen_{gen:03d}.pt"
     if ckpt.exists():
         state = torch.load(ckpt, map_location=device)
         net.load_state_dict(state["model"])
         opt.load_state_dict(state["opt"])
         for group in opt.param_groups:  # allow changing lr/wd on resume
-            group["lr"], group["weight_decay"] = args.lr, args.wd
+            group["lr"], group["weight_decay"] = lr, args.wd
 
     data, new = load_window(run, gen, args.window)
     if args.prerand == "drop":
@@ -281,6 +303,7 @@ def train_gen(args, run: Path, gen: int, device: str) -> dict:
     save_bhn(net, bhn(run, gen + 1))
     torch.save({"model": net.state_dict(), "opt": opt.state_dict()}, run / f"gen_{gen + 1:03d}.pt")
     return {
+        "lr": lr,
         "train_positions": n,
         "new_positions": new,
         "steps": steps,
@@ -343,7 +366,7 @@ def main() -> None:
     if (args.wdl > 0) != ("wdl" in args.arch.split("-")):
         raise SystemExit("--wdl > 0 and an arch with '-wdl' go together")
     cfg_path = run / "config.json"
-    cfg = {k: v for k, v in vars(args).items()}
+    cfg = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()}
     if cfg_path.exists() and not args.force_config:
         old = json.loads(cfg_path.read_text())
         old.setdefault("arch", "plain")  # runs predating --arch
@@ -360,9 +383,16 @@ def main() -> None:
         go_build(name)
 
     if latest_gen(run) < 0:
-        torch.manual_seed(args.seed)
-        save_bhn(make_net(args.arch), bhn(run, 0))
-        print(f"initialized random net -> {bhn(run, 0)}")
+        if args.init:
+            net = net_from_bhn(args.init)
+            if net_planes(net) != net_planes(make_net(args.arch)):
+                raise SystemExit(f"--init {args.init} does not match --arch {args.arch}")
+            save_bhn(net, bhn(run, 0))
+            print(f"warm start from {args.init} -> {bhn(run, 0)}")
+        else:
+            torch.manual_seed(args.seed)
+            save_bhn(make_net(args.arch), bhn(run, 0))
+            print(f"initialized random net -> {bhn(run, 0)}")
 
     wb = None
     if args.wandb:

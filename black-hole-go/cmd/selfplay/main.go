@@ -26,6 +26,11 @@
 //     minimax value (pkg solver, rules only -- no book) instead of the game's
 //     final margin, and are marked "exact". Removes value-target noise from
 //     imperfect self-play in the part of the game that is pure arithmetic.
+//   - -horizonz (with -exactempties E): positions with > E empties get z =
+//     the exact value of the game's first position at <= E empties (the
+//     "horizon") instead of the final margin, so their target no longer
+//     carries the noise of the net's own mistakes after the horizon. Marked
+//     "horizon".
 //   - -prandom p: with probability p a game plays one uniformly random move at
 //     a uniformly chosen ply in [-tempmoves, -randmaxply], so endgames are not
 //     all drawn from the net's own narrow line of play. Recorded positions at
@@ -64,6 +69,7 @@ type sample struct {
 	Exact    bool    `json:"exact,omitempty"`   // Z is this position's exact value (-exactempties), not the game's result
 	Rand     bool    `json:"rand,omitempty"`    // game took a random move earlier (-prandom)
 	NoValue  bool    `json:"novalue,omitempty"` // Z is distorted by a later random move: not a value target
+	Horizon  bool    `json:"horizon,omitempty"` // Z is the exact value at the game's -exactempties horizon (-horizonz)
 }
 
 // gameConfig holds the per-game search and exploration settings.
@@ -80,6 +86,7 @@ type gameConfig struct {
 	vscale         float64
 	wdl            float64
 	exactEmpties   int
+	horizonZ       bool
 	pRandom        float64
 	randMaxPly     int
 }
@@ -103,11 +110,16 @@ func main() {
 	vscale := flag.Float64("vscale", 0, "net value margin scale (0 = AZValueScale)")
 	wdl := flag.Float64("wdl", 0, "search on win/draw/loss first, margin second, with this margin weight (MCTSConfig.NetWDLMargin; needs a WDL head; 0 = off)")
 	exactEmpties := flag.Int("exactempties", 0, "label positions with <= this many empties with their exact value (0 = off)")
+	horizonZ := flag.Bool("horizonz", false, "with -exactempties: label earlier positions with the exact value at the game's horizon instead of its final margin")
 	pRandom := flag.Float64("prandom", 0, "probability a game plays one uniformly random move (endgame diversity)")
 	randMaxPly := flag.Int("randmaxply", 16, "latest ply for the -prandom move (earliest is -tempmoves)")
 	flag.Parse()
 	if *pRandom > 0 && *randMaxPly < *tempMoves {
 		fmt.Println("-randmaxply must be >= -tempmoves")
+		os.Exit(2)
+	}
+	if *horizonZ && *exactEmpties <= 0 {
+		fmt.Println("-horizonz needs -exactempties > 0")
 		os.Exit(2)
 	}
 	if *pFull < 1 && *fastSims <= 0 {
@@ -145,7 +157,7 @@ func main() {
 	gc := gameConfig{
 		net: net, sims: *sims, fastSims: *fastSims, pFull: *pFull, k: *k, c: *c,
 		alpha: *alpha, eps: *eps, temp: *temp, tempMoves: *tempMoves, tanh: *tanh, vscale: *vscale, wdl: *wdl,
-		exactEmpties: *exactEmpties, pRandom: *pRandom, randMaxPly: *randMaxPly,
+		exactEmpties: *exactEmpties, horizonZ: *horizonZ, pRandom: *pRandom, randMaxPly: *randMaxPly,
 	}
 	jobs := make(chan int)
 	results := make(chan gameResult, *workers)
@@ -294,11 +306,27 @@ func playGame(gc gameConfig, rng *rand.Rand) gameResult {
 	}
 
 	r := gameResult{z: board.Score()}
+	// The horizon: the first exact-labeled position (positions are in ply order).
+	horizonPly, horizonZ := -1, 0
+	if gc.horizonZ {
+		for _, s := range buf {
+			if s.Exact {
+				horizonPly, horizonZ = s.Ply, s.Z
+				break
+			}
+		}
+	}
 	for _, s := range buf {
 		if !s.Exact {
-			s.Z = r.z
-			// z reflects the random move, not this position's play.
-			s.NoValue = randPly >= 0 && s.Ply <= randPly
+			if horizonPly >= 0 {
+				s.Z, s.Horizon = horizonZ, true
+				// Only a random move before the horizon distorts the target.
+				s.NoValue = randPly >= 0 && s.Ply <= randPly && randPly < horizonPly
+			} else {
+				s.Z = r.z
+				// z reflects the random move, not this position's play.
+				s.NoValue = randPly >= 0 && s.Ply <= randPly
+			}
 		}
 		r.samples = append(r.samples, s)
 	}

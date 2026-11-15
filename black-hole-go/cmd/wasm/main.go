@@ -226,8 +226,9 @@ func solve(_ js.Value, args []js.Value) any {
 //	blackHoleMcts(cells number[], opts?: {sims,k,exploration,scale,winloss,seed,net,model})
 //	  -> {move: number, score: number, proven: bool}
 //
-// model selects the net: "aznet" (default; book-distilled) or "alphahole" (the
-// self-play net, searched with its tanh value map).
+// model selects the net: "aznet" (default; book-distilled), "alphahole" (the
+// self-play net, searched with its tanh value map) or "alphahole2" (AlphaHole
+// v2, same value map).
 func mctsMove(_ js.Value, args []js.Value) any {
 	if len(args) < 1 {
 		return errResult("blackHoleMcts requires a cells array")
@@ -262,8 +263,8 @@ func mctsMove(_ js.Value, args []js.Value) any {
 		if v := opts.Get("model"); v.Type() == js.TypeString {
 			model = v.String()
 		}
-		if model != "aznet" && model != "alphahole" {
-			return errResult("unknown model " + model + ` (want "aznet" or "alphahole")`)
+		if model != "aznet" && model != "alphahole" && model != "alphahole2" {
+			return errResult("unknown model " + model + ` (want "aznet", "alphahole" or "alphahole2")`)
 		}
 		if v := opts.Get("sims"); v.Type() == js.TypeNumber {
 			cfg.Simulations = v.Int()
@@ -290,8 +291,13 @@ func mctsMove(_ js.Value, args []js.Value) any {
 	cfg.Rng = rand.New(rand.NewSource(seed))
 	if useNet {
 		net := blackhole.DefaultNet()
-		if model == "alphahole" {
+		switch model {
+		case "alphahole":
 			net = blackhole.AlphaHoleNet()
+		case "alphahole2":
+			net = blackhole.AlphaHole2Net()
+		}
+		if model != "aznet" {
 			cfg.NetValueTanh = true
 			cfg.NetValueScale = blackhole.AlphaHoleValueScale
 		}

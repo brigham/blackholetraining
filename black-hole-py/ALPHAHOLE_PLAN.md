@@ -418,19 +418,90 @@ capacity test below targets this.
   | vs perfect, 800 games: result drop / pts | 21.1% / −0.53 | **17.4%** / −1.51 |
   | vs RuleBot, 800: score / pts | 55.3% / +0.28 | **59.5%** / −0.19 |
   | w1 vs x3, 800 | — | 52.9% score, −0.38 pts |
-  | app settings (K=12, 2000 sims, 2.5 s), 100 games | | w1 vs x3 52% (−0.13); vs perfect −0.22, drop 3% (x3 −0.10, 5%); vs RuleBot 65.5%, +1.17 |
+  | K=12, 2000 sims, 2.5 s (not the site's setting), 100 games | | w1 vs x3 52% (−0.13); vs perfect −0.22, drop 3% (x3 −0.10, 5%); vs RuleBot 65.5%, +1.17 |
 
   w1 keeps results best but throws away points once the result is settled.
   **The late-game slack (x3 and w1) is a search artifact, not the value
   map:** at K=1 PUCT never visits low-prior moves, so 2–4-empty positions go
   unproven and the visit argmax is played. Plies 16–18, 200 sims: regret
-  K=1 x3 0.561 / w1 0.398 vs K=4 x3 0.012 / w1 0.002. Absent in the app
-  (K=12), where w1 and x3 are a tie, so x3 stays shipped. Self-play has the
+  K=1 x3 0.561 / w1 0.398 vs K=4 x3 0.012 / w1 0.002. It vanishes at K=12,
+  where w1 and x3 are a tie, but the site plays at K=1 (see "Site
+  settings"), so this artifact is live there. Self-play has the
   same artifact (late policy targets from unproven searches). Next: try
   giving the net a representation that can actually express endgame arithmetic
   at K=1 (`EncodeObsV2`: safe-piece collapsing + banked score + scalar open-piece
   magnitude) and fixing `selectPUCT` (proven-child pruning + dynamic FPU) before
   falling back to K=6 (the P1 shallow-solver purity level).
+- **Done — horizon value targets (`h13` → `hw`, 2026-11-14).** Measured
+  first: in o2 gen 45's own self-play (300 games, K=1), the final margin
+  differs from the exact value at 12 empties in **45% of games** and the
+  result changes in **27%**, so every early-game z carries the net's later
+  mistakes. Exact labels are now cheap deep into the game (per 100 games:
+  E=12 ~2 s, 13 ~2.6 s, 14 ~4.8 s, 15 ~16 s vs ~2 s at E=6). New
+  `selfplay -horizonz` / `alphahole.py --horizon-z`: positions above
+  `--exact-empties E` get z = the exact value of the game's first position at
+  ≤ E empties. A/B, both warm-started from o2 gen 45, 20 gens, lr 5e-4
+  (`make alphahole-c2` control: E=6, game z; `make alphahole-hw`: E=13 +
+  horizon z):
+
+  | | c2 (control) | hw |
+  |---|---|---|
+  | training value MSE | 0.097 | **0.057** |
+  | eval-set value MAE, plies 10–18 | | −5–10% |
+  | search 200 / 800 opt (gen 10, full tier) | 82.4 / 85.1 | 81.9 / 84.9 |
+  | vs perfect (gen 10, 100 games) | −0.68 | −0.76 |
+  | head-to-head hw vs c2 (400 games, K=1, 200 sims) | gen 10: 50.9%, gen 20: 50.0% | |
+  | hw gen 20 vs o2 gen 45 (400) | | 53.8%, +26 Elo (~1.5 SE) |
+
+  **Cleaner targets, same strength.** The net already fits its own
+  distribution; what limits K=1 search is the value of positions *off* its
+  line of play (eval-set MAE ~0.4 at plies 11–16 vs training MSE 0.06). The
+  plain net is plateaued under both recipes; c2's metrics were flat for 20
+  gens. Not shipped. `--horizon-z` also moves solver labels from the last 6
+  to the last 13 empties, a purity step (P1-ish) for no gain, so it stays off.
+- **Capacity probe on fixed data (2026-11-14).** Same 380k-position window,
+  6,000 steps from scratch, eval-set metrics (all under-trained in absolute
+  terms; the ordering is the point):
+
+  | arch | params | targets | held-out value MSE | eval MAE mid (6–14) / late (15–18) | raw opt mid |
+  |---|---|---|---|---|---|
+  | plain-v8-o2 | 68k | hw (clean) | 0.086 | 0.416 / 0.745 | 58.7 |
+  | res4x48-v8-o2 | 193k | hw | 0.078 | 0.379 / 0.672 | 63.0 |
+  | res6x64-v8-o2 | 478k | hw | 0.067 | 0.352 / 0.600 | 65.5 |
+  | plain-v8-o2 | 68k | c2 (game z) | 0.128 | 0.427 / 0.749 | 58.5 |
+  | res6x64-v8-o2 | 478k | c2 | 0.114 | 0.366 / 0.639 | 65.7 |
+
+  Capacity cuts off-distribution value error ~4× more than cleaner targets
+  do. (`r1`'s "bigger isn't worth it" was per CPU-hour with the old encoding
+  and noisy targets.) Go forward, native, loaded machine: plain 168 µs,
+  res4x48 645 µs, res3x64 953 µs, res6x64 1,744 µs per eval. At the site's
+  2000 sims / 5 s browser budget res4x48 roughly fits; res6x64 would be
+  time-capped near ~700 sims, so v2 candidates must win at **equal time**.
+- **Done — v2 `r4`: res4x48-v8-o2 (193k params, 2.8× o2), 2026-11-14.**
+  Same recipe and purity as o2 (exact labels only at ≤ 6 empties, game z).
+  Bootstrapped by `scripts/distill_az.py` on the o2 + c2 self-play data
+  (1.68M positions, 30k steps; `make alphahole-distill-r4`), then 30 gens of
+  self-play (`make alphahole-r4`, ~2.7 min/gen). The same distillation into the
+  plain net gives raw opt 68.4% / value MAE 0.416; into res4x48 it gives
+  73.0% / 0.285, already level with o2 gen 45 (72.3% / 0.290) before any
+  self-play. All K=1, ply-3 openings, seed 11, vs shipped o2 gen 45:
+
+  | | distilled (gen 0) | r4 gen 15 | **r4 gen 30** |
+  |---|---|---|---|
+  | head-to-head, 200 sims | 57.0% (400) | 58.5%, +60 Elo (400) | **61.2%, +79 Elo, +0.56 pts (800)** |
+  | equal time: 2000 sims, 1.2 s/move cap | 55.0% (200) | | **57.4%, +52 Elo, +0.20 pts (400)** |
+
+  | vs perfect play, 200 sims, 800 games | o2 gen 45 | r4 gen 30 |
+  |---|---|---|
+  | points lost / game | 0.59 | **0.48** |
+  | result dropped | 17.5% | **14.0%** |
+
+  Eval-set metrics barely move (search 200 opt 82.7 vs 82.3, value MAE 0.282
+  vs 0.293): its positions come from other nets' games, and the win shows up
+  in play. Cost: Go forward ~3.8× plain (WASM under Node, loaded machine:
+  1.74 ms vs 0.54 ms/eval), so 2000 sims ≈ 3.5 s on an M1 Max, inside the 5 s
+  cap; slower devices will be time-capped (hence the equal-time row).
+  Candidate to replace o2 as AlphaHole; not shipped yet.
 - Net capacity (original note): residual tower (e.g. 6×64) — more interesting tabula rasa than
   for distillation, since the earlier "bigger didn't help" finding was in the
   data-rich supervised setting. Larger nets may need batched inference (Phase 5)
@@ -456,59 +527,46 @@ protocol, or is just interestingly different, add it as a separate app opponent
 journey posts (the "how close does tabula rasa get to a solved game" curve is
 the story).
 
-### Phase 6 status (2026-10-16)
+### Site settings (the only ones that count)
 
-Shipped in the app as the **AlphaHole** opponent (`5d7fd61`): `p0` gen 100
-embedded in `solver6.wasm` (`weights/alphahole.bhn`), `blackHoleMcts({model:
-"alphahole"})`, same search settings as Singularity. Under app conditions
-(K=12, 2000 sims, 2500 ms native ≈ 5 s browser; `arena ... ms=2500`):
+**On the site AlphaHole (shown as "AlphaVoid") plays pure K=1: net-guided MCTS,
+no exact solver at any ply.** `black-hole-ts/src/App.tsx`: `sims: 2000, k: 1,
+maxMillis: 5000, model: 'alphahole'`. MCTS-Solver proofs from real terminals
+(the last empty cell) are just the rules and still apply. Judge candidates at
+K=1. Measurements at K=12 mostly measure the exact solver from 12 empties, not
+the net, and say nothing about the site.
 
-| match | result |
-|---|---|
-| AlphaHole vs Singularity (100 games) | 43-10-47 (48%), mean margin +0.10 — a tie |
-| AlphaHole vs perfect (50) | −0.20 pts/game, result drop ~6% |
-| Singularity vs perfect (50) | −0.20 pts/game, result drop ~6% (different games: 47/50 move sequences differ) |
+### Phase 6 status
 
-With the exact solver from 12 empties, both nets only decide plies 2–8 and
-both play them almost perfectly, so the pure-mode advantage doesn't show. In
-the app, AlphaHole is "as strong as Singularity, learned without the book".
+Shipping history (`weights/alphahole.bhn` in `solver6.wasm`,
+`blackHoleMcts({model: "alphahole"})`):
 
-**Update (2026-10-17): shipped `x3` gen 100** (`plain-v8`, vscale 2) as
-AlphaHole, replacing `p0`. `AlphaHoleValueScale = 2` in `aznet.go`; the wasm
-`alphahole` model sets `NetValueScale` to it. App conditions (K=12, 2000
-sims, `ms=2500`), 100 games from ply-2 openings:
+| date | net | how it was picked |
+|---|---|---|
+| 2026-10-16 (`5d7fd61`) | `p0` gen 100 | first AlphaHole opponent |
+| 2026-10-17 | `x3` gen 100 (`plain-v8`, vscale 2; `AlphaHoleValueScale = 2`) | |
+| 2026-10-21 (`392dbc5`) | `o2` gen 45 (`plain-v8-o2`, EncodeObsV2) | K=1 eval below; the site switched to K=1 in the same commit |
 
-| match | result |
-|---|---|
-| x3 vs p0 (old AlphaHole) | 49-18-33 (58%), mean margin +0.18 |
-| x3 vs Singularity | 45-16-39 (53%), mean margin +0.25 |
-| x3 vs perfect | −0.10 pts/game, result drop 5% (p0: −0.20, ~6%) |
+**AlphaVoid II (2026-11-14):** `r4` gen 30 is embedded separately as
+`weights/alphahole2.bhn` (wasm model `"alphahole2"`, opponent "AlphaVoid II",
+on the site by default). It is an additional opponent; `alphahole.bhn` (AlphaVoid, o2 gen 45) is
+unchanged. WASM under Node, idle M1 Max: 2000 sims ≈ 1.6 s/move (AlphaVoid
+0.6 s).
 
-**Update (2026-10-21): shipped `o2` gen 45 (`plain-v8-o2`, EncodeObsV2)** as
-AlphaHole, replacing `x3`. Features 28 input planes with safe-piece collapsing,
-proven-child pruning + parent-relative FPU in PUCT, and neural transposition caching.
-App conditions (K=12, 2000 sims, `ms=2500`), 100 games from ply-2 openings:
+K=1 measurements of the shipped `o2` gen 45 (200 sims): vs perfect play
+**14% result drop**, endgame regret 0.227 pts/move at plies 16–18; vs the
+book-distilled `aznet.bhn` 62-33-5 W-D-L (78.5%). Nothing has been measured at
+the site's exact budget (2000 sims, 5 s browser).
 
-| match | result |
-|---|---|
-| Gen 45 AlphaHole vs Singularity (100 games) | **48-12-40 (54.0% score)**, Elo +28, mean margin +0.17 |
-| Gen 45 AlphaHole vs perfect (50 games) | **−0.060 pts/game, result drop 0.0%** (zero result drops) |
-| Singularity vs perfect (50 games) | −0.060 pts/game, result drop 0.0% |
+The earlier A/Bs that picked `p0`, `x3` and `o2` against Singularity and
+perfect play were run at K=12 (2000 sims, `ms=2500`), where both nets only
+decide plies 2–8 and the solver plays the rest. They are superseded and left
+out here (see git history before this section was rewritten).
 
-**Caveat: the table above is not how the site plays.** The same commit
-switched the web opponent to **pure K=1** (`black-hole-ts/src/App.tsx`:
-`sims: 2000, k: 1, maxMillis: 5000, model: 'alphahole'`; renamed AlphaVoid
-in the UI). At K=1 the exact solver only resolves the last empty cell, so
-the net plays the whole game, endgame included; the K=12 numbers mostly
-measure the exact solver from 12 empties. The closest K=1 measurement is the
-200-sim eval below (vs perfect: **14% result drop**, endgame regret 0.227
-pts/move at plies 16–18). Nothing has been measured at the site's actual
-settings (K=1, 2000 sims, 5 s browser budget).
-
-What the net optimizes on the site: value targets are `tanh(z/2)` of the
-final margin, and exact results go through the same map. It strictly
-prefers a win to a draw (+1 → 0.46, 0 → 0, −1 → −0.46) and cares little
-about margin once the result is settled (+6 → 0.995, +12 → 0.9999).
+What the net optimizes: value targets are `tanh(z/2)` of the final margin, and
+exact results go through the same map. It strictly prefers a win to a draw
+(+1 → 0.46, 0 → 0, −1 → −0.46) and cares little about margin once the result
+is settled (+6 → 0.995, +12 → 0.9999).
 
 ## Risks / open questions
 
@@ -576,7 +634,7 @@ about margin once the result is settled (+6 → 0.995, +12 → 0.9999).
   - **Endgame precision ($K=1$, plies 16–18)**: Reached **100.0% optimal play and 0.000 regret** across all 300 test positions (vs 74.3% opt / 1.19 regret for single-scale), proving it completely fixes margin insensitivity in settled positions.
   - **Midgame & Win Rate**: Midgame optimal rate was essentially identical (80.7% vs 81.3%), and head-to-head match at $K=1$ was a dead tie (40–18–42, 49.0% score, −0.04 margin).
   - **Vs Perfect Play ($K=12$)**: Result drop rate was 2.0% (1/50) vs 0.0% (0/50) for single-scale.
-  - *Conclusion (as recorded)*: kept single-scale $\tanh(m/2)$ on the grounds that "the app" uses $K=12$, which already solves endgames exactly. **That premise is wrong for the site:** AlphaVoid ships at pure $K=1$ (see Phase 6 caveat), where the endgame margin slack two-scale fixes is live. The 1/50 vs 0/50 result-drop comparison is also too small to separate them. Re-test both at the site's settings (K=1, 2000 sims, 5 s) before treating single-scale as settled.
+  - *Conclusion*: single-scale $\tanh(m/2)$ was kept on a wrong premise (that the site plays at $K=12$, which solves endgames exactly). The site plays at $K=1$ (see "Site settings"), where the endgame margin slack that two-scale fixes is live, and 1/50 vs 0/50 is too small to separate them. Open: re-test both at K=1.
 - **Fallback (P1 shallow solver): align self-play and eval search frontier
   (`K=6`) with the closed-form leaf solver**: only after testing `EncodeObsV2` +
   `selectPUCT` fixes at pure `K=1` (since raising `K` stops training the net on
