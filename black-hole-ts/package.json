@@ -2,14 +2,12 @@
   "name": "black-hole-ts",
   "private": true,
   "version": "0.0.0",
-  "webdavUrl": "https://webdav.example.com/user/files/example.invalid/blackhole",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",
     "build:solver": "bash scripts/build-solver.sh",
     "book:download": "bash ../opening-book/download.sh",
     "book:build": "cd ../black-hole-go && go run ./cmd/build_book_v3 -force",
-    "deploy": "node ~/.gemini/config/skills/webdav-deploy/scripts/deploy-webdav.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
     "deploy:cf": "npm run build && wrangler deploy"

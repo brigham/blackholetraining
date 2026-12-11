@@ -18,6 +18,13 @@ npm run dev
 Vite needs the generated solver WASM files and five-row book in `public/`.
 After the first build, run `npm run build:solver` to rebuild only the WASM files.
 
+If you reach the dev server through Tailscale or another hostname, add the exact
+hostname to `black-hole-ts/.env.local`. Separate multiple hostnames with commas.
+
+```dotenv
+BLACK_HOLE_DEV_ALLOWED_HOSTS=your-device.your-tailnet.ts.net
+```
+
 ## Build The Site
 
 Build the production site into `dist/`:
@@ -315,37 +322,4 @@ The site is hosted on Cloudflare (Workers static assets, configured in
 
 ```sh
 npm run deploy:cf
-```
-
-### Legacy WebDAV site
-
-The old site is served under `/blackhole/`, so build with that base path, then
-deploy the contents of `dist/` over WebDAV:
-
-```sh
-npm run build -- --base /blackhole/
-npm run deploy
-```
-
-The deploy script defaults to:
-
-```text
-https://webdav.example.com/user/files/example.invalid/blackhole
-```
-
-Override it with `WEBDAV_URL` or `--url`:
-
-```sh
-WEBDAV_URL=https://webdav.example.com/user/files/example.invalid/blackhole npm run deploy
-npm run deploy -- --url webdav.example.com/user/files/example.invalid/blackhole --dry-run
-```
-
-Authentication is read from `~/.netrc` by default. You can also set
-`WEBDAV_USERNAME` and `WEBDAV_PASSWORD`. File uploads use curl's built-in
-progress bar.
-
-For a full re-upload instead of the manifest-based incremental deploy:
-
-```sh
-npm run deploy -- --full
 ```

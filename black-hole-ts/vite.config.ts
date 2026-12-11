@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { createHash } from 'node:crypto'
@@ -46,12 +46,13 @@ self.addEventListener('activate', (event) => {
 }
 
 // https://vite.dev/config/
-export default defineConfig({
-  // Served from the domain root (playblackhole.com). The legacy WebDAV site
-  // lives under /blackhole/: build it with `npm run build -- --base /blackhole/`.
+export default defineConfig(({ mode }) => ({
   base: '/',
   server: {
-    allowedHosts: ['your-device.your-tailnet.ts.net'],
+    allowedHosts: (loadEnv(mode, process.cwd(), 'BLACK_HOLE_DEV_ALLOWED_HOSTS').BLACK_HOLE_DEV_ALLOWED_HOSTS ?? '')
+      .split(',')
+      .map(host => host.trim())
+      .filter(Boolean),
   },
   plugins: [
     react(),
@@ -139,4 +140,4 @@ export default defineConfig({
   build: {
     sourcemap: true,
   },
-})
+}))

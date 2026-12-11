@@ -90,7 +90,6 @@ You can also run the per-subproject commands below directly on the host.
 npm run dev        # vite dev server on :5173 (loads artifacts from public/)
 npm run build      # tsc -b && vite build  — primary correctness check
 npm run lint       # eslint
-npm run deploy     # build dist/ then upload over WebDAV (~/.netrc auth)
 npm run deploy:cf  # build dist/ then `wrangler deploy` to playblackhole.com (Cloudflare; run on host)
 ```
 Features hidden from production are build-time flags in
