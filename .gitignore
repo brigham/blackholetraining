@@ -1,6 +1,9 @@
 # Dev sandbox persisted home (agent logins/history) — never commit.
 .devsandbox/home/
 
+# Local agent worktrees
+/.claude/worktrees/
+
 # macOS
 .DS_Store
 

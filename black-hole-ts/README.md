@@ -8,12 +8,15 @@ perfect solver, and the partial 6-row opening book.
 Install dependencies and start Vite:
 
 ```sh
-npm install
+npm --prefix ../black-hole-board ci
+npm --prefix ../black-hole-board run build
+npm ci
+npm run build:solver -- --book
 npm run dev
 ```
 
-The dev server loads static runtime artifacts from `public/`, including the
-solver WASM files and opening-book data.
+Vite needs the generated solver WASM files and five-row book in `public/`.
+After the first build, run `npm run build:solver` to rebuild only the WASM files.
 
 ## Build The Site
 

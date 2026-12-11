@@ -11,6 +11,10 @@ node_modules
 dist
 dist-ssr
 *.local
+/.env
+/.env.*
+/.env~
+!/.env.example
 public/books/solver6/
 public/smallgame_book.jsonl
 public/solver.wasm
