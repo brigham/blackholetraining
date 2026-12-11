@@ -1,0 +1,93 @@
+name: Deploy web game
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/deploy-web.yml
+      - black-hole-board/**
+      - black-hole-go/**
+      - black-hole-ts/**
+      - opening-book/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playblackhole-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://playblackhole.com
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            black-hole-board/package-lock.json
+            black-hole-ts/package-lock.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: black-hole-go/go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      - name: Build board package and solvers
+        run: |
+          npm --prefix black-hole-board ci
+          npm --prefix black-hole-board run build
+          npm --prefix black-hole-ts ci
+          npm --prefix black-hole-ts run build:solver -- --book
+
+      - name: Import the six-row opening book
+        env:
+          OPENING_BOOK_REVISION: 64393215b0ea408f6cad81bd87d6821677cfb561
+        run: |
+          python -m pip install 'numpy==2.5.5' 'pyarrow==26.0.1'
+          mkdir -p opening-book/downloaded
+          for ply in {0..6}; do
+            curl --fail --silent --show-error --location --retry 3 \
+              --output "opening-book/downloaded/ply-$ply.parquet" \
+              "https://huggingface.co/datasets/brighamb/black-hole-opening-book/resolve/$OPENING_BOOK_REVISION/ply-$ply.parquet"
+          done
+          python opening-book/import_parquet.py
+
+      - name: Build the production site
+        working-directory: black-hole-ts
+        env:
+          VITE_VIDEO_URL: ${{ vars.VITE_VIDEO_URL }}
+          VITE_FEATURE_PUZZLES: ${{ vars.VITE_FEATURE_PUZZLES }}
+          VITE_FEATURE_COACH: ${{ vars.VITE_FEATURE_COACH }}
+          VITE_FEATURE_STEP_COST_OVERLAY: ${{ vars.VITE_FEATURE_STEP_COST_OVERLAY }}
+          VITE_FEATURE_CLASSIC: ${{ vars.VITE_FEATURE_CLASSIC }}
+          VITE_FEATURE_SINGULARITY: ${{ vars.VITE_FEATURE_SINGULARITY }}
+          VITE_FEATURE_RULE_TIP: ${{ vars.VITE_FEATURE_RULE_TIP }}
+        run: |
+          npm run build
+          test -f dist/books/solver6/v3/manifest.json
+
+      - name: Deploy to Cloudflare Workers
+        working-directory: black-hole-ts
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Set CLOUDFLARE_API_TOKEN in GitHub Actions secrets}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID in GitHub Actions secrets}"
+          ./node_modules/.bin/wrangler deploy

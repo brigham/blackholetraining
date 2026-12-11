@@ -318,9 +318,24 @@ Daily puzzles, puzzle collections, and automated coaching are intentionally defe
 
 ## Deploy
 
-The site is hosted on Cloudflare (Workers static assets, configured in
-`wrangler.jsonc`) at https://playblackhole.com. Build and deploy from the host
-(the dev sandbox has no credentials) after a one-time `npx wrangler login`:
+The [Deploy web game workflow](../.github/workflows/deploy-web.yml) builds the
+solvers, imports a pinned revision of the public opening book, and deploys the
+site to [playblackhole.com](https://playblackhole.com/). It runs on website,
+solver, and book changes pushed to `main`. To deploy manually, select **Deploy
+web game** in GitHub Actions and run it from `main`.
+
+Add the following under [GitHub Actions secrets](https://github.com/brigham/blackholetraining/settings/secrets/actions).
+
+| Secret | Value |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | A Cloudflare API token allowed to deploy the `playblackhole` Worker. Changes to the custom domain also need Workers Routes Write for the `playblackhole.com` zone. [Cloudflare permissions](https://developers.cloudflare.com/workers/authorization/workers/) |
+| `CLOUDFLARE_ACCOUNT_ID` | The ID of the Cloudflare account that owns the Worker. |
+
+Set `VITE_VIDEO_URL` and any `VITE_FEATURE_*` overrides as GitHub Actions
+variables to apply them to production builds.
+
+For a local deploy, build the solver artifacts and the six-row book first, then
+authenticate with `npx wrangler login` and run:
 
 ```sh
 npm run deploy:cf
