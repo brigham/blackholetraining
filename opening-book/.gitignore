@@ -4,3 +4,6 @@
 /results/
 /results_ply*/
 /gap-labels/
+/parquet/
+/.book-export-*/
+/__pycache__/

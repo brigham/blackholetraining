@@ -43,3 +43,17 @@ After downloading, build the web app's book (format v3, under
 cd black-hole-ts
 npm run book:build
 ```
+
+## Hugging Face export
+
+From the repository root, with the opening book and both solver result directories downloaded:
+
+```sh
+uv run --with numpy --with pyarrow opening-book/export_parquet.py
+```
+
+The exporter writes `opening-book/parquet/` with seven Parquet files and a
+dataset README. It checks the position count for each ply and rejects duplicate
+positions whose move scores disagree. Use `--output` to build into a different
+new directory. The export uses the signed board values as its lookup key. See
+the [dataset card](dataset-card.md) for the layout and canonicalization rule.
