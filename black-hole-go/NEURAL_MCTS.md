@@ -14,7 +14,7 @@ the solver WASM.
 | Net forward pass (Go, for search) | `pkg/blackhole/aznet.go` |
 | Net definition + weight I/O (Python) | `black_hole/az_net.py` (`AZNet`, `save_bhn`, `load_bhn`) |
 | Net-guided PUCT search | `pkg/blackhole/mcts.go` (net path) |
-| Weights (single source of truth) | `pkg/blackhole/weights/aznet.bhn` (embedded via `go:embed`) |
+| Embedded weights | `pkg/blackhole/weights/` (`aznet.bhn`, `alphahole.bhn`, `alphahole2.bhn`) |
 | Supervised training (book) | `black-hole-py/scripts/train_az_net.py` |
 | Self-play data generation | `cmd/selfplay` |
 | Self-play training | `black-hole-py/scripts/train_selfplay.py` |
@@ -25,6 +25,33 @@ the solver WASM.
 The `.bhn` file is a tiny self-describing binary that **both** Go and Python
 read/write, so weights round-trip losslessly between training and search. A Go
 golden test (`aznet_test.go`) pins Go's forward pass to PyTorch's within 2e-3.
+
+## Released weights
+
+The Hugging Face model cards include the architecture, training notes, and
+license for each release. These files are the weights used by the six-row game.
+
+| Opponent | Hugging Face | Architecture | Go self-play flags |
+| --- | --- | --- | --- |
+| Singularity | [aznet.bhn](https://huggingface.co/brighamb/black-hole-singularity) | `plain` | `-k 12` |
+| AlphaVoid | [alphahole.bhn](https://huggingface.co/brighamb/black-hole-alphavoid) | `plain-v8-o2` | `-k 1 -tanh -vscale 2` |
+| AlphaVoid II | [alphahole2.bhn](https://huggingface.co/brighamb/black-hole-alphavoid-ii) | `res4x48-v8-o2` | `-k 1 -tanh -vscale 2` |
+
+Pass a downloaded `.bhn` to `cmd/selfplay` with `-weights`. For example, from
+the repository root:
+
+```sh
+uvx hf download brighamb/black-hole-alphavoid-ii alphahole2.bhn --local-dir ./weights
+cd black-hole-go
+go run ./cmd/selfplay -weights ../weights/alphahole2.bhn -games 1 -sims 16 \
+  -k 1 -tanh -vscale 2 -out selfplay.jsonl
+```
+
+The `.bhn` files also support a training warm start. For AlphaVoid and AlphaVoid
+II, pass `--init` and the matching `--arch` to `black-hole-py/scripts/alphahole.py`.
+Singularity can warm-start `black-hole-py/scripts/train_selfplay.py` with `--init`.
+Resuming an existing run with optimizer state requires its PyTorch checkpoint
+and run data.
 
 ## Why this game is a good fit for self-play
 

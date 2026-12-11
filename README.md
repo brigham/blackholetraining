@@ -31,13 +31,21 @@ shows how to download and read the published Parquet files. The book contains
 exact move scores for 6,938,072 positions through ply 6 and is licensed under
 CC BY 4.0.
 
-The Go tools use `.bhn` neural-network weights. The repository includes weights
-used by the web game. To try a compatible weight file you downloaded or trained,
-pass its path explicitly:
+The three neural opponents are available on Hugging Face as `.bhn` weights.
+
+| Opponent | Hugging Face | Weights file |
+| --- | --- | --- |
+| Singularity | [black-hole-singularity](https://huggingface.co/brighamb/black-hole-singularity) | `aznet.bhn` |
+| AlphaVoid | [black-hole-alphavoid](https://huggingface.co/brighamb/black-hole-alphavoid) | `alphahole.bhn` |
+| AlphaVoid II | [black-hole-alphavoid-ii](https://huggingface.co/brighamb/black-hole-alphavoid-ii) | `alphahole2.bhn` |
+
+To download Singularity and play one local self-play game, run these commands
+from the repository root:
 
 ```sh
+uvx hf download brighamb/black-hole-singularity aznet.bhn --local-dir ./weights
 cd black-hole-go
-go run ./cmd/selfplay -weights /path/to/model.bhn -games 1 -sims 16 -k 4 -out selfplay.jsonl
+go run ./cmd/selfplay -weights ../weights/aznet.bhn -games 1 -sims 16 -k 4 -out selfplay.jsonl
 ```
 
 See the [neural search guide](black-hole-go/NEURAL_MCTS.md) for training,
@@ -61,5 +69,5 @@ evaluation, and the weight format.
 The project’s original source code and documentation are available under the
 [MIT License](LICENSE). Existing subproject notices apply to their respective
 files. The [opening-book dataset](opening-book/dataset-card.md#license-and-attribution)
-is CC BY 4.0. The MIT grant covers source code and documentation. Model weights
-and third-party media have their own licensing status.
+and the three released model weights listed above are CC BY 4.0. Third-party
+media is subject to its applicable license.
