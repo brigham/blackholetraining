@@ -23,17 +23,6 @@ Build the production site into `dist/`:
 npm run build
 ```
 
-**Telemetry is inactive for now.** Nothing in the app calls `src/telemetry.ts`
-(the only caller went away in the site redesign, ba9216f), so the module isn't
-in the build and `VITE_TELEMETRY_URL` has no effect. The record shape, including
-the `assists` field, is kept for when it's wired back up. When it was active,
-you pointed submissions at the Cloud Run telemetry service by setting
-`VITE_TELEMETRY_URL` while building:
-
-```sh
-VITE_TELEMETRY_URL=https://black-hole-telemetry-...run.app/losses npm run build
-```
-
 ### Feature flags
 
 Features that aren't ready for the public site stay in the code but are left
@@ -49,7 +38,6 @@ See `src/features.ts`.
 | `CLASSIC` | Classic (phaseBot) opponent card in Explore |
 | `SINGULARITY` | Singularity challenge card and watch-picker option |
 | `RULE_TIP` | Generic rule tip as the first hint step |
-| `LEGACY_MODELS` | Original PPO/ONNX model opponents and onnxruntime-web (gated in `ModelLoader.tsx`) |
 
 ```sh
 VITE_FEATURE_PUZZLES=true npm run build
@@ -164,8 +152,7 @@ records are preserved without inventing a star rating for old attempts.
 The opponent maximizes its exact final
 score without time cutoffs. Players can play mistakes through, undo, retry,
 reveal W/D/L hints, or request another position. Completed levels are saved in
-local storage; the current attempt is not restored after a reload. Puzzle play
-does not submit game telemetry.
+local storage. The current attempt ends on reload.
 
 Tune depth and winning-choice counts in `src/puzzles.ts`. Default positions use
 stable seeds so a numbered puzzle is reproducible. Run the puzzle verification
@@ -227,10 +214,6 @@ Run ESLint:
 ```sh
 npm run lint
 ```
-
-Frontend lint can be checked separately with `npx eslint src`. Full lint currently
-reports five pre-existing errors in `server/src/blunder_detector.ts` and
-`server/src/verify.test.ts`.
 
 Run behavior checks with Node 22.18+:
 

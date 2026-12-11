@@ -120,7 +120,6 @@ class BlackHoleEnv(gymnasium.Env):
         """
         Returns a boolean mask of valid actions. 
         True means the action is valid (the cell is empty).
-        This is used by sb3-contrib's MaskablePPO.
         """
         return np.array([val == 0 for val in self.board.dangerous_cells], dtype=bool)
 

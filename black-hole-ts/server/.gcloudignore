@@ -1,8 +1,0 @@
-# Keep Cloud Run source uploads small without inheriting server/.gitignore's
-# models/*.ort rule; the Dockerfile needs those files in the build context.
-.git
-.gitignore
-node_modules
-dist
-npm-debug.log
-*.tsbuildinfo

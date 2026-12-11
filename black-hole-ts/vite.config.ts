@@ -1,19 +1,8 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
-import { execSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-
-// Git short SHA so each telemetry record ties to the exact deployed build
-// (and thus the exact model files). Falls back to 'dev' outside a git checkout.
-function gitVersion(): string {
-  try {
-    return execSync('git rev-parse --short HEAD').toString().trim()
-  } catch {
-    return 'dev'
-  }
-}
 
 // Stable public filenames need a content-derived cache version when artifacts
 // are rebuilt. Hash actual bytes rather than the git revision (dirty builds and
@@ -64,9 +53,6 @@ export default defineConfig({
   server: {
     allowedHosts: ['your-device.your-tailnet.ts.net'],
   },
-  define: {
-    __APP_VERSION__: JSON.stringify(gitVersion()),
-  },
   plugins: [
     react(),
     swCacheCleanup(),
@@ -100,19 +86,18 @@ export default defineConfig({
         ]
       },
       workbox: {
-        // Solver binaries, models and the five-row book load on first use.
+        // Solver binaries and the five-row book load on first use.
         // Visiting the homepage should not download either solver or book.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,jsonl}'],
         globIgnores: ['**/books/solver6/**', '**/solver6_book.jsonl', '**/smallgame_book.jsonl', swCleanupScript],
         importScripts: [swCleanupScript],
         runtimeCaching: [
           {
-            urlPattern: /(?:\.(?:ort|wasm)|\/smallgame_book\.jsonl)$/,
+            urlPattern: /(?:\.wasm|\/smallgame_book\.jsonl)$/,
             handler: 'CacheFirst',
             options: {
               cacheName: runtimeCacheName,
               expiration: {
-                // Four models, ONNX runtime, two solvers and the five-row book.
                 maxEntries: 8,
                 purgeOnQuotaError: true,
               },

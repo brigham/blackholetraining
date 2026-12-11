@@ -506,7 +506,7 @@ capacity test below targets this.
   for distillation, since the earlier "bigger didn't help" finding was in the
   data-rich supervised setting. Larger nets may need batched inference (Phase 5)
   and a new Go forward for shipping.
-- Observation: "safe-piece" planes (FABLE_PLAN Phase 2) — locked-in pieces
+- Observation: "safe-piece" planes — locked-in pieces
   collapse to banked score, removing irrelevant state. Needs Go encode twin.
 - Value head: auxiliary WDL head alongside margin.
 

@@ -7,7 +7,6 @@
 //   VITE_FEATURE_PUZZLES=true npm run build
 // Each flag is a top-level const spelled out inline (not a helper or an object
 // property) so the bundler can constant-fold it and drop the disabled code.
-// (LEGACY_MODELS, the old ONNX opponents, lives in ModelLoader.tsx for the same reason.)
 
 /** Endgame puzzles (#/puzzles, #/puzzle/<board>), plus nav and home links. */
 export const PUZZLES = import.meta.env?.VITE_FEATURE_PUZZLES === 'true' || (import.meta.env?.VITE_FEATURE_PUZZLES !== 'false' && import.meta.env?.DEV)

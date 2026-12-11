@@ -31,23 +31,8 @@ cd black_hole_env
 pip install -e .
 ```
 
-## Replaying training runs
+## Neural opponents
 
-`train2.py` records its command immediately in `models/pending_run.json`. The
-pending file remains after an interrupted run and is removed after a successful
-run; completed model JSON files retain the same invocation permanently.
-
-Replay the newest recorded command:
-
-```shell
-make train-last
-```
-
-Replay a particular model's command:
-
-```shell
-make replay-training MODEL=models/maskable_ppo_2_black_hole_model_v2aa.json
-```
-
-To inspect without executing, run
-`uv run scripts/replay_training.py --latest --print-only`.
+See the [neural search guide](../black-hole-go/NEURAL_MCTS.md) for training and
+evaluating the PyTorch networks used by the Go/WASM solver. The
+[AlphaHole training notes](ALPHAHOLE_PLAN.md) record the self-play recipes.

@@ -4,7 +4,7 @@ import './App.css'
 import BlackHoleGame from './BlackHole'
 import BoardView from './BoardView'
 import {Board} from './black_hole_game'
-import type {Opponent} from './modelService'
+import type {Opponent} from './ModelLoader'
 import {useSolverHints} from './useSolverHints'
 import {clearInProgressGame, loadInProgressGame, saveInProgressGame} from './gamePersistence'
 import {decodeBoard, encodeBoard, shareBoard} from './shareLinks'
@@ -28,13 +28,11 @@ type Difficulty = 'easy' | 'medium' | 'hard' | 'nightmare' | 'mcts' | 'alphahole
 /** `blue` picks a different AI for Blue (player 1) when two AIs play each other; otherwise both use `difficulty`. */
 type Settings = {rows: number; difficulty: Difficulty; players: (1 | 2)[]; blue?: Difficulty}
 type NumberMode = 'off' | 'margins' | 'cellpoints' | 'stepcost'
-/** Aids used during a game, recorded so assisted games can be told apart (e.g. in telemetry). */
-export type Assist = 'hint' | 'answer-key' | 'math-helper' | 'step-cost'
-const NUMBER_MODES: {id: NumberMode; label: string; caption: string; assist?: Assist}[] = [
+const NUMBER_MODES: {id: NumberMode; label: string; caption: string}[] = [
     {id: 'off', label: 'Off', caption: 'Math helper does the counting around each space. Answer key shows how every move ends with perfect play.'},
-    {id: 'cellpoints', label: 'Math helper', assist: 'math-helper', caption: 'Each empty space shows how many more points one side would lose if it became the black hole. The color shows who. On touch screens, tap once to preview and again to place.'},
-    {id: 'margins', label: 'Answer key', assist: 'answer-key', caption: 'W, D or L and your final margin with perfect play, for every move. It stays on until you turn it off.'},
-    ...(features.STEP_COST_OVERLAY ? [{id: 'stepcost' as const, label: 'Step cost', assist: 'step-cost' as const, caption: 'Tactical step cost scores each move (lower is better; gold is lowest cost). Tap once to preview and again to place.'}] : []),
+    {id: 'cellpoints', label: 'Math helper', caption: 'Each empty space shows how many more points one side would lose if it became the black hole. The color shows who. On touch screens, tap once to preview and again to place.'},
+    {id: 'margins', label: 'Answer key', caption: 'W, D or L and your final margin with perfect play, for every move. It stays on until you turn it off.'},
+    ...(features.STEP_COST_OVERLAY ? [{id: 'stepcost' as const, label: 'Step cost', caption: 'Tactical step cost scores each move (lower is better; gold is lowest cost). Tap once to preview and again to place.'}] : []),
 ]
 const SOLVER_LIMITS = {winSeconds: 10, drawSeconds: 20, limitSeconds: 30}
 const LEVELS: {id: Difficulty; label: string; description: string}[] = [
@@ -91,13 +89,11 @@ export default function App() {
     const [settings, setSettings] = useState<Settings>(() => ({rows: restored?.board.rows ?? 6,
         difficulty: initialDifficulty(restored?.selectedModelId), players: restored?.aiPlayers ?? [2],
         blue: restored?.blueModelId ? initialDifficulty(restored.blueModelId) : undefined}))
-    const [assists, setAssists] = useState<Assist[]>(() => (restored?.assists ?? []) as Assist[])
-    const noteAssist = (assist: Assist) => setAssists(list => list.includes(assist) ? list : [...list, assist])
     const [watch, setWatch] = useState<{blue: Difficulty; orange: Difficulty}>({blue: 'alphahole', orange: 'nightmare'})
     const [draft, setDraft] = useState<Settings>({rows: 6, difficulty: 'easy', players: [2]})
     const [hintRequest, setHintRequest] = useState<{board: Board; stage: HintStage} | null>(null)
     const hintStage = hintRequest?.board === board ? hintRequest.stage : 0
-    const setHintStage = (stage: HintStage) => { setHintRequest({board, stage}); if (stage >= 2) noteAssist('hint') }
+    const setHintStage = (stage: HintStage) => setHintRequest({board, stage})
     const [numericOverlay, setNumericOverlay] = useState<NumberMode>('off')
     const numberMode = NUMBER_MODES.find(mode => mode.id === numericOverlay) ?? NUMBER_MODES[0]
     const showAllHints = hintStage === 3 || numericOverlay === 'margins'
@@ -121,17 +117,17 @@ export default function App() {
     const opponent = useMemo(() => makeOpponent(settings.rows, settings.difficulty), [settings.rows, settings.difficulty])
     const blueOpponent = useMemo(() => settings.players.length === 2 && settings.blue && settings.blue !== settings.difficulty
         ? makeOpponent(settings.rows, settings.blue) : null, [settings.rows, settings.players.length, settings.blue, settings.difficulty])
-    const opponentName = opponent.kind === 'model' ? opponent.model.name : opponent.name
+    const opponentName = opponent.name
     const playerNames: [string, string] = settings.players.length === 0 ? ['Player 1', 'Player 2']
-        : settings.players.length === 2 ? blueOpponent ? [blueOpponent.kind === 'model' ? blueOpponent.model.name : blueOpponent.name, opponentName] : [`${opponentName} 1`, `${opponentName} 2`]
+        : settings.players.length === 2 ? blueOpponent ? [blueOpponent.name, opponentName] : [`${opponentName} 1`, `${opponentName} 2`]
         : settings.players.includes(1) ? [opponentName, 'You'] : ['You', opponentName]
 
     useEffect(() => {
         if (board.filled === 0 || board.isGameOver()) { clearInProgressGame(); return }
         saveInProgressGame(board, {aiPlayers: settings.players, playerName: 'You', selectedModelId: settings.difficulty,
             useBookOpponent: true, allowUndo: true, showHints: false, showHintValues: false, showCellPoints: false,
-            ...(settings.blue ? {blueModelId: settings.blue} : {}), ...(assists.length ? {assists} : {})})
-    }, [board, settings, assists])
+            ...(settings.blue ? {blueModelId: settings.blue} : {})})
+    }, [board, settings])
     useEffect(() => {
         const title = page === 'play' ? 'Play' : page === 'learn' ? 'Learn to play' : page === 'puzzles' || page === 'puzzle' ? 'Puzzles'
             : page === 'replay' || page === 'review' ? 'Game review' : page === 'from' ? sharedBoard?.isGameOver() ? 'Game review' : 'Play from here' : page === 'explore' ? 'Explore' : page === 'rules' ? 'How to play'
@@ -146,7 +142,6 @@ export default function App() {
         setBoard(start ?? new Board(config.rows))
         setHintRequest(null)
         setNumericOverlay('off')
-        setAssists([])
         setShareStatus('')
         navigate('play')
     }
@@ -265,7 +260,7 @@ export default function App() {
                         {settings.players.length < 2 && <section className="board-numbers" aria-labelledby="board-numbers-label">
                             <p id="board-numbers-label" className="eyebrow">Board numbers</p>
                             <div className="segmented" role="group" aria-labelledby="board-numbers-label">{NUMBER_MODES.map(mode => <button key={mode.id} aria-pressed={numericOverlay === mode.id}
-                                onClick={() => { setNumericOverlay(mode.id); if (mode.assist) noteAssist(mode.assist) }}>{mode.label}</button>)}</div>
+                                onClick={() => setNumericOverlay(mode.id)}>{mode.label}</button>)}</div>
                             <p className="muted">{numberMode.caption}</p>
                         </section>}
                     </section>

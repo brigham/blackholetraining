@@ -4,7 +4,7 @@
 # Node is always in the base (the agents are npm packages); add Go + Python + Rust.
 # Rust has no crate yet — the toolchain is here so it's ready when one lands.
 toolchains = ["go", "python", "rust"]
-memory = "8g"        # torch/sb3 training + a dev server + an agent
+memory = "8g"        # PyTorch training + a dev server + an agent
 cpus = 4
 
 # Project image layer: adds the x86_64 musl target for the solve_v4 Rust worker.
@@ -13,7 +13,6 @@ containerfile = ".devsandbox/Containerfile"
 # Installed inside the container on first boot (cwd = /work). Re-run: ./dev deps
 deps = [
   "cd black-hole-ts && npm ci",
-  "cd black-hole-ts/server && npm ci",
   "cd black-hole-board && npm ci",
   "cd black-hole-py && uv sync --frozen",   # uses uv.lock + .python-version (3.13)
 ]
@@ -21,7 +20,6 @@ deps = [
 # Native in-VM volumes (slow small-file I/O off the bind mount; per-worktree).
 volumes = [
   "black-hole-ts/node_modules",
-  "black-hole-ts/server/node_modules",
   "black-hole-board/node_modules",
   "black-hole-py/.venv",
   "go-cache:/home/node/go",                 # Go module + build cache

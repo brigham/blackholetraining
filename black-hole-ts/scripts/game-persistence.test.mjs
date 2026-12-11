@@ -8,7 +8,7 @@ let values;
 const settings = { aiPlayers: [2], playerName: 'Ada', selectedModelId: 'hard', useBookOpponent: true,
     allowUndo: true, showHints: false, showHintValues: false, showCellPoints: true };
 const oldRecord = { version: 1, rows: 6, moves: [[5, 1], [4, 3], [2, 0]], ...settings,
-    retiredOverlay: true, unknownSetting: { enabled: true } };
+    assists: ['hint'], retiredOverlay: true, unknownSetting: { enabled: true } };
 
 beforeEach(() => {
     values = new Map();

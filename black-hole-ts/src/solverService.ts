@@ -1,9 +1,7 @@
 import { Board } from "./black_hole_game";
 
 // Drives the Go (WASM) perfect solver, which runs in a Web Worker so the UI
-// stays responsive. Mirrors the lazy-singleton shape of modelService's
-// getModelSession: a worker is created and initialized once per board size on
-// first use (5-row and 6-row need different WASM binaries).
+// stays responsive. A worker is created on first use for each board size.
 
 const base = import.meta.env.BASE_URL.endsWith("/")
     ? import.meta.env.BASE_URL

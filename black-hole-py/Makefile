@@ -1,20 +1,11 @@
-.PHONY: help train-last replay-training alphahole-h13 alphahole-c2 alphahole-hw alphahole-distill-r4 alphahole-r4
+.PHONY: help alphahole-h13 alphahole-c2 alphahole-hw alphahole-distill-r4 alphahole-r4
 
 help:
 	@printf 'Available targets:\n'
-	@printf '  train-last                    Replay the latest train2 invocation\n'
-	@printf '  replay-training MODEL=<path>  Replay a specific model JSON or ZIP\n'
 	@printf '  alphahole-h13                 AlphaHole run h13 from scratch (o2 recipe + exact labels to 13 empties + horizon z)\n'
 	@printf '  alphahole-c2 / alphahole-hw   A/B from shipped o2 gen 45: old recipe (control) vs h13 recipe\n'
 	@printf '  alphahole-distill-r4          v2: distill res4x48-v8-o2 from the o2 + c2 self-play data\n'
 	@printf '  alphahole-r4                  v2: continue self-play with that net (o2 recipe); resumable\n'
-
-train-last:
-	uv run scripts/replay_training.py --latest
-
-replay-training:
-	@test -n "$(MODEL)" || { echo 'Usage: make replay-training MODEL=models/name.json' >&2; exit 2; }
-	uv run scripts/replay_training.py "$(MODEL)"
 
 # AlphaHole runs (scripts/alphahole.py; ALPHAHOLE_PLAN.md). Rerunning resumes.
 O2_FLAGS = --arch plain-v8-o2 --vscale 2 --games 2000 --sims 200 --fastsims 50 --pfull 0.25 \

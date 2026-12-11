@@ -77,15 +77,15 @@ identical and avoiding drift.
 
 ### 4. TS client — Perfect AI opponent on the 6-row board (`../black-hole-ts`)
 
-- Extend the `Opponent` union in `src/modelService.ts` with `{ kind: 'remote'; name: string }`.
+- Extend the `Opponent` union in `src/ModelLoader.tsx` with `{ kind: 'remote'; name: string }`.
 - New `src/remoteSolverService.ts`: `getRemoteMove(board): Promise<[row,col]|null>` — POSTs
   `{ cells }` to `import.meta.env.VITE_SOLVER_API_URL` + `/v1/move`, parses `{ move }`, converts
   via shared tri-coord helpers. Extract `indexFromRowCol`/`rowColFromIndex` from
   `src/solverService.ts` into `src/triCoords.ts` and reuse in both services.
-- `src/ModelLoader.tsx`: add the `remote` branch to the existing dispatch (alongside `model`
-  and `solver`); its loading/error UI already covers an unavailable server.
-- `src/App.tsx`: on the **6-row** board offer "Perfect AI" as an opponent alongside the ONNX
-  models (online-only); the 5-row board keeps the local WASM solver.
+- `src/ModelLoader.tsx`: add the `remote` branch to the existing dispatch. Its
+  loading/error UI already covers an unavailable server.
+- `src/App.tsx`: offer the online-only "Perfect AI" on the **6-row** board.
+  The 5-row board keeps the local WASM solver.
 - Config: add `VITE_SOLVER_API_URL` (`.env` / `.env.production`). **Do not** precache API
   responses — workbox globs only match static assets, so `/v1/move` is naturally not cached.
 
@@ -95,7 +95,7 @@ identical and avoiding drift.
   `../black-hole-ts/src/remoteSolverService.ts`, `../black-hole-ts/src/triCoords.ts`.
 - Modify: `pkg/blackhole/board.go` (or new `board_cells.go`) for `BoardFromCells`;
   `cmd/wasm/main.go` (use the shared helper);
-  `../black-hole-ts/src/{modelService.ts,ModelLoader.tsx,App.tsx,solverService.ts}`.
+  `../black-hole-ts/src/{ModelLoader.tsx,App.tsx,solverService.ts}`.
 - Reuse: `OpeningBook.Lookup` + `LoadOpeningBook` (`pkg/blackhole/opening_book.go`),
   `ParallelSolve`/`NewMutableBoard` (`pkg/blackhole/{minmax.go,board.go}`), the bot pattern in
   `cmd/play/main.go`, and the HTTP scaffold in `cmd/bookviz/main.go`.

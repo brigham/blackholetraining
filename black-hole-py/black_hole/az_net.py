@@ -1,7 +1,6 @@
 """Policy+value net for the MCTS opening (AlphaZero-lite).
 
-This is a fresh, small two-headed CNN — *not* the SB3 PPO policy. It is trained
-supervised on the exact opening book and then run two ways:
+The two-headed CNN is trained on the exact opening book and then run two ways:
 
   * in Python / ONNX for training + validation, and
   * as a hand-written forward pass in Go (pkg/blackhole/aznet.go) inside the

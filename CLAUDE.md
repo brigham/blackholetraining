@@ -13,12 +13,12 @@ subprojects are loosely coupled and built/tested independently:
 | Path | Stack | Role |
 |------|-------|------|
 | `black-hole-go` | Go (+ WASM) | Exact minmax solver, opening-book generation. **Source of truth for game rules.** |
-| `black-hole-py` | Python / PyTorch / Stable-Baselines3 | RL training (MaskablePPO), self-play, model export to ONNX. |
+| `black-hole-py` | Python / PyTorch | Neural-network training, self-play, and model export. |
 | `black-hole-board` | TS npm package (`@brigh-am/black-hole-board`) | Pure game model + React SVG board components. No AI/solver/WASM. |
-| `black-hole-ts` | Vite + React (TS) | The playable web app, plus `server/` (Express telemetry on Cloud Run). |
+| `black-hole-ts` | Vite + React (TS) | The playable web app. |
 
 Note that the game model (`black_hole_game.ts`) is reimplemented in several
-places (Go, Python, the board package, the TS app, the server). They must agree
+places (Go, Python, the board package, and the TS app). They must agree
 on rules; when changing game logic, check for parallel copies.
 
 ## Cross-project artifact flow
@@ -89,23 +89,12 @@ You can also run the per-subproject commands below directly on the host.
 ```sh
 npm run dev        # vite dev server on :5173 (loads artifacts from public/)
 npm run build      # tsc -b && vite build  — primary correctness check
-npm run lint       # eslint (may report known pre-existing issues in server/ and Tutorial.tsx)
+npm run lint       # eslint
 npm run deploy     # build dist/ then upload over WebDAV (~/.netrc auth)
 npm run deploy:cf  # build dist/ then `wrangler deploy` to playblackhole.com (Cloudflare; run on host)
 ```
-Telemetry is inactive for now: nothing calls `src/telemetry.ts`, so
-`VITE_TELEMETRY_URL=...` has no effect (it used to point submissions at the
-Cloud Run service). Features hidden from production are build-time flags in
+Features hidden from production are build-time flags in
 `src/features.ts`; see the README's "Feature flags" table.
-
-### black-hole-ts/server (telemetry)
-```sh
-npm run dev        # tsx watch src/index.ts → :8080
-npm run typecheck  # tsc -b --noEmit
-npm test           # tsx --test src/*.test.ts
-```
-Verifies and stores "human beats model" game records; runs ONNX inference
-(`onnxruntime-node`) and writes to BigQuery.
 
 ### black-hole-board (npm package)
 ```sh
@@ -128,14 +117,13 @@ Core logic is `pkg/blackhole/`. There are multiple solver generations
 ### black-hole-py (training)
 ```sh
 uv sync                          # install (Python 3.13, hash-pinned via uv.lock)
-uv run python train2.py          # current training entrypoint (MaskablePPO + W&B)
+uv run python scripts/alphahole.py --help  # current self-play training entrypoint
 uv run pytest                    # all tests (files named *_test.py)
 uv run pytest black_hole_env/envs/black_hole_plane_env_test.py   # single file
 ```
 `black_hole_env/` is the Gymnasium env + wrappers (opponent injection, symmetry
-augmentation, regret shaping); `black_hole/` is the policy/CNN, bots, and minmax
-(numba-accelerated). `train2.py` is newer than `train.py`. Models export to ONNX
-for the web app/server (`scripts/export_*.py`).
+augmentation); `black_hole/` contains neural networks, bots, regret shaping, and
+minmax. The web app runs `.bhn` weights through the Go WASM solver.
 
 ## Conventions
 

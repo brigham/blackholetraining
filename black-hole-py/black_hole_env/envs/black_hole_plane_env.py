@@ -183,7 +183,6 @@ class BlackHolePlaneEnv(gymnasium.Env):
         """
         Returns a boolean mask of valid actions. 
         True means the action is valid (the cell is empty).
-        This is used by sb3-contrib's MaskablePPO.
         """
         cells = self.board.dangerous_cells
         # Each row is one element longer than previous row, first row is 1 element, last row is six elements.

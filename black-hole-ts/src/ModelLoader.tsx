@@ -1,26 +1,25 @@
 import {Board} from "./black_hole_game";
 import {type Dispatch, type SetStateAction, useEffect, useRef, useState} from "react";
-import type {Opponent} from "./modelService";
-
-// The original PPO model opponents (ONNX). No current opponent uses them; when
-// this is off they and onnxruntime-web are left out of the build. Same test as
-// the flags in features.ts, inlined so the bundler can drop the dynamic import.
-const LEGACY_MODELS = import.meta.env.VITE_FEATURE_LEGACY_MODELS === 'true' ||
-    (import.meta.env.VITE_FEATURE_LEGACY_MODELS !== 'false' && import.meta.env.DEV);
-function legacyModels() {
-    if (!LEGACY_MODELS) return Promise.reject(new Error("Model opponents are not included in this build."));
-    return import("./modelService");
-}
-import {getBookMoveScores, getMctsMoveResult, getSolver6BookDepth, getSolverMoveResult, getSolverReady} from "./solverService";
+import {getBookMoveScores, getMctsMoveResult, getSolver6BookDepth, getSolverMoveResult, getSolverReady, type MctsModel} from "./solverService";
 import {getBookBackedMoveResult} from "./bookBackedOpening"; // TEMP: early-ply book bridge, remove with its call site
 import {phaseBotMove} from "./phaseBot";
+
+export type Opponent =
+    | { kind: 'book-easy'; name: string }
+    | { kind: 'book-medium'; name: string }
+    | { kind: 'book-hard'; name: string }
+    | { kind: 'book-nightmare'; name: string }
+    | { kind: 'book-random'; name: string }
+    | { kind: 'solver'; name: string }
+    | { kind: 'phase'; name: string }
+    | { kind: 'mcts'; name: string; sims?: number; maxMillis?: number; k?: number; model?: MctsModel };
 
 interface ModelLoaderProps {
     board: Board;
     setBoard: Dispatch<SetStateAction<Board>>;
     /** Which players the opponent acts as. */
     players: (1 | 2)[];
-    /** The AI opponent to load and run (ONNX model or WASM solver). */
+    /** The AI opponent to load and run. */
     opponent: Opponent;
     /** Slow down instant moves so a game between AIs can be followed. Defaults to true when this loader plays both sides. */
     paced?: boolean;
@@ -31,7 +30,7 @@ interface ModelLoaderProps {
     };
 }
 
-type AIMoveSource = "model" | "book" | "minmax" | "mcts" | "random" | "rules";
+type AIMoveSource = "book" | "minmax" | "mcts" | "random" | "rules";
 
 interface AIMoveDecision {
     move: [number, number];
@@ -49,14 +48,6 @@ const THINKING_MESSAGES = [
     "This position needs a little more thought…",
 ];
 
-/** Stable key for effect dependencies that changes when the opponent changes. */
-function opponentKey(opponent: Opponent): string {
-    if (opponent.kind === "model") {
-        return `model:${opponent.model.path}`;
-    }
-    return opponent.kind;
-}
-
 function randomLegalMove(board: Board): [number, number] | null {
     const moves: [number, number][] = [];
     for (let row = 0; row < board.rows; row++) {
@@ -70,13 +61,6 @@ function randomLegalMove(board: Board): [number, number] | null {
         return null;
     }
     return moves[Math.floor(Math.random() * moves.length)];
-}
-
-function opponentName(opponent: Opponent): string {
-    if (opponent.kind === "model") {
-        return opponent.model.id;
-    }
-    return opponent.name;
 }
 
 interface OpponentEval {
@@ -120,12 +104,6 @@ async function chooseAIMove(
     opponent: Opponent, 
     limits?: { winSeconds?: number; drawSeconds?: number; limitSeconds?: number }
 ): Promise<AIMoveDecision | null> {
-    if (opponent.kind === "model") {
-        const {runInference} = await legacyModels();
-        const move = await runInference(board, opponent.model);
-        return move ? { move, source: "model" } : null;
-    }
-
     if (opponent.kind === "phase") {
         const move = phaseBotMove(board);
         return move ? { move, source: "rules" } : null;
@@ -288,7 +266,7 @@ async function chooseAIMove(
 function logAIMove(board: Board, opponent: Opponent, decision: AIMoveDecision): void {
     console.info("AI move", {
         source: decision.source,
-        opponent: opponentName(opponent),
+        opponent: opponent.name,
         boardRows: board.rows,
         ply: board.filled,
         player: board.nextMove() > 0 ? 1 : 2,
@@ -350,11 +328,9 @@ export function ModelLoader({board, setBoard, players, opponent, solverLimits, p
         setStatus("loading");
         setError(null);
 
-        const load = opponent.kind === "model"
-            ? legacyModels().then(({getModelSession}) => getModelSession(opponent.model.path)).then(() => undefined)
-            : opponent.kind === "phase"
-                ? Promise.resolve() // pure rules: no solver or book to fetch
-                : getSolverReady(board);
+        const load = opponent.kind === "phase"
+            ? Promise.resolve() // pure rules: no solver or book to fetch
+            : getSolverReady(board);
 
         load
             .then(() => {
@@ -373,7 +349,7 @@ export function ModelLoader({board, setBoard, players, opponent, solverLimits, p
             isCancelled = true;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [opponentKey(opponent), board.rows, retry]);
+    }, [opponent.kind, board.rows, retry]);
 
     // 2. Effect to run inference when it's the AI's turn.
     useEffect(() => {

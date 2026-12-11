@@ -14,9 +14,8 @@ image layer adding the x86_64 musl Rust target for the solve_v4 worker).
 | Path | Stack | Deps install | Dev |
 |------|-------|--------------|-----|
 | `black-hole-ts` | Vite + React (TS) | `npm ci` | `npm run dev` → :5173 (0.0.0.0) |
-| `black-hole-ts/server` | Express (TS) | `npm ci` | `npm run dev` → :8080 |
 | `black-hole-board` | tsup npm package | `npm ci` | `npm run dev` |
-| `black-hole-py` | PyTorch / SB3 (uv) | `uv sync` | training scripts |
+| `black-hole-py` | PyTorch (uv) | `uv sync` | training scripts |
 | `black-hole-go` | Go CLIs + WASM | `go build` (cached) | `make` |
 
 ## Usage

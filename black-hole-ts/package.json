@@ -16,7 +16,6 @@
   },
   "dependencies": {
     "@brigh-am/black-hole-board": "file:../black-hole-board",
-    "onnxruntime-web": "^1.26.0",
     "react": "^19.2.6",
     "react-dom": "^19.2.6"
   },

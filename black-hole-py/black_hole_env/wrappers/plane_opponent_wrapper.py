@@ -104,7 +104,7 @@ class PlaneOpponentWrapper(gymnasium.Wrapper):
         return self.env.unwrapped.action_masks()
 
     def _format_reward(self, reward):
-        # SB3 agents ALWAYS want to maximize reward.
+        # The wrapped agent maximizes reward from its own perspective.
         if reward == -100:
             return reward
         return reward if self.agent_is_player_1 else -reward
