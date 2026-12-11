@@ -31,6 +31,18 @@ shows how to download and read the published Parquet files. The book contains
 exact move scores for 6,938,072 positions through ply 6 and is licensed under
 CC BY 4.0.
 
+To give the local web game the six-row opening book, run these commands from
+the repository root with `uv` and Go installed:
+
+```sh
+uvx hf download brighamb/black-hole-opening-book --repo-type dataset \
+  --include 'ply-*.parquet' --local-dir opening-book/downloaded
+uv run --with numpy --with pyarrow opening-book/import_parquet.py
+```
+
+The importer builds and verifies the web book in
+`black-hole-ts/public/books/solver6/v3/`. Pass `--force` to replace an existing book.
+
 The three neural opponents are available on Hugging Face as `.bhn` weights.
 
 | Opponent | Hugging Face | Weights file |

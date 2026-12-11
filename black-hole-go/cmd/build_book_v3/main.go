@@ -3,15 +3,14 @@
 //
 // Its inputs are the plies-0..4 book (book_v3.jsonl) and the solve_v4 task
 // results of each deeper ply (results/ for ply 5, results_ply6/ for ply 6,
-// ...). Every entry is checked before it is converted: its cells must replay to
-// a legal board whose canonical hash, ply and side to move match the entry, it
-// must score every empty cell exactly once, and its score and best move must be
-// the optimum of its move scores. A layer is marked complete when it holds
-// every canonical position of its ply.
+// ...), or rows from opening-book/import_parquet.py. Each entry must describe
+// a legal board and score every empty cell exactly once. The builder checks
+// the ply, canonical hash, side to move, position score, and best move. A layer
+// is complete when it holds every canonical position of its ply.
 //
 // The book is built in a staging directory and, unless -verify=false, checked
 // by looking every source entry up again in all six orientations and comparing
-// the result with the JSON lookup the app uses today. Only then does it replace
+// the result with the source entry. Only then does it replace
 // -out. Replacing an existing book requires -force, and a book with fewer
 // entries or a lower max ply is refused unless -allow-shrink is also passed.
 //
@@ -45,6 +44,7 @@ const manifestName = "manifest.json"
 func main() {
 	book := flag.String("book", "../opening-book/book_v3.jsonl", "plies-0..4 opening book (JSONL)")
 	results := flag.String("results", "../opening-book/results,../opening-book/results_ply6", "comma-separated solve_v4 results dirs (task_*.json); missing dirs are skipped")
+	importRows := flag.String("import-rows", "", "directory of staged rows from import_parquet.py (replaces JSON inputs)")
 	out := flag.String("out", "../black-hole-ts/public/books/solver6/v3", "output directory (manifest.json plus p<ply>/ shard dirs)")
 	shardBytes := flag.Int("shard-bytes", 32<<10, "target maximum average shard size in bytes")
 	workers := flag.Int("workers", runtime.NumCPU(), "parallel file readers")
@@ -61,6 +61,7 @@ func main() {
 		err = run(options{
 			book:        *book,
 			results:     splitList(*results),
+			importRows:  *importRows,
 			out:         *out,
 			shardBytes:  *shardBytes,
 			workers:     max(*workers, 1),
@@ -78,6 +79,7 @@ func main() {
 type options struct {
 	book        string
 	results     []string
+	importRows  string
 	out         string
 	shardBytes  int
 	workers     int
@@ -116,7 +118,12 @@ func run(opt options) error {
 	if err != nil {
 		return err
 	}
-	files, err := listSources(opt.book, opt.results)
+	var files []string
+	if opt.importRows != "" {
+		files, err = listImportRows(opt.importRows)
+	} else {
+		files, err = listSources(opt.book, opt.results)
+	}
 	if err != nil {
 		return err
 	}
@@ -158,6 +165,9 @@ func run(opt options) error {
 			ShardBits:    l.shardBits,
 			RecordBytes:  blackhole.BookV3RecordBytes(l.ply),
 			ShardEntries: make([]int, len(l.shards)),
+		}
+		if opt.importRows != "" && !info.Complete {
+			return fmt.Errorf("imported ply %d has %d distinct positions, want %d", l.ply, l.entries, expected[l.ply])
 		}
 		for i, shard := range l.shards {
 			info.ShardEntries[i] = len(shard) / info.RecordBytes
@@ -270,6 +280,9 @@ func forEachEntry(files []string, workers int, fn func(worker int, e *blackhole.
 }
 
 func readFile(path string, fn func(e *blackhole.BookEntry, where string) error) error {
+	if strings.HasSuffix(path, importRowsSuffix) {
+		return readImportRows(path, fn)
+	}
 	if strings.HasSuffix(path, ".jsonl") {
 		f, err := os.Open(path)
 		if err != nil {
@@ -537,7 +550,7 @@ func canonicalCounts(maxPly int) []int {
 }
 
 // verifyBook looks every source entry up in the built shards in all six
-// orientations and compares the move scores with the JSON book lookup.
+// orientations and compares the move scores with the source entry.
 func verifyBook(files []string, layers []*layer, workers int) error {
 	var checked atomic.Int64
 	err := forEachEntry(files, workers, func(_ int, e *blackhole.BookEntry, where string) error {
@@ -555,7 +568,7 @@ func verifyBook(files []string, layers []*layer, workers int) error {
 			}
 			want, ok := blackhole.TransformBookEntryForBoard(*e, board)
 			if !ok {
-				return fmt.Errorf("%s: JSON lookup failed in orientation %d", where, s)
+				return fmt.Errorf("%s: source lookup failed in orientation %d", where, s)
 			}
 			got, ok := blackhole.LookupBookV3(board, l.shardBits, shard)
 			if !ok {

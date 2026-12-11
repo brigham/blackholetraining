@@ -83,10 +83,12 @@ npm run build:solver -- --book
 
 ## 6-Row Opening Book
 
-The 6-row book is served in a compact binary format (v3). Its sources live in
-the shared `opening-book/` directory at the repository root: `book_v3.jsonl`
-(plies 0–4) plus the solve_v4 task results for each deeper ply (`results/` for
-ply 5, `results_ply6/` for ply 6). Refresh them from GCS with:
+The 6-row book is served in a compact binary format (v3). For a local build,
+[download the Parquet files from Hugging Face and import them](../opening-book/README.md#import-the-public-book-into-the-web-app).
+
+To build from raw solver results, fetch `book_v3.jsonl` (plies 0–4) and the
+solve_v4 task results in `results/` (ply 5) and `results_ply6/` (ply 6). With
+access to the source bucket, run:
 
 ```sh
 GCS_BUCKET=your-bucket npm run book:download

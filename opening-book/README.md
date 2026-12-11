@@ -29,8 +29,15 @@ PY
 ```
 
 The [dataset card](dataset-card.md) describes the row format and how to find a
-position by rotating or reflecting the board. For the web app’s packed v3
-format, use the build workflow below.
+position by rotating or reflecting the board.
+
+## Import the public book into the web app
+
+Follow the [download and import commands in the root README](../README.md#explore-the-data-or-run-a-model).
+The importer reads all seven Parquet files, rebuilds the solver’s compact v3
+book, and verifies the move scores in all six orientations. It uses no cloud
+credentials. `--input` selects another Parquet directory and `--output` selects
+another v3 destination. Pass `--force` to replace an existing generated book.
 
 ## Solver source data and web book
 
