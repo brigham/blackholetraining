@@ -7,7 +7,7 @@ Compute Engine spot VM.
 
 `scripts/deploy_gcp.sh` defaults to:
 
-- project: `your-gcp-project`
+- project: set `GCP_PROJECT_ID` to your Google Cloud project ID
 - zone: `us-central1-a`
 - instance: `black-hole-solver`
 - machine: `c3-highcpu-88`

@@ -16,7 +16,7 @@ fi
 cd "$REPO_DIR"
 
 # Configuration
-PROJECT_ID="${GCP_PROJECT_ID:-your-gcp-project}"
+PROJECT_ID="${GCP_PROJECT_ID:?Set GCP_PROJECT_ID to your Google Cloud project ID}"
 ZONE="${GCP_ZONE:-us-central1-a}"
 INSTANCE_NAME="${GCP_INSTANCE_NAME:-black-hole-solver}"
 MACHINE_TYPE="${GCP_MACHINE_TYPE:-c3-highcpu-88}" # 88 vCPU

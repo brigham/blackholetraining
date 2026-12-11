@@ -2,8 +2,7 @@
 # Download the canonical 6-row opening-book data from GCS.
 set -euo pipefail
 
-PROJECT_ID="${GCP_PROJECT_ID:-your-gcp-project}"
-BUCKET_NAME="${GCS_BUCKET:-black-hole-checkpoints-$PROJECT_ID}"
+BUCKET_NAME="${GCS_BUCKET:-black-hole-checkpoints-${GCP_PROJECT_ID:?Set GCS_BUCKET or GCP_PROJECT_ID}}"
 BOOK_FILE="${BOOK_FILE:-book_v3.jsonl}"
 LOCAL_BOOK_FILE="${LOCAL_BOOK_FILE:-$BOOK_FILE}"
 # solve_v4 task results, one GCS prefix per layer: results/ is ply 5 and

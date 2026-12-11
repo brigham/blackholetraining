@@ -48,7 +48,7 @@ func main() {
 	winLoss := flag.Bool("win-loss", false, "solve for Win/Loss/Draw instead of exact score margin")
 
 	// Deploy-specific flags
-	project := flag.String("project", "your-gcp-project", "GCP project ID")
+	project := flag.String("project", "", "GCP project ID")
 	region := flag.String("region", "us-central1", "GCP region")
 	parallelism := flag.Int("parallelism", 10, "max VM instance parallelism limit")
 	runTasks := flag.Int("run-tasks", -1, "number of tasks to run (defaults to total-tasks)")
@@ -861,6 +861,10 @@ func gcsFileExistsFallback(bucket, path string) bool {
 }
 
 func runDeploy(ply int, project, region, bucket, machineType string, totalTasks, runTasks, parallelism int, winLoss, rust bool, taskOffset int) {
+	if project == "" {
+		fmt.Fprintln(os.Stderr, "Error: --project is required for deployment")
+		os.Exit(1)
+	}
 	if bucket == "" {
 		fmt.Println("Error: --bucket is required for deployment")
 		os.Exit(1)

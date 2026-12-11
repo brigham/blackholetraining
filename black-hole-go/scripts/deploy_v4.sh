@@ -14,6 +14,7 @@ if [[ -n "$SOLVE_V4_CONFIG" ]]; then
     source "$SOLVE_V4_CONFIG"
 fi
 
+: "${SOLVE_V4_PROJECT:?Set SOLVE_V4_PROJECT or GCP_PROJECT_ID before deploying}"
 SOLVE_V4_BIN="${SOLVE_V4_BIN:-$REPO_DIR/bin/solve_v4}"
 if [[ ! -x "$SOLVE_V4_BIN" ]]; then
     echo "solve_v4 binary not found or not executable: $SOLVE_V4_BIN" >&2

@@ -14,13 +14,13 @@ Local data is ignored by Git:
 Download the current data from GCS from anywhere in the repository:
 
 ```sh
-bash opening-book/download.sh
+GCS_BUCKET=your-bucket bash opening-book/download.sh
 ```
 
 The downloader uses the same defaults as the Go solver:
 
-- `GCP_PROJECT_ID=your-gcp-project`
-- `GCS_BUCKET=black-hole-checkpoints-$GCP_PROJECT_ID`
+- `GCS_BUCKET` selects the bucket. When omitted, set `GCP_PROJECT_ID` to use
+  `black-hole-checkpoints-$GCP_PROJECT_ID`.
 - `BOOK_FILE=book_v3.jsonl`
 - `RESULTS_PREFIXES="results results_ply6"` (the GCS prefixes of the
   solve_v4 layers to fetch; a single `RESULTS_PREFIX` also works)

@@ -59,7 +59,7 @@ Rsyncs all chunk files from GCS, solves plies 0 to 4 bottom-up, validates that a
 Natively compiles the solver for Linux (amd64), uploads it to your GCS bucket, generates a dynamically sized Batch configuration JSON, and submits the job to Google Cloud Batch.
 ```bash
 # Submit a full job using C3 Spot instances and a 10-VM concurrency cap
-./bin/solve_v4 --mode=deploy --bucket=my-bucket --machine-type=c3-highcpu-8 --parallelism=10
+./bin/solve_v4 --mode=deploy --project=my-project --bucket=my-bucket --machine-type=c3-highcpu-8 --parallelism=10
 ```
 
 ---
@@ -70,28 +70,29 @@ Natively compiles the solver for Linux (amd64), uploads it to your GCS bucket, g
 Submit the job to GCP using the unified Go binary:
 ```bash
 # Default run (10,173 tasks on e2-standard-8 Spot VMs with 10-VM concurrency)
-./bin/solve_v4 --mode=deploy --bucket=YOUR_BUCKET
+./bin/solve_v4 --mode=deploy --project=YOUR_PROJECT --bucket=YOUR_BUCKET
 
 # Test run (run only first 100 tasks on c3-highcpu-8 Spot VMs)
-./bin/solve_v4 --mode=deploy --bucket=YOUR_BUCKET --run-tasks=100 --machine-type=c3-highcpu-8
+./bin/solve_v4 --mode=deploy --project=YOUR_PROJECT --bucket=YOUR_BUCKET --run-tasks=100 --machine-type=c3-highcpu-8
 ```
 This command builds the Linux binary, uploads it to GCS, and queues your job on Google Cloud Batch. Batch automatically provisions Spot VMs, processes your tasks, and shuts them down when done.
 
-For a reproducible deployment, edit the committed configuration in
-`scripts/solve_v4.env`, commit it, and run:
+The committed `scripts/solve_v4.env` records the solver settings. Supply your
+cloud project and result bucket in the environment or use `SOLVE_V4_CONFIG` to
+point at a local configuration file:
 
 ```bash
-make deploy-v4
+GCP_PROJECT_ID=your-project GCS_BUCKET=your-bucket make deploy-v4
 ```
 
 Environment variables can temporarily override individual settings without
 editing the file, such as `SOLVE_V4_PARALLELISM=10 make deploy-v4`.
 
-The same configuration stores the current Batch job ID and result bucket:
+Use the job ID returned by deployment to describe the run:
 
 ```bash
-make describe-v4
-make status-v4
+GCP_PROJECT_ID=your-project SOLVE_V4_JOB_ID=your-batch-job make describe-v4
+GCS_BUCKET=your-bucket make status-v4
 ```
 
 ### Step 2: Monitor the Run
@@ -122,7 +123,7 @@ The compiled book will contain the complete solved game tree for plies 0 to 5.
 | `--run-tasks` | `-1` | Number of tasks to run (useful to set `100` for testing). Defaults to `--total-tasks`. |
 | `--parallelism` | `10` | The maximum number of concurrent VM instances Batch is allowed to allocate. |
 | `--machine-type` | `e2-standard-8` | GCE machine type to allocate (`e2-standard-8`, `c3-highcpu-8`, `n2d-highcpu-8`). |
-| `--project` | `your-gcp-project` | Google Cloud project ID for job submission. |
+| `--project` | `""` | Google Cloud project ID. Required when submitting a job. |
 | `--region` | `us-central1` | Google Cloud region for VM allocation. |
 | `--bucket` | `""` | The GCS bucket name to upload results to or download results from. |
 | `--local-output` | `""` | Directory to save task output JSON locally. A worker with this set gets no default bucket, so it neither checks nor uploads to GCS unless `--bucket` is given explicitly. |

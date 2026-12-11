@@ -50,7 +50,7 @@ struct Args {
     win_loss: bool,
 
     // Deploy specific flags
-    #[arg(long, default_value = "your-gcp-project")]
+    #[arg(long, default_value = "")]
     project: String,
 
     #[arg(long, default_value = "us-central1")]
@@ -1179,6 +1179,10 @@ fn run_deploy(
     parallelism: usize,
     win_loss: bool,
 ) {
+    if project.is_empty() {
+        eprintln!("Error: --project is required for deployment");
+        std::process::exit(1);
+    }
     if bucket.is_empty() {
         eprintln!("Error: --bucket is required for deployment");
         std::process::exit(1);

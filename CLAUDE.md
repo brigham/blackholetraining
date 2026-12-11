@@ -30,7 +30,7 @@ are copied as static runtime assets into `black-hole-ts/public/`:
 - Opening books (5-row `smallgame_book.jsonl`; 6-row binary format v3 under `public/books/solver6/v3/`)
 
 The raw 6-row opening book and solve_v4 task results live in the shared top-level
-`opening-book/` directory. Use `bash opening-book/download.sh` to refresh them
+`opening-book/` directory. Use `GCS_BUCKET=your-bucket bash opening-book/download.sh` to refresh them
 from GCS (it fetches every layer in `RESULTS_PREFIXES`); do not create
 project-local copies under Go or TypeScript.
 

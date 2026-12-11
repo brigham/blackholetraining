@@ -91,7 +91,7 @@ the shared `opening-book/` directory at the repository root: `book_v3.jsonl`
 ply 5, `results_ply6/` for ply 6). Refresh them from GCS with:
 
 ```sh
-npm run book:download
+GCS_BUCKET=your-bucket npm run book:download
 ```
 
 Then build the web book:

@@ -10,7 +10,7 @@ if [ -n "$SOLVE_CONFIG" ] && [ -f "$SOLVE_CONFIG" ]; then
     . "$SOLVE_CONFIG"
 fi
 
-PROJECT_ID="${GCP_PROJECT_ID:-your-gcp-project}"
+PROJECT_ID="${GCP_PROJECT_ID:?Set GCP_PROJECT_ID to your Google Cloud project ID}"
 DEFAULT_ZONE="${GCP_ZONE:-us-central1-a}"
 REGION="${GCP_REGION:-${DEFAULT_ZONE%-*}}"
 MACHINE_TYPES="${GCP_MACHINE_TYPES:-${GCP_MACHINE_TYPE:-c3-highcpu-88}}"
