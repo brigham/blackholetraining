@@ -290,7 +290,13 @@ export default function App() {
                     : <section className="panel not-found"><h1>Lost in space?</h1><p>That page isn’t here. Your next game is.</p><a className="button primary" href="#/">Back to home</a></section>}
             </Suspense>
         </main>
-        <footer className="site-footer"><span>BLACK HOLE <span className="footer-dot">·</span> A game of what’s left.</span><span className="footer-credit">Site, solver & AI by Brigham Brown</span><a href="#/rules">Rules & credits</a>{import.meta.env.VITE_VIDEO_URL && <a href={import.meta.env.VITE_VIDEO_URL} target="_blank" rel="noreferrer">Watch the story ↗</a>}</footer>
+        <footer className="site-footer">
+            <span>BLACK HOLE <span className="footer-dot">·</span> A game of what’s left.</span>
+            <span className="footer-credit">Site, solver & AI by Brigham Brown</span>
+            <a href="#/rules">Rules & credits</a>
+            <a href="https://github.com/brigham/blackholetraining">Open source on GitHub</a>
+            {import.meta.env.VITE_VIDEO_URL && <a href={import.meta.env.VITE_VIDEO_URL} target="_blank" rel="noreferrer">Watch the story ↗</a>}
+        </footer>
     </div>
 }
 /** Landing page for `#/from/<payload>`: shows a shared position and starts a game from it, with the visitor playing the side to move. */
