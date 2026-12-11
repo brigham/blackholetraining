@@ -48,12 +48,20 @@ jobs:
         with:
           python-version: '3.13'
 
+      - name: Run Go tests
+        working-directory: black-hole-go
+        run: go test ./...
+
       - name: Build board package and solvers
         run: |
           npm --prefix black-hole-board ci
           npm --prefix black-hole-board run build
           npm --prefix black-hole-ts ci
           npm --prefix black-hole-ts run build:solver -- --book
+
+      - name: Run web tests with the WebAssembly solvers
+        working-directory: black-hole-ts
+        run: node --test scripts/*.test.mjs
 
       - name: Import the six-row opening book
         env:
