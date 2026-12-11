@@ -33,7 +33,7 @@ position by rotating or reflecting the board.
 
 ## Import the public book into the web app
 
-Follow the [download and import commands in the root README](../README.md#explore-the-data-or-run-a-model).
+Follow the [download and import commands in the quickstart](../README.md#quickstart).
 The importer reads all seven Parquet files, rebuilds the solver’s compact v3
 book, and verifies the move scores in all six orientations. It uses no cloud
 credentials. `--input` selects another Parquet directory and `--output` selects

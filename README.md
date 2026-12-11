@@ -8,9 +8,31 @@ the tools used to study and train Black Hole players.
 - [Game rules and credits](https://playblackhole.com/#/rules)
 - [Download the six-row opening book](https://huggingface.co/datasets/brighamb/black-hole-opening-book)
 
-## Run the web game locally
+## Quickstart
 
-Install Go 1.26 or later and Node.js 22.12 or later. From the repository root:
+Play a six-row game against Nightmare using the published opening book. Install
+Git, Go 1.26 or later, Node.js 22.12 or later, and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+
+### 1. Clone the repository
+
+```sh
+git clone https://github.com/brigham/blackholetraining.git
+cd blackholetraining
+```
+
+### 2. Download and import the opening book
+
+```sh
+uvx hf download brighamb/black-hole-opening-book --repo-type dataset \
+  --include 'ply-*.parquet' --local-dir opening-book/downloaded
+uv run --with numpy --with pyarrow opening-book/import_parquet.py
+```
+
+Wait for the importer to report `complete through ply 6`. It writes the web
+book to `black-hole-ts/public/books/solver6/v3/`. Pass `--force` to replace an
+existing book.
+
+### 3. Start the game
 
 ```sh
 npm --prefix black-hole-board ci
@@ -20,9 +42,12 @@ npm --prefix black-hole-ts run build:solver -- --book
 npm --prefix black-hole-ts run dev
 ```
 
-The solver build also generates the five-row book required by Vite. Open the
-address printed by Vite. See the [web app README](black-hole-ts/README.md)
-for optional opening-book assets and production builds.
+Open the **Local** URL printed by Vite. Select **Explore**, then **Challenge
+Nightmare**, and place your first piece. Nightmare uses the imported book for
+positions through ply 6, then searches with the exact solver.
+
+The `--book` flag generates the separate five-row book that Vite needs to
+start. See the [web app README](black-hole-ts/README.md) for production builds.
 
 ## Explore the data or run a model
 
@@ -30,18 +55,6 @@ The [opening-book guide](opening-book/README.md#use-the-public-opening-book)
 shows how to download and read the published Parquet files. The book contains
 exact move scores for 6,938,072 positions through ply 6 and is licensed under
 CC BY 4.0.
-
-To give the local web game the six-row opening book, run these commands from
-the repository root with `uv` and Go installed:
-
-```sh
-uvx hf download brighamb/black-hole-opening-book --repo-type dataset \
-  --include 'ply-*.parquet' --local-dir opening-book/downloaded
-uv run --with numpy --with pyarrow opening-book/import_parquet.py
-```
-
-The importer builds and verifies the web book in
-`black-hole-ts/public/books/solver6/v3/`. Pass `--force` to replace an existing book.
 
 The three neural opponents are available on Hugging Face as `.bhn` weights.
 
