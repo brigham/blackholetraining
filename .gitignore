@@ -11,3 +11,7 @@
 .zsh-history/
 # IntelliJ
 .idea/
+*.iml
+
+# Vite cache
+.vite/
